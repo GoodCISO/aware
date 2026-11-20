@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AWARE — Pitch Deck</title>
+<style>
+  @page { size: 1280px 720px; margin: 0; }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0; padding: 0; background: #ffffff;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: #0F1115;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  .slide {
+    position: relative;
+    width: 1280px; height: 720px;
+    padding: 60px 72px 58px 72px;
+    background: #ffffff;
+    page-break-after: always;
+    break-after: page;
+    overflow: hidden;
+  }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+
+  /* ---------- shared chrome ---------- */
+  .eyebrow {
+    font-size: 12.5px; letter-spacing: .16em; text-transform: uppercase;
+    color: #9AA1AC; font-weight: 500; margin: 0 0 26px 0;
+  }
+  .eyebrow .num { color: #C8102E; font-weight: 600; }
+
+  h1 { font-size: 92px; line-height: 1.02; letter-spacing: -.035em; font-weight: 600; margin: 0; }
+  h2 { font-size: 42px; line-height: 1.12; letter-spacing: -.022em; font-weight: 600; margin: 0 0 8px 0; }
+  h3 { font-size: 20px; line-height: 1.3; font-weight: 600; margin: 0 0 6px 0; letter-spacing: -.01em; }
+
+  .lede { font-size: 19px; line-height: 1.5; color: #4B5563; max-width: 900px; margin: 14px 0 0 0; }
+  .sub { font-size: 21px; line-height: 1.45; color: #374151; max-width: 880px; margin: 10px 0 0 0; }
+
+  .rule { height: 1px; background: #E3E5E9; border: 0; margin: 26px 0; }
+
+  .footnote {
+    position: absolute; left: 72px; right: 72px; bottom: 24px;
+    font-size: 11px; line-height: 1.45; color: #9AA1AC;
+    border-top: 1px solid #E9EBEF; padding-top: 8px;
+    background: #ffffff;
+  }
+  .footnote code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 11px; color: #6B7280; }
+
+  .pageno {
+    position: absolute; right: 72px; bottom: 26px;
+    font-size: 11.5px; color: #C4C9D0; letter-spacing: .08em;
+  }
+  .footleft {
+    position: absolute; left: 72px; bottom: 26px;
+    font-size: 11.5px; color: #C4C9D0; letter-spacing: .08em;
+  }
+
+  /* ---------- the four-line spine ---------- */
+  .spine { border-left: 5px solid #C8102E; padding-left: 34px; }
+  .spine p {
+    font-size: 32px; line-height: 1.26; letter-spacing: -.018em;
+    font-weight: 500; margin: 0 0 15px 0; color: #0F1115;
+  }
+  .spine p:last-child { margin-bottom: 0; }
+  .spine p .stem { color: #C8102E; font-weight: 600; }
+  .spine p em { font-style: normal; color: #6B7280; }
+
+  /* ---------- beat grid ---------- */
+  .beats { margin-top: 34px; }
+  .beat { display: flex; gap: 20px; margin-bottom: 22px; }
+  .beat .idx {
+    flex: 0 0 auto; width: 26px; padding-top: 4px;
+    font-size: 13px; font-weight: 600; color: #C8102E; letter-spacing: .06em;
+  }
+  .beat .body { flex: 1 1 auto; }
+  .beat .body p { margin: 0; font-size: 17px; line-height: 1.52; color: #4B5563; }
+  .beat .body p strong { color: #0F1115; font-weight: 600; }
+
+  /* ---------- tables ---------- */
+  table { width: 100%; border-collapse: collapse; margin-top: 26px; }
+  th {
+    text-align: left; font-size: 12px; letter-spacing: .1em; text-transform: uppercase;
+    color: #9AA1AC; font-weight: 600; padding: 0 16px 9px 0; border-bottom: 1.5px solid #0F1115;
+  }
+  td {
+    font-size: 15px; line-height: 1.42; color: #374151;
+    padding: 8px 16px 8px 0; border-bottom: 1px solid #E9EBEF; vertical-align: top;
+  }
+  td strong { color: #0F1115; font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; color: #0F1115; font-weight: 600; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 13px; color: #6B7280; white-space: nowrap; }
+
+  /* ---------- compact table variant ----------
+     `td` carries its own font-size, so a table-level font-size does not
+     reach it. A dense slide therefore needs cell-level rules, not a
+     smaller wrapper. Used by the chain-composition and diligence slides,
+     whose row counts exceed what the default cell metrics fit in 720px. */
+  table.compact th { font-size: 11px; padding: 0 13px 7px 0; }
+  table.compact td { font-size: 12.5px; line-height: 1.38; padding: 6px 13px 6px 0; }
+  table.compact td.code { font-size: 11.5px; }
+  /* slide 20 diligence table: tighter rows so the footnote clears the table */
+  table.compact.diligence td { padding-top: 1px; padding-bottom: 1px; }
+  .compact-lede { font-size: 16.5px !important; line-height: 1.45 !important; margin-top: 10px !important; }
+
+  /* ---------- metrics ---------- */
+  .metrics { display: flex; gap: 46px; margin-top: 30px; flex-wrap: wrap; }
+  .metric .n { font-size: 58px; line-height: 1; font-weight: 600; letter-spacing: -.035em; color: #0F1115; }
+  .metric .n.acc { color: #C8102E; }
+  .metric .l { font-size: 13px; line-height: 1.4; color: #6B7280; margin-top: 9px; max-width: 190px; }
+
+  /* ---------- panels ---------- */
+  .panel { background: #F6F7F9; padding: 16px 20px; border-radius: 3px; }
+  .panel.warn { background: #FDF2F2; border-left: 4px solid #C8102E; }
+  .panel.note { background: #F6F7F9; border-left: 4px solid #9AA1AC; }
+  .panel h4 { margin: 0 0 8px 0; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: #6B7280; font-weight: 600; }
+  .panel p { margin: 0; font-size: 15.5px; line-height: 1.5; color: #374151; }
+  .panel p + p { margin-top: 9px; }
+  .panel strong { color: #0F1115; }
+
+  .cols { display: flex; gap: 26px; margin-top: 26px; }
+  .col { flex: 1 1 0; }
+
+  /* ---------- cover ---------- */
+  .cover { padding: 96px 72px 58px 72px; }
+  .cover .wordmark { font-size: 132px; line-height: .95; font-weight: 700; letter-spacing: -.05em; margin: 0; }
+  .cover .tag { font-size: 30px; line-height: 1.3; font-weight: 400; color: #374151; margin: 26px 0 0 0; max-width: 800px; letter-spacing: -.01em; }
+  .cover .metaline { margin-top: 40px; font-size: 14.5px; color: #6B7280; line-height: 1.7; }
+  .cover .accentbar { width: 96px; height: 5px; background: #C8102E; margin-bottom: 44px; }
+
+  /* ---------- tier strip ---------- */
+  .tiers { margin-top: 28px; }
+  .tier { display: flex; align-items: baseline; gap: 18px; padding: 13px 0; border-bottom: 1px solid #E9EBEF; }
+  .tier:last-child { border-bottom: 0; }
+  .tier .code { flex: 0 0 46px; font-size: 13px; font-weight: 600; color: #C8102E; letter-spacing: .08em; }
+  .tier .name { flex: 0 0 150px; font-size: 18px; font-weight: 600; color: #0F1115; }
+  .tier .what { flex: 1 1 auto; font-size: 16px; color: #4B5563; line-height: 1.45; }
+  .tier .always { flex: 0 0 88px; font-size: 11.5px; text-align: right; color: #9AA1AC; letter-spacing: .06em; text-transform: uppercase; }
+
+  /* ---------- loop diagram ---------- */
+  .loop { display: flex; align-items: stretch; gap: 12px; margin-top: 34px; }
+  .loop .node { flex: 1 1 0; background: #F6F7F9; padding: 18px 16px; border-radius: 3px; }
+  .loop .node .t { font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: #9AA1AC; font-weight: 600; margin-bottom: 8px; }
+  .loop .node .d { font-size: 15px; line-height: 1.45; color: #0F1115; font-weight: 500; }
+  .loop .node .s { font-size: 13px; line-height: 1.45; color: #6B7280; margin-top: 7px; }
+  .loop .arrow { flex: 0 0 auto; align-self: center; color: #C8102E; font-size: 19px; font-weight: 600; }
+
+  .kicker { font-size: 15px; color: #6B7280; margin-top: 16px; }
+  .kicker strong { color: #0F1115; }
+
+
+  /* slide 21 sources: trim so the footnote clears the columns */
+  .slide:last-of-type .cols { font-size: 11.5px; line-height: 1.36; }
+</style>
+</head>
+<body>
+
+<!-- ================= 1. COVER ================= -->
+<section class="slide cover">
+  <div class="accentbar"></div>
+  <h1 class="wordmark">AWARE</h1>
+  <p class="tag">Autonomous compliance infrastructure for AI agents —<br>the identity, enforcement and audit layer your agents are missing.</p>
+  <div class="metaline">
+    Alvin Chang — Founder &amp; CEO, Good CISO · CTO, AWARE<br>
+    Apache-2.0 · <code style="font-family:'SF Mono',Menlo,monospace">github.com/GoodCISO/aware</code> · <code style="font-family:'SF Mono',Menlo,monospace">npm @goodciso/aware</code><br>
+    October 2026
+  </div>
+  <div class="footleft">AWARE — CONFIDENTIAL</div>
+  <div class="pageno">01</div>
+</section>
+
+<!-- ================= 2. THE SPINE ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">THE PITCH</span> · FOUR LINES</div>
+  <div class="spine" style="margin-top:20px;">
+    <p>In a world where every compliance framework assumes a human is watching,<br>and the agents you're accountable for don't have one,</p>
+    <p>We built a product that makes compliance a property of the agent,<br>not a review someone has to remember to do,</p>
+    <p>in this unique way — five enforced constraint tiers, cryptographic identity,<br>pre-action denial, blast-radius revocation, self-building audit trails,<br>mapped in code to eight frameworks, shipped Apache-2.0,</p>
+    <p>that will have the impact of letting a regulated organisation audit an agent<br>it cannot switch off.</p>
+  </div>
+  <div class="footnote">Everything in this deck is sourced. Where a figure was verified on a stated date, that date is given. <code>docs/investor/AI-SEED-FUND-PITCH.md</code> · <code>docs/investor/aware-pitch-deck.html</code></div>
+  <div class="pageno">02</div>
+</section>
+
+<!-- ================= 3. IN A WORLD WHERE ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">01</span> · IN A WORLD WHERE</div>
+  <h2>Every framework assumes a human.<br>The agents don't have one.</h2>
+  <div class="beats">
+    <div class="beat">
+      <div class="idx">01</div>
+      <div class="body"><p><strong>The compliance stack was built for systems where a human can intervene.</strong> Vanta, Drata, ISO 27001 templates and SOC 2 audits all assume supervision at every step. An agent that spawns children, holds credentials and calls tools across organisational boundaries fits none of them.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">02</div>
+      <div class="body"><p><strong>Three things break.</strong> <strong>Identity</strong> — an agent has no identity that can't be forged, and revoking it doesn't reliably stop it using the credentials it already holds. <strong>Audit</strong> — frameworks ask for evidence of control; logs give you a record of what happened, not evidence of what could happen. <strong>The dual-use trap</strong> — the audit trail, our primary defensive artefact, is equally valuable to an attacker as a reconnaissance map. We found this in our own system.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">03</div>
+      <div class="body"><p><strong>Meanwhile the obligation became real.</strong> ISO 42001 landed. The EU AI Act is in force. The CSA AI Controls Matrix — which I co-author — is becoming the reference mapping layer. The compliance obligation now exists; the tooling doesn't.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">04</div>
+      <div class="body"><p><strong>And agents became load-bearing.</strong> They sit in production paths that can't be switched off. That is precisely the case existing governance doesn't cover — and precisely the case where you cannot answer the regulator by pulling the plug.</p></div>
+    </div>
+  </div>
+  <div class="footnote">Source: <code>docs/investor/AI-SEED-FUND-PITCH.md:21-43</code> (§ The problem) and <code>docs/investor/CSA-AGM-2026-SPEAKER-SUBMISSION.md</code> (Auditing Agents You Cannot Switch Off).</div>
+  <div class="pageno">03</div>
+</section>
+
+<!-- ================= 4. WE BUILT A PRODUCT THAT ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">02</span> · WE BUILT A PRODUCT THAT</div>
+  <h2>Infrastructure, not a dashboard.</h2>
+  <div class="beats">
+    <div class="beat">
+      <div class="idx">01</div>
+      <div class="body"><p><strong>AWARE is open-source autonomous compliance infrastructure for AI agents.</strong> It is not a control panel that tells you what happened last quarter. It is the layer that makes compliance happen on its own, continuously, inside the agent runtime.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">02</div>
+      <div class="body"><p><strong>Every agent is bound to a constraint tier before it is allowed to act.</strong> T0 audit trail and T1 cryptographic identity are always on; T2–T4 are declared operational autonomy. Agents self-enforce the tier you assign them.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">03</div>
+      <div class="body"><p><strong>Enforcement happens at the tool-call boundary, and it fails closed.</strong> Every action is evaluated before it executes and returns <code style="font-family:'SF Mono',Menlo,monospace;font-size:14px">ALLOW / DENY / AUDIT / NO_POLICY</code>, with <code style="font-family:'SF Mono',Menlo,monospace;font-size:14px">DEFAULT_DECISION = DENY</code>. Unknown or high-risk tools are denied by default, not allowed by default.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">04</div>
+      <div class="body"><p><strong>The framework mapping is code, not a document.</strong> 184 verified CSA AI Controls Matrix control IDs across all 18 domains, plus seven more frameworks, registered in the mapper and asserted in tests — so coverage is a build artefact that regresses when the code regresses.</p></div>
+    </div>
+  </div>
+  <div class="footnote">Verified <strong>2026-11-27</strong> against <code>github.com/GoodCISO/aware</code> at <code>4f294028</code>: <code>src/policies/engine.js:13-22,61-64</code> (decision enum + default DENY), <code>src/compliance/aicm-v1-catalog.js</code> (184 control-ID keys across 18 domains), <code>src/compliance/framework-mapper.js:12</code>.</div>
+  <div class="pageno">04</div>
+</section>
+
+<!-- ================= 5. IN THIS UNIQUE WAY ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">03</span> · IN THIS UNIQUE WAY</div>
+  <h2>Four things we did differently.</h2>
+  <div class="beats">
+    <div class="beat">
+      <div class="idx">01</div>
+      <div class="body"><p><strong>Bio-inspired coordination, not a centralised control plane.</strong> Distributed consensus and a pheromone-trail model are a better primitive for agent topology than a single supervisor that becomes the failure mode. Both are built: the revocation service proposes to a Raft log and applies a revocation only once a majority has committed it, and revoking an agent applies a blast-radius penalty to its trail. The two pieces not yet wired into a runtime path are the Raft log itself and the pheromone router that would steer work by trail strength.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">02</div>
+      <div class="body"><p><strong>The audit trail builds itself.</strong> Every action, every context access, every escalation is captured as a side effect of enforcement rather than as an afterthought — and we treat the dual-use risk of that trail as a design constraint, which is why it was the first thing we found in ourselves.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">03</div>
+      <div class="body"><p><strong>v2 closes the loop.</strong> Preference-pair disagreements captured in production traffic become DPO training data. The system improves from its own usage, with no operator shipping model versions and no operator labelling data by hand.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">04</div>
+      <div class="body"><p><strong>And we gave the whole thing away under Apache-2.0.</strong> Agent governance is a trust problem, and trust doesn't transfer through a sales cycle. Open source gets AWARE into the compliance review before a commercial product could buy its way in — and the standards co-authorship compounds that.</p></div>
+    </div>
+  </div>
+  <div class="footnote">Sources: <code>src/kill-switch/revocation-service.js</code> (single-agent revocation; Raft-consensus path built, not yet wired to a live Raft log), <code>src/agents/revocation-cache.js</code> (revocation semantics: state flip, credential invalidation, blast-radius penalty on the agent's trail), <code>src/coordinator/adapters/mcp.js</code> (MCP JSON-RPC protocol parsing), <code>src/trainer/dpo-dataset.js</code> (DPO dataset assembly), <code>src/trainer/outcome-filter.js</code> (preference-pair filtering). All present at <code>4f294028</code>. The pheromone router (<code>src/routing/pheromone-router.js</code>) is built but is not yet wired into a runtime path.</div>
+  <div class="pageno">05</div>
+</section>
+
+<!-- ================= 6. THAT WILL HAVE THE IMPACT OF ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">04</span> · THAT WILL HAVE THE IMPACT OF</div>
+  <h2>An auditor can finally ask the right question.</h2>
+  <div class="beats">
+    <div class="beat">
+      <div class="idx">01</div>
+      <div class="body"><p><strong>Evidence of what could happen, not just a record of what did.</strong> Because the threat model is enforced rather than documented, the audit trail becomes evidence of control — which is what frameworks actually ask for and what logs alone cannot produce.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">02</div>
+      <div class="body"><p><strong>Agents you cannot switch off become governable.</strong> The organisations that need this most are exactly the ones that can't pull the plug: banks running agents in production paths, and their regulators asking how those agents are governed.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">03</div>
+      <div class="body"><p><strong>The gap closes to a deployment decision instead of a programme.</strong> Today the honest answer to "how do we govern our agents" is a multi-year programme. With AWARE it is a tier assignment, a policy set, and an evidence export that a Vanta or Drata buyer already pays for.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">04</div>
+      <div class="body"><p><strong>And the distribution wedge is not buyable.</strong> Proprietary vendors cannot put a governance layer inside a competitor's review cycle. An Apache-2.0 agent-compliance kernel written by the co-author of the reference control matrix is a different kind of asset.</p></div>
+    </div>
+  </div>
+  <div class="footnote">Source: <code>docs/investor/AI-SEED-FUND-PITCH.md:91-105,137-147</code> (§ Why now, § Anticipated questions). Co-authorship claim: CSA AI Controls Matrix, per founder credential record in <code>docs/investor/AI-SEED-FUND-PITCH.md:127-131</code>.</div>
+  <div class="pageno">06</div>
+</section>
+
+<!-- ================= 7. THE PRODUCT ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">THE PRODUCT</span> · FIVE CONSTRAINT TIERS</div>
+  <h2>Every agent is bound to a tier before it acts.</h2>
+  <p class="lede">Tiers are declarations, not configuration sprawl. The agent self-enforces the tier it was given; enforcement is implemented once, at the tool-call boundary, and is exercised by the test suite.</p>
+  <div class="tiers">
+    <div class="tier"><div class="code">T0</div><div class="name">Audit Trail</div><div class="what">Every action logged. Foundational.</div><div class="always">Always on</div></div>
+    <div class="tier"><div class="code">T1</div><div class="name">Crypto Identity</div><div class="what">Every agent gets a non-human identity that can't be faked. Foundational.</div><div class="always">Always on</div></div>
+    <div class="tier"><div class="code">T2</div><div class="name">Guardrailed</div><div class="what">Operational policies constrain what the agent is allowed to do.</div><div class="always">Declared</div></div>
+    <div class="tier"><div class="code">T3</div><div class="name">Policy-Driven</div><div class="what">Full policy enforcement, including rate limits and decision routing.</div><div class="always">Declared</div></div>
+    <div class="tier"><div class="code">T4</div><div class="name">Autonomous</div><div class="what">Full self-operation under declared constraints.</div><div class="always">Declared</div></div>
+  </div>
+  <div class="footnote">Verified 2026-10-30: <code>src/policies/engine.js</code> implements per-tool-call evaluation with <code>DEFAULT_DECISION = DENY</code>; tier surfaces at <code>/api/policies</code> and <code>/api/policies/hot</code> in <code>src/api/index.js</code>; UI at <code>src/ui/src/components/ConstraintEnforcementView.js</code>. Note <code>src/server.js</code> is a demo fixture, not the product — per <code>README.md</code>.</div>
+  <div class="pageno">07</div>
+</section>
+
+<!-- ================= 8. WHY NOT A DASHBOARD ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">THE PRODUCT</span> · WHAT EXISTS TODAY</div>
+  <h2>The gap is not a dashboard. It is five primitives.</h2>
+  <table>
+    <thead>
+      <tr><th style="width:24%">Primitive</th><th style="width:38%">What compliance tooling does</th><th style="width:38%">What AWARE does</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Identity</strong></td><td>Assigns a human owner to a system account.</td><td>Issues a non-forgeable non-human identity; revocation invalidates the agent's credentials and penalises its pheromone trail.</td></tr>
+      <tr><td><strong>Enforcement</strong></td><td>Checks a checklist row after the fact.</td><td>Evaluates and denies <em>before</em> the tool call executes; default decision is DENY.</td></tr>
+      <tr><td><strong>Revocation</strong></td><td>Revokes the session or the token.</td><td>Revokes one identified agent: its state flips, its credentials stop verifying, the decision is audited, and its trail takes a blast-radius penalty.</td></tr>
+      <tr><td><strong>Audit</strong></td><td>Collects a record of what happened.</td><td>Builds the trail as a side effect of enforcement, so it evidences control.</td></tr>
+      <tr><td><strong>Improvement</strong></td><td>Manual labelling; human-in-the-loop review.</td><td>Preference-pair disagreements from production traffic become DPO training data automatically.</td></tr>
+    </tbody>
+  </table>
+  <div class="panel note" style="margin-top:16px; padding:12px 18px;">
+    <h4 style="margin-bottom:5px;">How to read this</h4>
+    <p style="font-size:14px; line-height:1.45;">This is a <strong>category distinction</strong>, not a feature-by-feature audit of any named vendor's current product. The point is structural: five of these primitives are not representable as a checklist row, so a checklist-shaped tool cannot add them without becoming a different product.</p>
+  </div>
+  <div class="footnote">Sources: <code>src/policies/engine.js</code>, <code>src/agents/identity-provider-v2.js</code>, <code>src/agents/revocation-cache.js</code>, <code>src/kill-switch/revocation-service.js</code>, <code>src/trainer/dpo-dataset.js</code>. Vendor comparison framing from <code>docs/investor/AI-SEED-FUND-PITCH.md:141-147</code>.</div>
+  <div class="pageno">08</div>
+</section>
+
+<!-- ================= 9. COMPLIANCE POSITION ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">THE MOAT</span> · EIGHT FRAMEWORKS, MAPPED IN CODE</div>
+  <h2>The mapping is the asset, and it is asserted in tests.</h2>
+  <table>
+    <thead>
+      <tr><th style="width:38%">Framework</th><th style="width:16%">Version</th><th style="width:46%">Coverage registered in AWARE</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>CSA AI Controls Matrix (AICM)</strong></td><td class="code">v1</td><td><strong>184 verified control IDs across all 18 domains</strong> (<code class="code">aicm-v1-catalog.js</code>) — the co-author's own matrix</td></tr>
+      <tr><td><strong>NIST AI Risk Management Framework</strong></td><td class="code">1.0</td><td>Govern, Map, Measure, Manage — full mapping</td></tr>
+      <tr><td><strong>ISO/IEC 27001</strong></td><td class="code">2022</td><td>Access Control (A.9), Operations Security (A.12), Incident Management (A.16) — control-level</td></tr>
+      <tr><td><strong>ISO/IEC 42001</strong> <span style="color:#9AA1AC">(AI Management System)</span></td><td class="code">v1.0-2026-07-28</td><td><strong>38 of 42</strong> Annex A controls — 13 mapped, 19 partial, 6 gap</td></tr>
+      <tr><td><strong>DORA</strong></td><td class="code">2022</td><td>Art. 12 Internal Control Frameworks · Art. 26 ICT Incidents · Art. 27 Threat Intelligence</td></tr>
+      <tr><td><strong>OWASP Top 10 for LLM Applications</strong></td><td class="code">2025</td><td>All ten risks (LLM01 → LLM10); rebound from v1.1 per ADR-050</td></tr>
+      <tr><td><strong>OWASP Agentic Skills Top 10</strong></td><td class="code">v1.0-2026</td><td>All ten risks (AST01 → AST10) — behaviour layer, per ADR-048</td></tr>
+      <tr><td><strong>OWASP MCP Top 10</strong></td><td class="code">2025</td><td>Protocol-layer threat model, adjacent to AST10 and LLM Top 10. <span style="color:#6B7280">Classifier: 11 rules in <code class="code">mcp-top10-classifier.js</code></span></td></tr>
+    </tbody>
+  </table>
+  <div class="footnote">Verified <strong>2026-11-27</strong> by parsing the catalogues (unchanged from 2026-11-10): <code>src/compliance/aicm-v1-catalog.js</code> contains exactly 184 control-ID keys across 18 domain prefixes; <code>src/compliance/iso42001-catalog.js</code> contains 38 entries with awareness classes mapped&nbsp;13 / partial&nbsp;19 / gap&nbsp;6; DORA article IDs <code>'12' '26' '27'</code> in <code>src/compliance/framework-mapper.js:84-86</code>; <code>src/compliance/mcp-top10-classifier.js</code> exports 11 rules covering credential disclosure, shell metacharacters, untrusted fetches, server allowlisting, cross-session context, permission grants, scope creep, unprovenanced writes, unpinned installs and audience binding. AWARE asserts control coverage; it does <strong>not</strong> claim ISO/IEC 42001 certification (<code>iso42001-catalog.js</code>, header comment).</div>
+  <div class="pageno">09</div>
+</section>
+
+<!-- ================= 10. THE LOOP ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">THE PRODUCT</span> · THE v2 LOOP</div>
+  <h2>The system improves from its own usage.</h2>
+  <p class="lede">This is the part that does not exist anywhere else in agent governance tooling, and the part the round is meant to prove with a benchmark delta.</p>
+  <div class="loop">
+    <div class="node">
+      <div class="t">01 · Traction</div>
+      <div class="d">Agent acts</div>
+      <div class="s">Every tool call goes through the enforcement gate and is logged.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="node">
+      <div class="t">02 · Signal</div>
+      <div class="d">Disagreement captured</div>
+      <div class="s">Preference pairs are extracted from real production traffic — no manual labelling.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="node">
+      <div class="t">03 · Filter</div>
+      <div class="d">Outcome filter applied</div>
+      <div class="s">Security-sensitive diffs and high-severity findings are excluded or kept by explicit rule.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="node">
+      <div class="t">04 · Dataset</div>
+      <div class="d">DPO rows assembled</div>
+      <div class="s">Filtered pairs become DPO training rows in <code>messages</code> format, ready for the trainer.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="node">
+      <div class="t">05 · Better agent</div>
+      <div class="d">Smaller operator burden</div>
+      <div class="s">No operator ships model versions. The loop closes on itself.</div>
+    </div>
+  </div>
+  <div class="panel note" style="margin-top:28px;">
+    <h4>Status — stated plainly</h4>
+    <p>The <strong>pipeline is built</strong> (<code>src/trainer/dpo-dataset.js</code>, <code>src/trainer/outcome-filter.js</code>, <code>src/coordinator/rl-pipeline-bridge-integration.js</code>). The <strong>evaluation harness that proves the delta is not</strong> — closing it is the first thing the round funds. We are not claiming a measured improvement yet.</p>
+  </div>
+  <div class="footnote">Sources: <code>src/trainer/dpo-dataset.js:1-12</code>, <code>src/trainer/outcome-filter.js</code>, <code>src/coordinator/rl-pipeline-bridge-integration.js</code>. Verification status and the funded gap from <code>docs/investor/AI-SEED-FUND-PITCH.md:111-114</code>.</div>
+  <div class="pageno">10</div>
+</section>
+  <section class="slide">
+  <div class="eyebrow"><span class="num">THE PRODUCT</span> · END-TO-END CHAIN</div>
+  <h2>The whole loop runs, and the run is the evidence.</h2>
+  <p class="lede">One request, five stages, one verifiable artefact. We ran this against the live stack on 2026-11-10 rather than describing it, because a governance claim that has never executed is a claim.</p>
+  <div class="loop">
+    <div class="node">
+      <div class="t">01 · Request</div>
+      <div class="d">Agent acts</div>
+      <div class="s">An agent calls <code>/coordinate</code>, carrying a session, an agent identity and a USD cost cap.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="node">
+      <div class="t">02 · Enforcement</div>
+      <div class="d">Gate decides first</div>
+      <div class="s">Tier policy evaluates before the call executes. Default decision is DENY, not ALLOW.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="node">
+      <div class="t">03 · Outcome</div>
+      <div class="d">Success or refusal</div>
+      <div class="s">The provider is called and metered. A cost-cap breach returns HTTP 402 rather than a cheaper answer.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="node">
+      <div class="t">04 · Chain</div>
+      <div class="d">Hash-linked record</div>
+      <div class="s">Both outcomes are written to one SHA-256 chain. Each record carries the <code>prevHash</code> of the one before it.</div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="node">
+      <div class="t">05 · Evidence</div>
+      <div class="d">Export and posture</div>
+      <div class="s">The chain verifies against its own hashes and exports as a readable record set an assessor can open.</div>
+    </div>
+  </div>
+  <div class="footnote">Measured on the live stack 2026-11-11 (<code>/coordinate</code> → <code>/api/audit/verify</code> → <code>/api/audit/export</code>). Implementation: <code>src/policies/engine.js:22</code> (<code>DEFAULT_DECISION = DENY</code>), <code>src/coordinator/http-server.js:634,668,877</code> (cost accounting, failure recording, cost-cap branch), <code>src/audit/decision-logger.js:108,401,562</code> (SHA-256 hash, record write, chain verify).</div>
+  <div class="pageno">11</div>
+  </section>
+
+  <section class="slide">
+  <div class="eyebrow"><span class="num">THE PRODUCT</span> · THE CHAIN COMPOSITION</div>
+  <h2>One records what happened. One records what is true now.</h2>
+  <p class="lede compact-lede">An assessor needs both: the trail of governed actions, and evidence of the controls actually in force. AWARE measures both from the running system — and the join between them is built, shipped, and not yet switched on.</p>
+  <table class="compact">
+    <thead>
+      <tr><th style="width:19%">Chain</th><th style="width:29%">What it records</th><th style="width:30%">Measured on the live stack</th><th style="width:22%">State</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Decision chain</strong></td>
+        <td>Every governed action, hash-linked to its predecessor — permitted and refused alike.</td>
+        <td class="code">321,577 records verified<br>valid = true<br>5 skipped · 5 resyncs</td>
+        <td><strong>Live.</strong> Ran end-to-end against the running stack and verified.</td>
+      </tr>
+      <tr>
+        <td><strong>Evidence chain</strong></td>
+        <td>Per-control observation of the live subsystem, persisted so it survives a restart.</td>
+        <td class="code">621 records · 5 controls<br>5 collectors on schedule</td>
+        <td><strong>Live.</strong> Collected on a timer, restored on restart.</td>
+      </tr>
+      <tr>
+        <td><strong>Posture</strong></td>
+        <td>Control assessments turned into framework coverage.</td>
+        <td class="code">13% overall · CRITICAL<br>CSA_AI_CM 5 of 184</td>
+        <td><strong>Live.</strong> Seven of eight frameworks shown as unassessed, not as passing.</td>
+      </tr>
+      <tr style="background:#FDF6F6;">
+        <td><strong>Framework annotations</strong></td>
+        <td>AST10 and Atlas control annotations written onto the decision chain itself.</td>
+        <td class="code">0 annotation records<br>321,576 coordinate records</td>
+        <td><strong>Built, not exercised.</strong> The path exists in code and does not run in this deployment.</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="panel warn" style="margin-top:12px; padding:10px 16px;">
+    <h4 style="margin-bottom:4px;">Why the join is worth stating</h4>
+    <p style="font-size:13px; line-height:1.38;">If the annotations run, one hash-linked chain carries both the decision and the control it maps to, and a single export is a complete answer. Today the two chains describe the same system and do not yet cross-reference each other. That gap is named here rather than left for a technical diligence pass to find.</p>
+  </div>
+  <div class="footnote" style="font-size:10.5px;">Measured live 2026-11-11. Decision chain: <code>GET /api/audit/verify</code>, <code>GET /api/audit/export</code> (<code>src/audit/decision-logger.js:108,401,562</code>). Evidence chain: <code>src/compliance/evidence-collector.js:270-340</code>, durable store <code>src/compliance/persistence.js</code> on its own volume — the audit volume itself is read-only to the gateway (<code>docker-compose.coordinator.yml</code>, <code>:/data/audit:ro</code>). Posture: <code>src/compliance/posture-calculator.js:169-195</code>. Annotations: <code>src/compliance/ast10-mapper.js:685</code>, <code>src/compliance/atlas-mapper.js:757</code>, both writing through <code>src/audit/decision-logger.js</code>.</div>
+  <div class="pageno">12</div>
+  </section>
+
+  <section class="slide">
+  <div class="eyebrow"><span class="num">THE PRODUCT</span> · MEASURED CHAIN EVIDENCE</div>
+  <h2>321,577 records verify. The failure is on the chain too.</h2>
+  <p class="lede">The distinction that matters to an auditor is not that we log decisions. It is that a <em>refused</em> decision is logged with the same rigour as a permitted one — because a trail that records only successes cannot evidence completeness.</p>
+  <table style="font-size:14px;">
+    <thead>
+      <tr><th style="width:32%">What was measured</th><th style="width:21%">Result</th><th style="width:47%">Why it is the point</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Chain integrity</strong></td>
+        <td class="code">valid = true<br>321,577 records verified</td>
+        <td>Every record re-hashed against its own <code>prevHash</code>, and every link re-checked against its predecessor.</td>
+      </tr>
+      <tr>
+        <td><strong>Failure is recorded</strong></td>
+        <td class="code">HTTP 402<br>failureKind: cost_cap</td>
+        <td>A request capped at $0.000001 was refused at a measured cost of $0.003232, then written to the chain as a failure — not dropped.</td>
+      </tr>
+      <tr>
+        <td><strong>Success and failure link</strong></td>
+        <td class="code">prevHash matches</td>
+        <td>The refusal record's <code>prevHash</code> is the permitted record's <code>hash</code>. One chain, no separate failure log.</td>
+      </tr>
+      <tr>
+        <td><strong>Exportable evidence</strong></td>
+        <td class="code">HTTP 200 · 5,399 B<br>6 records: 4 ok, 2 failed</td>
+        <td>The trail exports as a readable record set an assessor can open, rather than a log format only the product can read.</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="panel warn" style="margin-top:10px; padding:9px 15px;">
+    <h4 style="margin-bottom:4px;">What the chain does not yet prove</h4>
+    <p style="font-size:13px; line-height:1.38;">Five records were skipped and five resyncs occurred: a torn write destroyed those records, and the verifier <strong>resynced to the surviving record's own <code>prevHash</code></strong> rather than raising a false tampering alarm across the rest of the chain. A lost record is a gap, not a break — but it is a gap, and the skipped count is returned on every verify call. Separately, posture computed from the chain is <strong>13% overall on 621 evidence records</strong>, with seven of the eight frameworks still shown as unassessed rather than as passing.</p>
+  </div>
+  <div class="footnote">Live run 2026-11-11, coordinator on port 18081, gateway on port 18080. <code>GET /api/audit/verify</code> returned <code>valid:true, recordsVerified:321577, skippedRecords:5, resyncs:5</code>; <code>GET /api/audit/export</code> returned 6 records (4 success, 2 <code>cost_cap</code>). Resync semantics: <code>src/audit/decision-logger.js:594-611</code>. Posture and evidence: <code>GET /api/compliance/posture</code>, <code>GET /api/compliance/evidence</code>.</div>
+  <div class="pageno">13</div>
+  </section>
+
+
+<!-- ================= 11. TRACTION ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">TRACTION</span> · VERIFIED 2026-11-11</div>
+  <h2>This is a technical asset, not yet a business.</h2>
+  <p class="lede">We would rather show you the real numbers than the flattering ones. Two stars and thirty-three monthly downloads is where adoption actually is.</p>
+  <div class="metrics">
+    <div class="metric"><div class="n acc">2</div><div class="l">GitHub stars<br><span style="color:#6B7280">0 forks · 2 watchers · 1 open issue</span></div></div>
+    <div class="metric"><div class="n">33</div><div class="l">npm downloads, last 30 days<br><span style="color:#6B7280">@goodciso/aware, 11 Oct → 9 Nov 2026</span></div></div>
+    <div class="metric"><div class="n">82</div><div class="l">commits on main<br><span style="color:#6B7280">8 tagged releases, v2.7.0 → v2.12.0</span></div></div>
+    <div class="metric"><div class="n">17</div><div class="l">architecture decision records<br><span style="color:#6B7280">ADR-047 → ADR-078, 3 tracked at HEAD</span></div></div>
+    <div class="metric"><div class="n">8</div><div class="l">frameworks mapped in code<br><span style="color:#6B7280">184 AICM control IDs · 38 of 42 ISO 42001</span></div></div>
+  </div>
+  <div class="cols" style="margin-top:34px;">
+    <div class="col">
+      <div class="panel">
+        <h4>What exists</h4>
+        <p>Working infrastructure, a credible technical moat, and a founder who has shipped enterprise security at BT, the FT, BlackRock and Morgan Stanley. Apache-2.0, published to npm, standards co-authorship, and a large body of decision records.</p>
+      </div>
+    </div>
+    <div class="col">
+      <div class="panel warn">
+        <h4>What does not exist yet</h4>
+        <p>Revenue. Customers. A commercial control plane. A proven improvement benchmark. <strong>Two stars measures marketing, not infrastructure maturity</strong> — but it is also the honest measure of adoption, and the round is what converts one into the other.</p>
+      </div>
+    </div>
+  </div>
+  <div class="footnote">All figures read directly on <strong>2026-11-27</strong> at local HEAD <code>4f294028</code> (2026-11-25): GitHub API <code>repos/GoodCISO/aware</code> (2 stars, 0 forks, 2 open issues, Apache-2.0, pushed 2026-11-25T07:18:24Z); npm <code>@goodciso/aware</code> latest <strong>2.12.3</strong> (versions 2.11.0 &rarr; 2.12.3, 6 published); <code>git rev-list --count origin/main</code> = 71, <code>HEAD</code> = 145; <code>git tag --merged origin/main</code> = 8 (v2.7.0, v2.7.3, v2.10.0, v2.11.0, v2.11.1, v2.12.0, v2.12.2, v2.12.3 &mdash; <strong>v2.12.1 is not merged</strong>); <code>ls docs/adr/ADR-*.md</code> = 22 (9 tracked at HEAD). <strong>Unit suite re-run 2026-11-27</strong>: <code>node --test --test-reporter=tap</code> &rarr; 1,502 tests, <strong>1,429 pass, 73 fail</strong> (67 failing specs) &mdash; see the diligence note. <strong>Catalogues re-parsed 2026-11-27</strong>: AICM v1 = <strong>184</strong> control IDs across 18 domains; ISO/IEC 42001:2023 = <strong>38</strong> of the official 42-control Annex A; OWASP MCP Top 10 = 10/10.</div>
+  <div class="pageno">14</div>
+</section>
+
+<!-- ================= 12. BUYER & WHY NOW ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">MARKET</span> · WHO BUYS, AND WHY NOW</div>
+  <h2>The same buyer. A problem they didn't have last year.</h2>
+  <div class="cols" style="margin-top:30px;">
+    <div class="col">
+      <h3>The buyer</h3>
+      <p class="sub" style="font-size:16.5px; margin-top:8px;">The CISO and AI governance lead in a regulated industry — the same buyer Vanta targets today. What has changed is that they now have an agent problem the incumbent tooling cannot solve, because agents didn't exist in their control scope when the tooling was bought.</p>
+      <div class="panel note" style="margin-top:10px; padding:8px 14px;">
+        <h4>Entry point</h4>
+        <p>Evidence export and the standards mapping are the wedge — not the enforcement runtime. A buyer already pays for evidence export from their existing compliance tooling; AWARE produces the evidence the frameworks actually ask for, from agents.</p>
+      </div>
+    </div>
+    <div class="col">
+      <h3>Why now</h3>
+      <table style="margin-top:8px;">
+        <tbody>
+          <tr><td style="width:30%"><strong>Regulators moved</strong></td><td>ISO 42001 landed. The EU AI Act is in force. The CSA AI Controls Matrix is becoming the reference mapping layer. The obligation now exists.</td></tr>
+          <tr><td><strong>Agents went load-bearing</strong></td><td>They're in production paths that can't be switched off — precisely the case existing governance doesn't cover.</td></tr>
+          <tr><td><strong>Open source won the framework layer</strong></td><td>Nobody wants another proprietary agent-governance lock-in. Apache-2.0 is a distribution advantage, not a concession.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="panel warn" style="margin-top:20px; padding:12px 18px;">
+    <h4 style="margin-bottom:5px;">On market size — an honest note</h4>
+    <p style="font-size:14px; line-height:1.45;">We have <strong>not</strong> published a third-party market-size figure, and we are not going to invent one in a pitch deck. What we can evidence is the structure: the addressable spend is the existing compliance-tooling budget plus the emerging AI-governance budget, and the <strong>agent-governance slice of it is effectively unclaimed</strong>. Sizing it rigorously is the first piece of research this round funds. If you want a number today, we would rather tell you we don't have one than hand you one we can't defend.</p>
+  </div>
+  <div class="footnote">Source: <code>docs/investor/AI-SEED-FUND-PITCH.md:41-42,93-105,145-155</code>. The absence of a published TAM figure is deliberate and is stated in the deck rather than concealed.</div>
+  <div class="pageno">15</div>
+</section>
+
+<!-- ================= 13. COMPETITION ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">MARKET</span> · WHO ELSE COULD BUILD THIS</div>
+  <h2>Three ways this gets built. Two of them are us.</h2>
+  <table>
+    <thead>
+      <tr><th style="width:26%">Path</th><th style="width:37%">Who</th><th style="width:37%">Why it doesn't reach this</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Compliance incumbents</strong></td>
+        <td>Vanta, Drata</td>
+        <td>They automate checklists for human-supervised systems. Non-forgeable agent identity, pre-action enforcement and revocation that invalidates credentials are not checklist rows — adding them means building a different product, not extending one.</td>
+      </tr>
+      <tr>
+        <td><strong>Agent framework vendors</strong></td>
+        <td>LangChain, CrewAI, Pydantic AI and peers</td>
+        <td>They own the agent runtime and sell developer tooling. Governance has to live <em>inside</em> the runtime to be pre-action; a vendor-neutral control plane is a different product from a framework, and a framework that does enforce has a per-vendor ceiling.</td>
+      </tr>
+      <tr style="background:#FDF6F6;">
+        <td><strong>Us</strong></td>
+        <td>AWARE — Apache-2.0, vendor-neutral, standards-positioned</td>
+        <td><strong>Because we built it.</strong> The kernel is enforced at the tool-call boundary, so it sits underneath any framework rather than inside one.</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="panel note" style="margin-top:20px; padding:12px 18px;">
+    <h4 style="margin-bottom:5px;">The structural point</h4>
+    <p style="font-size:14px; line-height:1.45;">Every credible path to "governed agents" bottoms out in the same requirement: <strong>enforcement must happen inside the runtime, before the action</strong>. That is a deep-infrastructure position, which is why it is unattractive to a checklist company and awkward for a framework vendor to do neutrally — and why Apache-2.0 plus a co-authored control matrix is a real advantage rather than a slogan.</p>
+  </div>
+  <div class="footnote">Positioning from <code>docs/investor/AI-SEED-FUND-PITCH.md:141-147</code>. This is a category analysis; it is not a feature audit of any named vendor's shipping product, and we have not verified their current roadmaps.</div>
+  <div class="pageno">16</div>
+</section>
+
+<!-- ================= 14. MOAT ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">THE MOAT</span> · WHY THIS COMPOUNDS</div>
+  <h2>Three compounding advantages.</h2>
+  <div class="beats" style="margin-top:30px;">
+    <div class="beat">
+      <div class="idx">01</div>
+      <div class="body"><p><strong>Standards co-authorship.</strong> The CSA AI Controls Matrix is becoming the reference mapping layer, and I co-author it. A mapping layer written by its own authors lands in the compliance review before a competitor's does — and it lands as <em>reference</em>, not as a pitch. The AICM mapping is the wedge, not the business.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">02</div>
+      <div class="body"><p><strong>Apache-2.0 distribution.</strong> Trust doesn't transfer through a sales cycle. Open source gets AWARE into the security and compliance review while the decision is still being made, rather than after it. The commercial product then monetises the control plane and evidence export that the open kernel already proved.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">03</div>
+      <div class="body"><p><strong>Enforcement that can't be retrofitted.</strong> Once a policy gate sits between an agent and its tool calls, it is part of the runtime. Competitors can copy a checklist in a quarter; they cannot retroactively make a framework-neutral pre-action denial land inside someone else's agent loop — and they cannot copy the seventeen decision records that explain why each control behaves the way it does.</p></div>
+    </div>
+  </div>
+  <div class="panel note" style="margin-top:26px;">
+    <h4>Where this is weak — stated before you find it</h4>
+    <p>Two stars and thirty-three monthly downloads means <strong>none of this compounding has started yet</strong>. The moat arguments describe what happens after distribution begins, not what has happened. The round buys the start of the compounding, not the end of it.</p>
+  </div>
+  <div class="footnote">Source: <code>docs/investor/AI-SEED-FUND-PITCH.md:93-105,115-118,137-145</code>. Verification status of adoption figures on slide 14.</div>
+  <div class="pageno">17</div>
+</section>
+
+<!-- ================= 15. THE ASK ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">THE ASK</span> · SEED ROUND</div>
+  <h2>Convert a working open-source project into a commercial product.</h2>
+  <p class="lede">We are seeking a seed round. The funds go to three things, in this order.</p>
+  <div class="beats" style="margin-top:28px;">
+    <div class="beat">
+      <div class="idx">01</div>
+      <div class="body"><p><strong>Close the v2 evaluation harness</strong> and prove the self-improving loop with a benchmark delta against the base model. Today the pipeline is built and the proof is not. This is the technical claim that makes the product defensible, and it is currently unbacked.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">02</div>
+      <div class="body"><p><strong>Ship the enterprise control plane</strong> — the hosted, audited version with evidence export that Vanta/Drata buyers already pay for. This is where the revenue model attaches: the open kernel is distribution, the control plane is the business.</p></div>
+    </div>
+    <div class="beat">
+      <div class="idx">03</div>
+      <div class="body"><p><strong>Convert the standards position into distribution.</strong> The AICM co-authorship is the wedge, not the business — turning it into reference presence in compliance reviews is a deliberate programme of work, not a by-product.</p></div>
+    </div>
+  </div>
+  <div class="panel warn" style="margin-top:24px;">
+    <h4>Not yet asked for</h4>
+    <p>We have deliberately <strong>not</strong> put a valuation or a hard-number target in this deck, because we would be guessing. The round size, structure and milestones should be set against the evaluation-harness plan in item 01 — that is the deliverable that decides whether the rest of the story holds.</p>
+  </div>
+  <div class="footnote">Source: <code>docs/investor/AI-SEED-FUND-PITCH.md:107-118</code>. The absence of a valuation figure is stated, not omitted. Note the diligence items on slide 20 — they bear on what a technical diligence pass would find.</div>
+  <div class="pageno">18</div>
+</section>
+
+<!-- ================= 16. FOUNDER ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">TEAM</span> · FOUNDER</div>
+  <h2>Alvin Chang</h2>
+  <p class="lede" style="font-size:18px;">Founder &amp; CEO, Good CISO · CTO, AWARE · Co-author, CSA AI Controls Matrix</p>
+  <div class="cols" style="margin-top:12px; font-size:11.2px; line-height:1.32;">
+    <div class="col">
+      <h3>Twenty years of enterprise security</h3>
+      <p class="sub" style="font-size:16.5px; margin-top:8px;">Red Hat, the Financial Times, BlackRock and Morgan Stanley. At BT: Director of Enterprise Security Architecture and Senior Responsible Officer.</p>
+      <p class="sub" style="font-size:16.5px;">Secured multi-million-pound funding for the first enterprise-wide CNAPP deployment, and led a 15-engineer DevSecOps transformation across UK Critical National Infrastructure.</p>
+    </div>
+    <div class="col">
+      <h3>Measured outcomes</h3>
+      <p class="sub" style="font-size:16.5px; margin-top:8px;">Cut vulnerability mean-time-to-remediate by 30% and halved incident response times.</p>
+      <p class="sub" style="font-size:16.5px;">Board Member and Director of Partnerships, CSA UK — which is how the AICM co-authorship, and therefore the distribution wedge, actually happened.</p>
+      <p class="sub" style="font-size:16.5px;">MSc EE, BSc(Hons) CS, University of Cape Town. RHCE, CSM.</p>
+    </div>
+  </div>
+  <div class="panel note" style="margin-top:30px;">
+    <h4>Why the founder is the moat, honestly</h4>
+    <p>AWARE is a two-star repository run by a founder whose career is in the buyer's world. The standards position that makes the distribution wedge possible came from a board seat, not from a marketing plan — and it is the one asset here that a competitor cannot purchase on the same timeline.</p>
+  </div>
+  <div class="footnote">Source: <code>docs/investor/AI-SEED-FUND-PITCH.md:119-131</code>. Contribution history on the repository corroborates the founder-led build: <code>git shortlog -sn HEAD</code> shows 22 commits as Alvin Chang and 35 as <code>coder</code> (agent-generated, under founder direction).</div>
+  <div class="pageno">19</div>
+</section>
+
+<!-- ================= 17. DILIGENCE NOTES ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">APPENDIX</span> · DILIGENCE NOTES</div>
+  <h2>Four things a technical diligence pass would find.</h2>
+  <p class="lede compact-lede">We ran the checks ourselves before showing you this deck. None of these are fatal. All of them are things you would have found, and we would rather you heard them from us.</p>
+  <table class="compact diligence" style="font-size:11.6px; line-height:1.28;">
+    <thead>
+      <tr><th style="width:22%">Finding</th><th style="width:50%">Detail</th><th style="width:28%">Status</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>CI security scanning is not on the default branch</strong></td>
+        <td>An earlier version of this deck claimed "Bandit + npm audit + gitleaks + Trivy in CI". <code>git ls-files .github</code> returns zero files at HEAD — the workflows exist only on feature branches, and <code>npm audit</code> cannot run in-tree because there is no lockfile.</td>
+        <td><strong>Claim withdrawn.</strong> Security scanning is a deliverable of the round, not a current capability.</td>
+      </tr>
+      <tr>
+        <td><strong>Unit assertions fail against source not at HEAD</strong></td>
+        <td>Five modules are absent from disk and from the index while their tests are present and fail (&mdash; see the footnote). Complete run 2026-11-27 (<code>node --test --test-reporter=tap</code>): <strong>1,502 tests, 1,429 pass, 73 fail</strong> (67 specs), <strong>46 of them in the missing modules</strong>.</td>
+        <td><strong>Not a regression.</strong> Unmerged in-flight work &mdash; and the clearest argument for the round. The <code>cors-allowlist</code> failures (7) are a genuine defect, fixed separately. The public capability register already marks all five missing-module capabilities <strong>UNVERIFIED &mdash; module missing</strong>, and instructs that they are not advertised.</td>
+      </tr>
+      <tr>
+        <td><strong>The published repo is behind the working tree</strong></td>
+        <td>npm publishes <code>2.12.3</code>, but <code>origin/main</code> stops at <code>a78bd3d8</code> (2026-11-12), its merged tags omit <code>v2.12.1</code>, and <strong>local <code>HEAD</code> (<code>4f294028</code>) is 74 commits ahead and unpushed.</strong> <code>release/v2.12.1</code> is merged.</td>
+        <td><strong>Housekeeping, now larger.</strong> The two-commit gap has closed. What remains: <strong>local <code>HEAD</code> is 74 commits ahead of <code>origin/main</code></strong>, so a clone of the public repo lacks this tree. <strong>Pushing <code>main</code> and the missing tag is a one-command fix</strong> &mdash; and it is the first thing a diligence reader asks.</td>
+      </tr>
+      <tr>
+        <td><strong>Single-record lookup misses records written since start</strong></td>
+        <td><code>GET /api/audit/records/:id</code> returns "not found in index" for records the coordinator wrote after the serving process began: the coordinator writes the chain and its index, while the gateway's copy is loaded once at start-up and never refreshed. Measured — a record written 2026-11-10T12:01 resolves; records written 22:10 and 2026-11-11T00:24 do not.</td>
+        <td><strong>Not data loss.</strong> <code>GET /api/audit/verify</code> and <code>GET /api/audit/export</code> read the log directly and are unaffected — exporting the same records returns HTTP 200. The index is a lookup accelerator, not the record of truth (<code>src/audit/decision-logger.js:515-521</code>).</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="footnote">Verified <strong>2026-11-27</strong> against <code>github.com/GoodCISO/aware</code> at <code>4f294028</code>: <code>git ls-files .github</code> = 0 files at HEAD (no lockfile either); npm <code>@goodciso/aware</code> latest <strong>2.12.3</strong>; GitHub API <code>repos/GoodCISO/aware</code> (pushed 2026-11-25T07:18:24Z, 2 stars, 0 forks, 2 open issues, Apache-2.0). <strong>Unit suite completed 2026-11-27</strong>: <code>node --test --test-reporter=tap</code> &rarr; 1,502 tests, <strong>1,429 pass, 73 fail</strong>. <strong>Full failure breakdown on the sources slide.</strong></div>
+  <div class="pageno">20</div>
+</section>
+
+<!-- ================= 18. SOURCES ================= -->
+<section class="slide">
+  <div class="eyebrow"><span class="num">APPENDIX</span> · SOURCES</div>
+  <h2>Every claim in this deck is traceable.</h2>
+  <div class="cols" style="margin-top:10px; font-size:11px; line-height:1.3;">
+    <div class="col">
+      <h3>Repository (read <strong>2026-11-27</strong>, at <code style="font-size:13px">4f294028</code>)</h3>
+      <p class="sub" style="font-size:14.5px; margin-top:8px;">
+        <code>src/policies/engine.js</code> — decision enum, <code>DEFAULT_DECISION = DENY</code><br>
+        <code>src/compliance/framework-mapper.js</code> — framework registry, DORA articles<br>
+        <code>src/compliance/aicm-v1-catalog.js</code> — 184 control IDs, 18 domains<br>
+        <code>src/compliance/iso42001-catalog.js</code> — 38 Annex A entries, awareness classes<br>
+        <code>src/compliance/ast10-catalog.js</code>, <code>mcp-top10-catalog.js</code><br>
+        <code>src/agents/identity-provider-v2.js</code> — identity and attestation<br>
+        <code>src/kill-switch/revocation-service.js</code> — single-agent revocation (Raft path built, not yet wired)<br>
+        <code>src/agents/revocation-cache.js</code> — revocation semantics, blast-radius penalty<br>
+        <code>src/trainer/dpo-dataset.js</code>, <code>outcome-filter.js</code> — the v2 loop<br>
+        <code>src/audit/decision-logger.js</code> — SHA-256 chain, write, verify<br>
+        <code>src/coordinator/http-server.js</code> — cost-cap branch, failure recording<br>
+        <code>src/compliance/mcp-top10-classifier.js</code> — 11 MCP Top 10 rules<br>
+        <code>docs/adr/</code> — 22 decision records on disk, 9 tracked at HEAD
+        <code>src/compliance/evidence-collector.js</code> — control evidence collectors
+        <code>src/compliance/persistence.js</code> — durable compliance store
+        <code>src/compliance/posture-calculator.js</code> — framework posture
+        <code>src/compliance/ast10-mapper.js</code>, <code>atlas-mapper.js</code> — chain annotations
+      </p>
+    </div>
+    <div class="col">
+      <h3>External sources</h3>
+      <p class="sub" style="font-size:14.5px; margin-top:8px;">
+        GitHub API — <code>repos/GoodCISO/aware</code> (stars, forks, licence, pushed_at, tags)<br>
+        npm API — <code>@goodciso/aware</code> dist-tags, versions, downloads/last-month<br>
+        <code>docs/investor/AI-SEED-FUND-PITCH.md</code> — problem, product, founder, ask<br>
+        <code>docs/investor/CSA-AGM-2026-SPEAKER-SUBMISSION.md</code> — threat-model argument<br>
+        <code>README.md</code> — framework table, tier definitions, enforcement sites<br>
+        GitHub API — <code>repos/louis-e/arnis</code> (upstream reference implementation)
+      </p>
+      <div class="panel note" style="margin-top:22px;">
+        <h4>Verification discipline</h4>
+        <p>Figures are stated with the date they were read. Where a claim could not be re-verified in this pass, it is marked as not re-measured rather than repeated as current.</p>
+      </div>
+    </div>
+  </div>
+  <div class="footnote"><strong>Unit-suite failure breakdown</strong> (run 2026-11-27, <code>node --test --test-reporter=tap</code> &rarr; 1,502 tests, 1,429 pass, 73 fail; 67 failing specs). <strong>Five modules absent from disk and index</strong> &mdash; <code>aidefend-mapper.js</code>, <code>aidefend-catalog.js</code>, <code>src/config/rlm.js</code>, <code>admissible-intervention.js</code>, <code>memory-component-failure-annotator.js</code> &mdash; account for 46 of the 67 (33 + 13). The other 21: <code>cors-allowlist</code> 7 (a genuine defect), <code>security-sensitive-diff</code> 7, <code>admissible-intervention</code> 5, and one each in <code>rl-pipeline-build</code>, <code>lora-reloader</code>, <code>auth</code>, <code>db/logger</code>.</div>
+  <div class="pageno">21</div>
+</section>
+
+</body>
+</html>

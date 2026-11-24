@@ -1,0 +1,16 @@
+# src/ui/.dockerignore -- keeps the UI image build context to what the
+# image actually needs.
+#
+# The UI image now COMPILES the bundle inside the image (see
+# Dockerfile.ui). Without this file, `COPY . ./` would ship the host's
+# 1.5 GB node_modules into the build context on every build, and the
+# host's node_modules (built for macOS/arm64) would shadow the
+# container's Linux dependencies.
+#
+# The bundle is built in-image, so a stale host build/ must not leak in
+# either: if it did, the image would carry whatever the host last built
+# rather than what this commit says.
+node_modules
+build
+npm-debug.log*
+.DS_Store

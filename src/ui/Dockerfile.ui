@@ -1,6 +1,53 @@
+# src/ui/Dockerfile.ui -- the UI image the coordinator compose builds.
+#
+# WHY THIS FILE COMPILES IN-IMAGE (it used to just COPY build/).
+#
+# The previous version was:
+#
+#   FROM nginx:alpine
+#   COPY build/ /usr/share/nginx/html
+#   COPY nginx.conf /etc/nginx/conf.d/default.conf
+#
+# `build/` is GITIGNORED (the repo's .gitignore line 8 is `build/`), so it
+# exists only as a LOCAL ARTEFACT of whoever last ran `npm run build` on
+# the host. A fresh clone of the deploy tree has no `build/` at all, and
+# the compose build fails outright:
+#
+#   failed to solve: failed to calculate cache key:
+#   failed to calculate checksum of ref ...: "/build": not found
+#
+# So the image was reproducible only in the sense that it reproduced
+# WHATEVER the host happened to have built -- including a bundle built
+# from a DIFFERENT commit, or from a tree with untracked fixes in it.
+# The image content did not follow the commit. That is the same class of
+# defect as the missing trust-score.js: the build context, not the
+# commit, decided what shipped.
+#
+# This file now builds the bundle FROM SOURCE inside the image, so the
+# image content follows the commit that was checked out.
+#
+# The build context for this service is ./src/ui (see
+# docker-compose.coordinator.yml), which is what makes the relative
+# COPY paths below resolve.
+
+FROM node:22-alpine AS builder
+
+WORKDIR /app
+
+# Dependencies first, so a source-only change does not re-run npm install.
+# No lockfile is tracked in the repo, so this resolves from package.json.
+COPY package.json ./
+RUN npm install --no-audit --no-fund
+
+# Source, then the build. A missing module here fails the IMAGE BUILD
+# (the error names the file), which is what we want: the build context
+# no longer has to contain a stray untracked file to succeed.
+COPY . ./
+RUN npm run build
+
 FROM nginx:alpine
 
-COPY build/ /usr/share/nginx/html
+COPY --from=builder /app/build /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 80

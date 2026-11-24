@@ -35,8 +35,11 @@
 #   curl -sS http://127.0.0.1:18081/health  # coordinator
 #   curl -sS http://127.0.0.1:18081/version # coordinator identity
 #
-# [date-redacted]: Ollama sidecar REMOVED. AWARE_MODE=online runs the
-# coordinator on the primary LLM provider only. See docs/adr/ADR (internal) amendment at
+# [date-redacted]: Ollama sidecar REMOVED. The coordinator's mode is an
+# OPERATOR setting, read from the credential store (ADR-084) - it is no
+# longer pinned to `online` by this file. On this host the store carries
+# `AWARE_MODE=hybrid`, which keeps the host's Ollama daemon reachable at
+# OLLAMA_URL as a fallback tier. See docs/adr/ADR (internal) amendment at
 # the bottom of that file (and the bring-up script) for the
 # rationale. The previous ollama-sidecar smoke-test line
 # (curl http://127.0.0.1:11434/api/tags) is no longer applicable.
@@ -76,7 +79,8 @@ volumes:
   aware-2-audit-data:
     name: aware-2-audit-data
   # aware-2-ollama-models REMOVED [date-redacted]: Ollama sidecar deprecated.
-  # Coordinator now runs AWARE_MODE=online on the primary LLM provider only. See ADR (internal)
+  # The coordinator's mode is an operator setting read from the credential
+  # store (ADR-084). See ADR (internal)
   # amendment at the bottom of that file. The named volume can be
   # cleaned up with:
   #   docker volume rm aware-2-ollama-models
@@ -256,14 +260,63 @@ services:
       # network access only.
       - COORDINATOR_HOST=${COORDINATOR_HOST:-0.0.0.0}
       - COORDINATOR_PORT=8080
-      # [date-redacted]: AWARE_MODE=online (was hybrid). Ollama sidecar
-      # removed; coordinator now runs on the primary LLM provider only. See ADR (internal)
-      # amendment. If the primary LLM provider is unavailable, /coordinate returns
-      # 503 (single-client-mode behavior). The previous offline
-      # fallback to Ollama no longer exists.
-      - AWARE_MODE=${AWARE_MODE:-online}
+      # ADR-084: AWARE_MODE is NOT declared here.
+      #
+      # It was `AWARE_MODE=${AWARE_MODE:-online}` until ADR-084. The
+      # `environment:` block WINS over `env_file:` on every key it names,
+      # so that line did not merely default the mode - it OVERRODE the
+      # operator's credential store, which is the one place AWARE_MODE
+      # is actually configured on this host (the store carries
+      # `AWARE_MODE=hybrid`, set 2026-07-12 to enable the Ollama
+      # fallback tier).
+      #
+      # Measured 2026-11-24: the live `aware-2-coordinator` runs
+      # `AWARE_MODE=hybrid`, but the compose file resolved `online` in a
+      # clean shell and in a shell with the store sourced. The live
+      # container holds `hybrid` only because it was created from a shell
+      # that had the store exported - an undocumented, unreproducible
+      # step. A `docker compose up -d` from any other shell silently
+      # dropped the coordinator out of hybrid mode.
+      #
+      # THE GUARD IS NOT WEAKENED. The fail-closed guard lives in the
+      # APPLICATION, not in this file:
+      #   src/config/index.cjs:435 - `if (config.model.mode === 'online'
+      #   && !config.model.providerApiKey) throw ...`
+      # The guard fires on the RESOLVED mode. With AWARE_MODE absent
+      # from the container environment, the app's own default applies:
+      #   src/config/index.cjs:254 - enumOf('AWARE_MODE',
+      #     ['online','hybrid','offline'], 'hybrid')
+      # so an unset AWARE_MODE is `hybrid`, and `hybrid` does NOT require
+      # a provider key (the guard is `mode === 'online'` only). The
+      # guard therefore still refuses to boot an `online` coordinator
+      # with no provider key, exactly as before.
+      #
+      # The behaviour that IS changed: an operator who wants `online`
+      # mode must now say so in the credential store (or in the shell),
+      # not rely on the compose default. That is the point - one source.
+      #
+      # The store is REQUIRED by default (see the env_file block below),
+      # so on a host with no store the coordinator does not start at all
+      # and compose names the missing FILE. That is strictly louder than
+      # the old behaviour, where a missing store plus the compose
+      # default produced an `online` coordinator that crash-looped on
+      # the guard.
       - AWARE_REQUEST_TIMEOUT_MS=${AWARE_REQUEST_TIMEOUT_MS:-120000}
-      - AWARE_REQUEST_COST_CAP_USD=${AWARE_REQUEST_COST_CAP_USD:-1.0}
+      # ADR-084: AWARE_REQUEST_COST_CAP_USD is NOT declared here either.
+      #
+      # Same mechanism, same fix. It was
+      # `AWARE_REQUEST_COST_CAP_USD=${AWARE_REQUEST_COST_CAP_USD:-1.0}`,
+      # which overrode the store's `AWARE_REQUEST_COST_CAP_USD=1000`
+      # (the store's value is the documented "effectively unbounded for
+      # any realistic single request" setting; the compose default is
+      # 1.0). Measured 2026-11-24: the live coordinator runs with 1000;
+      # the compose file resolved 1.0. A re-up would have lowered the
+      # per-request spend cap by 1000x, and the symptom of that is a
+      # provider quota error rather than a config error.
+      #
+      # The app's own default is also 1.0
+      # (src/config/index.cjs:200), so a host whose store omits the key
+      # gets 1.0 from the application, not from compose.
       - AWARE_KILL_SWITCH=${AWARE_KILL_SWITCH:-0}
       # [date-redacted]: API key wiring. The canonical env var is
       # PROVIDER_API_KEY. We also pass through LLM_API_KEY for
@@ -295,12 +348,27 @@ services:
       # already honours options.model; AWARE now passes it through, and
       # this env var selects it. MiniMax-M3.1-Flash is the default.
       #
-      # ADR-083: AWARE_PROVIDER_MODEL and AWARE_REQUEST_COST_CAP_USD are
-      # ALSO store-owned (the canonical store carries both) but are NOT
-      # removed here, because their compose defaults are non-secret
-      # operator-tunable settings, not secrets. See the env_file block for
-      # the precedence rule.
-      - AWARE_PROVIDER_MODEL=${AWARE_PROVIDER_MODEL:-MiniMax-M3.1-Flash}
+      # ADR-084: AWARE_PROVIDER_MODEL is NOT declared here either.
+      #
+      # ADR-083 left it declared, on the reasoning that a non-secret
+      # operator-tunable setting is different from a secret. That
+      # reasoning was wrong about the MECHANISM: `environment:` wins over
+      # `env_file:` for ANY key it names, secret or not, so the compose
+      # default shadowed the store's value exactly as it shadowed the
+      # provider key. The credential store carries
+      # `AWARE_PROVIDER_MODEL=MiniMax-M3.1-Flash`.
+      #
+      # This one is value-neutral TODAY - the store's value and the
+      # compose default are byte-identical (both digest 1ee719c4d26a, and
+      # so is the live container's). It is fixed here because the defect
+      # is the shadowing, not the value: the day an operator changes the
+      # model in the store, the compose default would silently win, and
+      # the change would appear to do nothing. A guard test now asserts
+      # no store-owned key is named in `environment:`.
+      #
+      # The app's own default is the same value
+      # (src/config/index.cjs:265), so a store that omits the key is
+      # unaffected.
       # [date-redacted]: OLLAMA_URL re-enabled and pointed at the host's
       # macOS Ollama daemon. The container-side default of 127.0.0.1:11434
       # points at the container's own loopback (no ollama runs there);
@@ -389,16 +457,32 @@ services:
     # the old soft behaviour (offline / CI bring-up with no credentials)
     # sets AWARE_CREDENTIALS_REQUIRED=false; the default is loud.
     #
-    # PRECEDENCE (ADR-083): Compose merges `environment:` and `env_file:`
-    # into one container environment, and `environment:` WINS on every key
-    # it names. Every key the store owns is therefore DELIBERATELY ABSENT
-    # from the `environment:` block above - LLM_API_KEY, MINIMAX_API_KEY,
-    # AWARE_COORDINATOR_TOKEN, AWARE_POSTGRES_PASSWORD. Non-secret
-    # tunables that the store also carries (AWARE_MODE,
-    # AWARE_REQUEST_COST_CAP_USD, AWARE_PROVIDER_MODEL) are declared here
-    # with their compose defaults, so the compose file remains the
-    # readable source for those and the store only overrides them if the
-    # operator removes the declaration.
+    # PRECEDENCE (ADR-083, corrected by ADR-084): Compose merges
+    # `environment:` and `env_file:` into one container environment, and
+    # `environment:` WINS on every key it names. That is a SHADOWING
+    # rule, not a "secrets versus tunables" rule: it applies to EVERY
+    # key, and it does not care whether the value is a secret.
+    #
+    # ADR-083 stated the rule correctly but then drew the wrong
+    # conclusion from it, keeping three store-owned tunables declared
+    # here with their compose defaults:
+    #   AWARE_MODE, AWARE_REQUEST_COST_CAP_USD, AWARE_PROVIDER_MODEL
+    # on the theory that a non-secret operator-tunable is different from
+    # a secret. It is not different - the compose default shadowed the
+    # store's value for all three, exactly as it shadowed the provider
+    # key. ADR-084 removed all three. The invariant is now uniform:
+    #
+    #   A key the credential store owns is ABSENT from this service's
+    #   `environment:` block.
+    #
+    # The one deliberate exception is AWARE_POSTGRES_PASSWORD, which
+    # stays declared here because the postgres data volume is
+    # initialised with the postgres service's POSTGRES_PASSWORD at
+    # INIT time and cannot be re-read from the store afterwards without
+    # invalidating the password the existing volume was created with.
+    # The invariant that matters there is that the coordinator's and
+    # postgres's EXPRESSIONS stay byte-identical, not that either is
+    # absent. See ADR-083 §6 and the guard test.
     env_file:
       - path: ${AWARE_CREDENTIALS_FILE:-${HOME}/.aware/credentials.env}
         required: ${AWARE_CREDENTIALS_REQUIRED:-true}
@@ -428,8 +512,10 @@ services:
       postgres:
         condition: service_healthy
       # [date-redacted]: ollama-sidecar dependency REMOVED. Ollama sidecar
-      # no longer exists. The coordinator runs in AWARE_MODE=online
-      # on the primary LLM provider only — no second-tier backend to wait for.
+      # no longer exists as a container. The coordinator's mode is an
+      # operator setting (ADR-084) - in `hybrid` it reaches the host's
+      # Ollama daemon over the network rather than a sidecar container, so
+      # there is still no second-tier container to wait for here.
       # ollama-sidecar:
       #   condition: service_healthy
     networks:
@@ -443,8 +529,9 @@ services:
       retries: 3
 
   # ─── 3. Ollama sidecar ───────────────────────────────────────
-  # REMOVED [date-redacted]. AWARE 2.0 now runs on the primary LLM provider only
-  # (AWARE_MODE=online). See ADR (internal) amendment for the rationale.
+  # REMOVED [date-redacted]. The coordinator's mode is an operator setting
+  # read from the credential store (ADR-084); there is no sidecar container
+  # either way. See ADR (internal) amendment for the rationale.
   # Previous block (kept here commented for archaeology):
   #
   #   # ─── 3. Ollama sidecar ───────────────────────────────────────
@@ -489,7 +576,9 @@ services:
   # 2. Restore the `aware-2-ollama-models` volume declaration.
   # 3. Restore the `coordinator.depends_on.ollama-sidecar` block.
   # 4. Restore the `coordinator.environment.OLLAMA_URL` line.
-  # 5. Set `AWARE_MODE=offline` (or hybrid) in coordinator env.
+  # 5. Set `AWARE_MODE=offline` (or hybrid) in the CREDENTIAL STORE - the
+  #    store owns the mode since ADR-084, and the compose file no longer
+  #    declares AWARE_MODE at all.
   # 6. Set `AWARE_LORA_RELOADER_ENABLED=true` if you want live LoRA swap.
 
   # ─── 4. Postgres ─────────────────────────────────────────────

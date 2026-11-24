@@ -55,6 +55,36 @@ const STORE_OWNED_SECRETS = [
   'AWARE_COORDINATOR_TOKEN',
 ];
 
+// ADR-084: the NON-SECRET keys the credential store also owns. These are
+// operator-tunable settings, not secrets, and ADR-083 kept them declared
+// in `environment:` on the theory that the shadowing rule was about
+// secrets. It is not: Compose gives `environment:` precedence over
+// `env_file:` for EVERY key it names, secret or not.
+//
+// The measured consequence, 2026-11-24:
+//   AWARE_MODE                 store=hybrid  live=hybrid   compose=online
+//   AWARE_REQUEST_COST_CAP_USD store=1000    live=1000      compose=1.0
+// The live container held the store's values only because it was created
+// from a shell that had the store exported. A `docker compose up -d` from
+// any other shell would have switched the coordinator out of hybrid mode
+// and lowered the per-request spend cap by 1000x - invisibly, at the next
+// restart, and the cap reduction presents as a provider quota error
+// rather than a config error.
+//
+// AWARE_PROVIDER_MODEL is value-neutral today (store, compose default and
+// live container are all byte-identical), and is included anyway: the
+// defect is the shadowing, not the value. The day an operator changes the
+// model in the store, a declared compose default would silently win and
+// the change would appear to do nothing.
+const STORE_OWNED_TUNABLES = [
+  'AWARE_MODE',
+  'AWARE_REQUEST_COST_CAP_USD',
+  'AWARE_PROVIDER_MODEL',
+];
+
+// Every key the store owns. The uniform invariant, asserted below.
+const STORE_OWNED_ALL = [...STORE_OWNED_SECRETS, ...STORE_OWNED_TUNABLES];
+
 // Services that read the credential store.
 const STORE_CONSUMERS = ['gateway', 'coordinator', 'trainer'];
 
@@ -112,6 +142,112 @@ test('ADR-083: the gateway does not shadow the bearer token', () => {
 
 test('ADR-083: the trainer does not shadow the bearer token', () => {
   assert.equal(envEntry('trainer', 'AWARE_COORDINATOR_TOKEN'), undefined);
+});
+
+// --- ADR-084: the shadowing rule applies to EVERY store-owned key
+
+test('ADR-084: no service shadows a store-owned key, secret or tunable', () => {
+  for (const service of STORE_CONSUMERS) {
+    const keys = envKeys(service);
+    for (const owned of STORE_OWNED_ALL) {
+      assert.ok(
+        !keys.includes(owned),
+        `${service}.environment declares ${owned}, which OVERRIDES the ` +
+        `credential store's value (Compose gives environment: precedence ` +
+        `over env_file: for EVERY key it names, not only for secrets). ` +
+        `The store is the single source of truth for ${owned}; it must not ` +
+        `be declared in environment:.`
+      );
+    }
+  }
+});
+
+test('ADR-084: the coordinator does not shadow the mode or the spend cap', () => {
+  // Named explicitly because these two are the ones that drifted: the live
+  // container ran `hybrid`/`1000` while the compose file resolved
+  // `online`/`1.0`.
+  assert.equal(envEntry('coordinator', 'AWARE_MODE'), undefined);
+  assert.equal(envEntry('coordinator', 'AWARE_REQUEST_COST_CAP_USD'), undefined);
+  assert.equal(envEntry('coordinator', 'AWARE_PROVIDER_MODEL'), undefined);
+});
+
+test('ADR-084: the compose file declares AWARE_MODE nowhere at all', () => {
+  // The mode is an operator setting owned by the credential store. A
+  // declaration in ANY service's environment: block shadows it, so the
+  // file must not name it at all - not even in a service that does not
+  // read the store.
+  for (const [name, svc] of Object.entries(services)) {
+    const env = svc.environment || [];
+    const keys = env.map((e) => String(e).split('=')[0]);
+    assert.ok(
+      !keys.includes('AWARE_MODE'),
+      `service ${name} declares AWARE_MODE in environment:. The mode is ` +
+      `owned by the credential store (ADR-084); a declaration here ` +
+      `overrides it for that service.`
+    );
+  }
+});
+
+test('ADR-084: the fail-closed guard is not weakened by the mode being unset', () => {
+  // The whole point of removing the compose default is that the GUARD
+  // still fires. The guard lives in the application
+  // (src/config/index.cjs) and tests `mode === 'online'`, so it is only
+  // armed when the operator has ASKED for online mode.
+  //
+  // This is a BEHAVIOURAL assertion, not a text match. A regex over the
+  // source is satisfied by a guard that has been disabled with `if (false
+  // && ...)` - measured: a source-text assertion passed green against a
+  // deliberately disabled guard. It has to exercise the real module.
+  const cfgPath = path.join(REPO_ROOT, 'src/config/index.cjs');
+  const saved = {};
+  const TOUCH = [
+    'AWARE_MODE',
+    'LLM_API_KEY',
+    'PROVIDER_API_HOST',
+    'NODE_ENV',
+    'AWARE_COORDINATOR_TOKEN',
+  ];
+  for (const k of TOUCH) {
+    saved[k] = process.env[k];
+    delete process.env[k];
+  }
+
+  try {
+    // 1. With the mode UNSET - which is what the container now gets when
+    //    the store omits AWARE_MODE - the app's own default applies.
+    delete require.cache[require.resolve(cfgPath)];
+    const config = require(cfgPath);
+    assert.equal(
+      config.model.mode,
+      'hybrid',
+      "the application's own AWARE_MODE default must be 'hybrid'. The " +
+      'compose file no longer names AWARE_MODE, so this default is what ' +
+      'an unset mode resolves to.'
+    );
+    assert.doesNotThrow(
+      () => config.validate(),
+      'validate() must pass with the mode unset'
+    );
+
+    // 2. With the mode explicitly ONLINE and NO provider key, the
+    //    fail-closed guard must still throw. This is the guard the parent
+    //    card said is CORRECT and must not change.
+    process.env.AWARE_MODE = 'online';
+    delete require.cache[require.resolve(cfgPath)];
+    const configOnline = require(cfgPath);
+    assert.throws(
+      () => configOnline.validate(),
+      /AWARE_MODE=online requires LLM_API_KEY/,
+      'the fail-closed guard must still refuse to boot an online ' +
+      'coordinator with no provider key. ADR-084 does not change it.'
+    );
+  } finally {
+    for (const k of TOUCH) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    delete require.cache[require.resolve(cfgPath)];
+  }
 });
 
 // --- ADR-083 D3: the credential store is required, and the default is loud

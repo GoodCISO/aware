@@ -243,6 +243,54 @@ else
     die "compose config invalid — fix $COMPOSE_FILE and retry"
 fi
 
+# ─── Resolved prod-safety gate ──────────────────────────────────────────
+# The compose file VALIDATING is not the same as the stack being safe to
+# run. This gate resolves the compose file and compares the RESOLVED
+# postgres password against the canonical credential store and the
+# generated compose env file.
+#
+# It exists because scripts/check-prod.sh is a SOURCE-TEXT check: it greps
+# the compose file for 'dev-only-pwd' and therefore fires on a file that
+# keeps the dev fallback on purpose, and it cannot see a STALE GENERATED
+# env file — which is the live failure mode (kanban t_7d55469e): the
+# credential store was rotated, the generator was not re-run, and the
+# coordinator starts with a password the database does not accept while
+# /health still reports ok.
+#
+# Exit codes: 0 pass, 1 fail, 2 probe-error, 3 not-applicable.
+# 2 and 3 are NOT failures — they mean the check could not measure, or
+# there was nothing to measure. Only 1 blocks the bring-up.
+RESOLVED_CHECK="$REPO_ROOT/scripts/check-prod-resolved.mjs"
+section "Resolved prod-safety gate"
+if [ ! -f "$RESOLVED_CHECK" ]; then
+    warn "check-prod-resolved.mjs not found — skipping the resolved prod-safety gate"
+elif ! command -v node >/dev/null 2>&1; then
+    warn "node not on PATH — skipping the resolved prod-safety gate"
+else
+    # `set -e` is active in this script, so a non-zero exit would abort the
+    # whole bring-up before the exit code could be read. Run the gate in an
+    # `if` condition instead: a condition's status is exempt from errexit.
+    if node "$RESOLVED_CHECK" --compose-file "$REPO_ROOT/$COMPOSE_FILE"; then
+        resolved_rc=0
+    else
+        resolved_rc=$?
+    fi
+    case "$resolved_rc" in
+        0)
+            ok "resolved prod-safety gate passed"
+            ;;
+        2)
+            warn "resolved prod-safety gate could not measure (exit 2) — the compose file may not resolve on this host"
+            ;;
+        3)
+            warn "resolved prod-safety gate found nothing to check (exit 3)"
+            ;;
+        *)
+            die "resolved prod-safety gate FAILED (exit $resolved_rc) — the stack would start with a postgres password the database rejects. Fix the credential store / generated env file and retry."
+            ;;
+    esac
+fi
+
 # ─── Bring up ───────────────────────────────────────────────────────────
 section "Bringing up stack"
 profile_summary=""

@@ -76,6 +76,8 @@
     "test:jest": "jest",
     "test:watch": "node --test --watch 'test/unit/**/*.test.js'",
     "lint": "eslint src/",
+    "prod-check:source": "node scripts/check-prod-resolved.mjs --source-only",
+    "prod-check": "node scripts/check-prod-resolved.mjs",
     "ui-dev": "cd src/ui && npm start",
     "ui-build": "cd src/ui && npm run build",
     "ui-install": "cd src/ui && npm install",

@@ -244,6 +244,42 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
             FAILED=1
         fi
     fi
+
+    # ── Compose credential-contract check ────────────────────────────────
+    # The repo-level half of scripts/check-prod-resolved.mjs: every service
+    # that declares the postgres password must declare it with the SAME
+    # expression, so the coordinator and the postgres service stay
+    # byte-identical (ADR-083). A drift here means the coordinator
+    # authenticates with a different password than the database was
+    # initialised with.
+    #
+    # This is the REPOSITORY's property, so it is the same on every host and
+    # is safe to gate on. The HOST-level half (the resolved value against
+    # the operator's credential store) is deliberately NOT run here — that
+    # belongs on the deploy path, in scripts/aware-up.
+    #
+    # It runs only when the compose file itself changes, because nothing
+    # else can affect its result.
+    COMPOSE_CONTRACT_CHECK="$REPO_ROOT/scripts/check-prod-resolved.mjs"
+    COMPOSE_CHANGED=0
+    while IFS= read -r f; do
+        case "$f" in
+            docker-compose.coordinator.yml) COMPOSE_CHANGED=1 ;;
+        esac
+    done <<< "$CHANGED_FILES"
+    if [[ "$COMPOSE_CHANGED" -eq 1 && -f "$COMPOSE_CONTRACT_CHECK" ]]; then
+        echo ""
+        echo "==> [Layer 2/3] compose credential-contract check ($LOCAL_REF)"
+        # --source-only: the repo-level checks only. The resolved-value
+        # comparison against the credential store is a host property and is
+        # run by the deploy path instead.
+        if ! node "$COMPOSE_CONTRACT_CHECK" --source-only; then
+            echo ""
+            echo "✗ pre-push blocked: the compose file's postgres password declarations diverged."
+            echo "  Every service that declares it must use the same expression (ADR-083)."
+            FAILED=1
+        fi
+    fi
 done
 
 if [[ $FAILED -eq 1 ]]; then

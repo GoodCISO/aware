@@ -27,9 +27,19 @@ warn() { echo "::warning::prod-check: $*"; warnings=$((warnings+1)); }
 ok() { echo "::ok::prod-check: $*"; }
 
 # 1. Postgres default password check
+#
+# This check reads the compose SOURCE. It therefore reports the dev-only
+# fallback as an ERROR whenever that fallback is present in the file, which
+# is intentional for a dev bring-up and permanent for a file that keeps the
+# fallback as its default.
+#
+# It is a SOURCE-TEXT check. It cannot tell whether the password the live
+# stack RESOLVES to is the one the database accepts. For that, run
+# scripts/check-prod-resolved.mjs, which resolves the compose file and
+# compares the resolved value against the canonical credential store.
 log "checking compose file for dev-only defaults..."
 if grep -q "dev-only-pwd" docker-compose.coordinator.yml; then
-  fail "docker-compose.coordinator.yml uses default postgres password 'dev-only-pwd'. Set AWARE_DB_PWD in your .env file."
+  fail "docker-compose.coordinator.yml uses default postgres password 'dev-only-pwd'. Set AWARE_DB_PWD from the canonical credential store, then regenerate the compose env file with the operator's credential reconciler, then re-run scripts/check-prod-resolved.mjs to confirm the RESOLVED password matches the store."
 else
   ok "no dev-only postgres password in compose"
 fi

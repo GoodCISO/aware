@@ -273,7 +273,16 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
         # --source-only: the repo-level checks only. The resolved-value
         # comparison against the credential store is a host property and is
         # run by the deploy path instead.
-        if ! node "$COMPOSE_CONTRACT_CHECK" --source-only; then
+        #
+        # A git hook runs with a MINIMAL PATH. If node is not on it, the
+        # check cannot run. Blocking the push then would be a FALSE BLOCK:
+        # the compose file is fine, and the operator would be pushed to
+        # `--no-verify` a check they never got to run. So a missing node is
+        # a loud SKIP, not a block. This matches the hook's own convention
+        # for gitleaks above.
+        if ! command -v node >/dev/null 2>&1; then
+            echo "  (node not on PATH — skipping the compose credential-contract check)"
+        elif ! node "$COMPOSE_CONTRACT_CHECK" --source-only; then
             echo ""
             echo "✗ pre-push blocked: the compose file's postgres password declarations diverged."
             echo "  Every service that declares it must use the same expression (ADR-083)."

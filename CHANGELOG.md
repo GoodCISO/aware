@@ -2,6 +2,284 @@
 
 All notable changes to AWARE Evolution are documented here.
 
+## [Unreleased] — POST /v2/mandates (RiskMandate acceptance)
+
+**Kanban:** t_ae57240e
+
+### Added
+
+- **`src/v2/mandates_handler.js`** — server-side handler for
+  `POST /v2/mandates`, the contract in
+  `docs/openapi.yaml#/paths/~1v2~1mandates`. Validates the
+  `MandateCreate` schema hand-rolled against openapi.yaml (8 required
+  fields, 3 enums, RFC3339 `expiry`, `underwriters.minItems: 1`,
+  `additionalProperties: false` at root — a client that supplies a
+  server-set field such as `grant_id` or `agent_constraint_tier` is
+  rejected). Mounted under `/v2` in `src/api/index.js` after the
+  bearer-auth gate, exactly like the sibling `POST /v2/tier-promotions`,
+  so a request without a token gets 401 before it reaches the handler.
+  Status paths: **201** (MandateResponse), **400** (malformed payload,
+  `Error` shape with `error` + `details`), **409** (idempotency hit on
+  `triggering_event_id` — the EXISTING grant is returned in the body so
+  the client can reconcile), **503** (persistence unavailable — 201
+  would be a lie without storage), **500** (write failed).
+- **`src/db/mandates.js`** — `recordMandate(conn, mandate)` writer.
+  Never throws: it returns a structured
+  `{recorded, reason?, mandate?}` result so the request path stays
+  intact. `triggering_event_id` is the idempotency boundary — the
+  insert uses `ON CONFLICT (triggering_event_id) DO NOTHING` and a
+  `23505` unique violation is the same reconciliation hit, so both
+  paths return `{recorded: false, reason: 'duplicate', mandate}` and
+  the handler answers 409 with the existing grant.
+  `resolveAgentConstraintTier()` reads the tier off the triggering
+  `aware_tier_promotions` row (a `tier_promotion` trigger) and falls
+  back to **T0** when no tier can be evidenced — a Mandate response
+  never asserts more autonomy than the evidence supports.
+- **`db/migrations/007_mandates_audit_table.sql`** — forward
+  migration for the `aware_mandates` table: `grant_id` (UUID, UNIQUE),
+  `triggering_event_id` (TEXT, UNIQUE — the 409 guard), the wire-level
+  Mandate fields, a tri-state `lethal_trifecta_flag` (NULL = not
+  computed), and `agent_constraint_tier` (server-set, defaults to T0).
+  Indexes for the three operator queries: lookup by triggering event,
+  a principal's mandate history newest-first, and live expiry windows.
+- **`src/db/index.js`** — re-exports the mandate writer and helpers
+  from the db barrel.
+- **Test suites** — `test/unit/api/mandates-handler.test.js` (59
+  cases: every validation branch and every HTTP status path),
+  `test/unit/api/mandates-mount.test.js` (7 cases: the route really
+  is mounted in the real gateway behind the real bearer-auth gate,
+  and the sibling `/v2/tier-promotions` endpoint is unaffected), and
+  `test/unit/db/mandates.test.js` (32 cases: pure helpers, the writer's
+  happy path, both duplicate paths, and every validation failure).
+
+### Schema-rigor notes
+
+- `openapi.yaml` v1.1.0 replaced `MandateResponse.ramm_level` (an
+  integer 1–5 RM maturity level) with `agent_constraint_tier` (an
+  AWARE T0–T4 constraint tier). The implementation follows the
+  current spec: the response carries `agent_constraint_tier`.
+  `ramm_level` is not emitted, and the CHANGELOG entry that still
+  describes it is superseded by this one.
+- `MandateCreate` requires 8 fields in the current spec;
+  `control_ids` and `lethal_trifecta_flag` are OPTIONAL properties
+  (they were listed as required in an earlier revision of the card
+  body). The spec wins — a payload that omits them is valid.
+- `MandateResponse` is `additionalProperties: false`, so the surrogate
+  `id` column is not on the wire, and `lethal_trifecta_flag` is omitted
+  when the stored value is NULL (the server does not assert a trifecta
+  verdict it has not computed).
+- Unlike `/v2/tier-promotions` (202, best-effort — "the server has
+  recorded the event"), this endpoint's 201 means "durably recorded",
+  so a DB outage is reported as 503 rather than a best-effort accept.
+
+### Out of scope (follow-up cards)
+
+- The RiskMandate API CLIENT — AWARE records acceptances; it does not
+  call `riskmandate.ai`. (The RiskMandate tree was cancelled on
+  2026-11-14, card `t_6ae9a5e7`.)
+- The RM-side hook, the coordinator trigger logic, and UI
+  mandate-history views.
+
+## [Unreleased] — disclosure record generator (C1)
+
+**This does not close the incident-disclosure gap.** It mechanises it at class granularity only.
+The Nadella coverage audit's "❌ ABSENT" marking on incident disclosure stays in every external
+description until specific-granularity (P-2) disclosure is reachable — which requires the C2
+runtime-behaviour snapshots (`S-POLICY` / `S-TOOLS` / `S-KILL`) to be recording. See ADR-079 §4.
+
+### Added
+
+- **`src/disclosure/disclosure-record.js` — the disclosure record generator (C1).** Binds a
+  `gap-tracker.js` gap and its `framework-mapper.js` control IDs to an `exportChain(fromId, toId)`
+  window. The record carries the window verbatim — each record's `prevHash` and `hash` — so a
+  recipient can **recompute** the hashes rather than trust AWARE's assertion. This is what makes it
+  disclosure rather than a press release.
+  - `verifyChainWindow(record)` recomputes every hash from the carried records and distinguishes
+    **hash mismatch** (a record was altered) from **chain break** (a record was removed or
+    reordered — a per-record hash check alone would not catch it).
+  - The window's anchor is **declared, not verified**: the first record's `prevHash` points outside
+    the window and is verifiable only when it is the genesis hash. `verifyFullChain()` is
+    re-exported for the recipient who has the log file.
+  - Canonicalisation is delegated to the shipped `canonicalSerialize()` rather than re-implemented,
+    because that function serialises a fixed field order and drops keys outside it; a generic
+    "sort the keys" re-implementation would disagree with the stored hash and fail on valid
+    records.
+- **`src/disclosure/index.js`** — the module's public API.
+- **`test/unit/disclosure/disclosure-record.test.js`** — 14 tests: the export→verify round trip
+  on a live chain, tamper detection, chain-break detection, control-class resolution by inversion
+  over the real framework mapper, and the granularity constraint.
+- **ADR-079 — AWARE Disclosure Record Generator (C1).**
+
+### The publication-granularity constraint
+
+The generator renders **P-0 (existence) and P-1 (class) only**. **P-2 (specific) is refused with
+an error, not downgraded** — a silent downgrade would let a caller believe it holds a specific
+diff while holding a class-level one. Every record carries `publication.statement` asserting
+non-closure on its face, so a record forwarded without its surrounding context still says what it
+is.
+
+Note on vocabulary: the publication-granularity ladder is `P-0/P-1/P-2` and the state-layer axis is
+`L-A/L-B/L-C` — two distinct axes that must not be conflated. Records also carry
+`publication.granularityLegacy` mapping `P-0→L-0`, `P-1→L-1`, matching the names the
+implementation cards use.
+
+## [2.12.4] — 2026-11-23 — ACS (Agent Control Specification) support
+
+**Release type:** minor. Adds a new capability — AWARE can act as a conformant Agent Control Specification policy decision engine, and can emit ACS receipts into its own evidence trail. No existing AWARE behaviour changes: the tool-limit, kill-switch and approval paths are untouched, and the adapter is additive.
+
+### Added
+
+- **ACS decision engine** (`src/acs/`), pinned to Agent Control Specification `v0.4.0-beta.2` (commit `b11ae38b1bd53d299789c1724f4f94f80a0c6540`). The adapter accepts the canonical five-member ACS policy input and validates it against the specification's own pinned JSON Schema. `pre_tool_call`, `post_tool_call` and `output` are enforced; the other five intervention points return a well-formed verdict and are recorded. Both `enforce` and `evaluate_only` modes are supported. The verdicts returned are the specification's normalised set — `allow`, `deny`, `transform` — with the `warn` and `escalate` intents normalised to an allow carrying a warning and a deny carrying an approval block, as the specification requires.
+- **ACS receipts in AWARE's evidence trail.** Every evaluation produces a payload-free ACS receipt, written into the existing hash-chained decision log (`src/audit/decision-logger.js`) and linked to the execution outcome through `parentDecisionId`. The trail runs policy → decision → action → result, and it is tamper-evident with AWARE's existing integrity mechanism — no new primitive was introduced.
+- **Human-approval seam** (`src/acs/approval.js`). AWARE previously represented approval as a boolean flag. The adapter adds a request/resolution seam with the Agent Hooks echo rule: a resolution whose `context_identity` does not match the request byte for byte is rejected, and the deny stands.
+- **Policy interoperability** (`src/acs/manifest.js`, `src/acs/policy-bridge.js`). AWARE imports ACS manifests including `extends` chains, and exports its policy binding as an ACS manifest through the specification's `custom` policy branch. The round trip AWARE → manifest → AWARE produces identical verdicts across a six-case corpus.
+- **Transform support** (`src/acs/transform.js`). A `transform` verdict carries a `$target`-rooted replacement, and the host applies it. The runtime returns the body unapplied, as the specification requires.
+- **Transports.** A library surface (`@goodciso/aware/src/acs`), an HTTP surface mounted at `/api/acs` behind the existing authentication, and a host adapter mirroring the Agent Governance Toolkit's `AgentControl`/`HostSession` pattern.
+- **A conformance gate** (`scripts/verify-acs-conformance.sh`, `npm run verify:acs`). The repository has no test-running CI on the public tree — its CI surface is the four-layer privacy filter — so the gate is the single command that proves the ACS conformance claims. It checks the vendored schemas against their pinned hashes, the artefact validations, the licence notice, the ACS suites, and that no adapter path catches an error and returns an `allow`.
+
+### Security
+
+- **Every ACS error path fails closed.** Any engine error, timeout, schema failure or unresolved approval produces a `deny` carrying a registered `runtime_error:*` reason. There is one constructor for that, `src/acs/fail-closed.js`, and it refuses a reason that is not registered. The fail-closed suite drives fault injections across every error path and asserts each one denies, and a source scan fails if any adapter module catches an error and returns an `allow`.
+
+  This is the guard for the class of defect reported as agent-control-spec issue #83, where a bundled dispatcher evaluated with an empty context and every context-gated `forbid` in the shipped policy library silently never fired — a policy that should have denied returned `allow`, with no error and no warning.
+
+- **The vendored specification schemas are pinned and drift-tested.** Every vendored schema's SHA-256 is recorded in `docs/acs/VENDORED.md` and asserted by `test/unit/acs/schema-drift.test.js`, so a specification change is a deliberate, reviewable act. The adapter is isolated behind `src/acs/`, so a version bump touches the pin, the vendored schemas and the drift-test hash table, and nothing else.
+
+### Notes
+
+- **The specification is a draft.** ACS `v0.4.0-beta.2` is a prerelease, and the release tag does not match the manifest version strings the pinned manifest schema accepts. The pin, the accepted manifest versions and the reasoning are recorded in `docs/acs/VERSION` and `docs/acs/DESIGN.md`.
+- **Rego and Cedar are not evaluated.** A manifest may declare a rego or cedar policy, and the adapter **refuses** such a manifest rather than pretending to evaluate it. AWARE binds through the `custom` policy branch. OPA remains an optional dependency: a user who does not use Rego does not need OPA.
+- **The conformance evidence is against the pinned specification schemas and the upstream reference example.** It is not evidence of interoperation with a live Microsoft Foundry or Agent Governance Toolkit deployment. `docs/acs/CONFORMANCE.md` section 11 lists what is explicitly not claimed.
+- **The upstream reference example is non-conformant in one respect.** The Agent Governance Toolkit's shipped `acs-email-tool` example returns the transform path `$policy_target.body`, a root the specification retired; a conformant runtime must fail that closed with `runtime_error:transform_invalid`. AWARE uses `$target.body`. The finding and the specification citation are in `docs/acs/DESIGN.md`.
+- **Licensing.** The vendored specification schemas are MIT-licensed and compatible with AWARE's Apache-2.0 licence. The upstream notices are in `docs/acs/LICENSE.acs`, the provenance of every vendored file is in `docs/acs/VENDORED.md`, and `NOTICE.md` records the notices. No Agent Governance Toolkit source code is included; it was consulted as a reference implementation only.
+
+## [2.12.4] — 2026-11-21 — Governance-quantity provenance: the declared/implemented gap is now checkable
+
+> Second half of the 2.12.4 release. The release above is the ACS capability; this
+> section is the governance-quantity provenance remediation, which was already
+> present in the tagged tree and is documented here.
+
+**Release type:** patch. A source audit of the governance controls asked, for each declared
+quantity, whether code computes it. The audit found a sharper problem than "not computed", and
+this release makes the distinction visible in the type system rather than in a document.
+
+The finding: a producer exists, is implemented, and is tested — but is **not connected** to the
+quantity that ships. `computeTrustScore()` (`src/monitoring/anomaly-scorer.js:132`) is a real
+behavioural producer, yet `src/monitoring/anomaly-scorer.js` is imported nowhere. Its consumer,
+`src/routing/heuristic-calculator.js`, is orphaned in turn: its only importer is
+`src/routing/pheromone-router.js`, which the README already records as "built but not yet wired
+into a runtime path". The trust score that travels in the agent credential is therefore not that
+score; it is an operator-set field, and it is read by nobody for a decision.
+
+A two-valued vocabulary (`derived` / `declared`) cannot express this state — an auditor checking
+for a producer would find one and record the quantity as computed. Hence a third origin.
+
+### Added
+
+- **`src/governance/quantity.js`** — the provenance primitive. Three origins: `derived` (computed
+  from independent evidence by a named producer), `declared` (operator-supplied, no producer),
+  and `orphaned` (a producer exists and is implemented, but is not connected to the quantity that
+  ships). Also the canonical trust-score unit helpers (`normaliseTrustScore`,
+  `formatTrustScore`, `bandTrustScore`) and the four distinct blast-radius kinds, each with one
+  unit.
+- **`src/governance/registry.js`** — the provenance of every governance quantity AWARE ships
+  (10 entries), each with its origin, unit, producer where there is one, and a note explaining
+  the finding. `listNonDerivedQuantities()` returns the quantities that are not measurements.
+- **`test/unit/governance/quantity.test.js`** (24 tests), **`registry.test.js`** (18) and
+  **`provenance-fixes.test.js`** (12) — 52 new tests. `registry.test.js` asserts the registry's
+  claims **against the source**: that `computeTrustScore` exists *and* that `anomaly-scorer` is
+  imported nowhere; that `pheromone-router` is imported nowhere; that nothing writes
+  `agent.metadata.blastRadius`. If someone wires the orphaned producer in, the suite fails and the
+  registry must be corrected. A provenance claim nothing checks is worth nothing.
+- **`test/unit/governance/trust-score-parity.test.js`** — a behavioural guard on the two copies of
+  the trust-score unit contract. `src/ui/src/constants/trust-score.js` and
+  `src/governance/quantity.js` each implement the three helpers; the duplication is forced by the
+  webpack build boundary (`react-scripts`' `ModuleScopePlugin` rejects any import resolving outside
+  `src/ui/src`). This test calls both implementations and compares what they return across a dense
+  input matrix, and pins the thresholds at 0.50/0.51 and 0.80/0.81 so neither copy can drift
+  silently.
+- **ADR-082 — AWARE Governance Quantity Provenance.**
+
+### Changed
+
+- **`trustScore` → `declaredTrustScore`** for the quantity that ships. It is operator-set, and the
+  name now says so at every consumption site: `src/api/models/Agent.js`, `src/api/routes/agents.js`,
+  `src/agents/registry.js`, both identity providers, and the attestation result. The JWT claim
+  rename is wire-visible; **both identity providers read the new claim and fall back to the legacy
+  `trustScore`**, so tokens issued before the change keep verifying across a rolling restart
+  (v1 token lifetime 1 h, v2 session 15 min). `src/api/routes/identity-v2.js` now emits
+  `declaredTrustScore` and `declaredBlastRadiusEstimate`.
+- **Four blast-radius mechanisms now have four names.** `blastRadius` (JWT claim) →
+  `declaredBlastRadiusEstimate`; `blastRadius` (kill-signal payload) → `emergencyImpactEstimate`;
+  `blastRadius` (protocol payload) → `protocolBlastRadiusSeverity`. `blastRadiusPenalty` is
+  unchanged — it was already correctly named. The four previously shared one name with four
+  incompatible representations (a `[0,1]` default of `0.1`; the literal `'low'`; a `[0,0.5]`
+  severity penalty; an impact object), across statically disconnected paths, so no type checker
+  could catch the collision. Distinct names make the distinction checkable.
+- **`preview()` now delegates to `evaluate()`.** `evaluate()` has no side effects — it reads the
+  policy store and the tool catalogue and returns a decision — so the preview can call it and
+  derive `wouldBeAllowed` from the returned decision. The preview additionally returns the
+  `decision` it delegated to.
+
+### Fixed
+
+- **The UI banded a `[0,1]` value against `0..100` thresholds.** The stored trust score is a
+  fraction — that is the unit in `src/api/models/Agent.js:88` and `:135`, in the JWT claim, in
+  `src/data/agents.json` (0.5, 0.85, 0.7), and in the routing consumer. The UI treated it as
+  `0..100`: `src/ui/src/constants/operators.js` banded at `> 80` / `> 50`, and two components
+  rendered `{agent.trustScore}/100`. **A stored 0.85 therefore displayed as "0.85/100" and banded
+  as "low"** — a fully trusted agent looked untrusted. The display thresholds are unchanged; they
+  are now applied to the percent scale, which is what they always meant.
+- **`preview()` was strictly more permissive than the `evaluate()` it previewed.** It computed its
+  own answer from the risk level alone (`riskLevel !== 'HIGH' && riskLevel !== 'CRITICAL'`), so in
+  a default-deny system a reader who took the preview for the decision would believe low-risk
+  tools were allowed when `evaluate()` denies them.
+- **The audit chain reported `valid: true` for a log with destroyed records.** `valid` is true
+  whenever the chain over the *parseable* records verifies, which is also true after a torn write
+  destroyed records — a caller checking only `valid` reported a damaged log as intact.
+  `verifyChain()` now returns an `integrity` value: `unbroken` (every record verified, none
+  lost), `gapped` (the chain verified over what remains, but records were lost), or `broken` (hash
+  mismatch or linkage break). `valid` is retained for compatibility; `integrity` is the field to
+  read.
+- **The credential-rotation guard was unreachable.** `src/agents/identity-provider.js` tested
+  `decoded.rotatedFrom && agent.credentials.current !== decoded.rotatedFrom && !decoded.rotatedFrom`
+  — the third conjunct is false whenever the second can be true, so the conjunction was never
+  satisfiable and the rotation-rejection branch was dead. **A token minted before a credential
+  rotation kept verifying indefinitely.** The check is now the reachable equivalent.
+
+### Packaging
+
+- **`src/governance/` added to the npm `files` whitelist.** The whitelist is an explicit directory
+  list, and `src/governance/` was absent from it — so a release would have shipped ADR-082 in
+  `docs/adr/` while the module it describes was missing from the tarball. Verified with
+  `npm pack --dry-run --json`: before, `src/governance/ in tarball: []`; after,
+  `[quantity.js, registry.js]`.
+
+### Notes
+
+- **Test evidence.** The full unit suite cannot complete on this repository's `main`: four files
+  (`test/unit/gateway/server.test.js`, `test/unit/gateway/audit-routes.test.js`,
+  `test/unit/gateway/cors-allowlist.test.js`, `test/unit/scripts/pre-push-filter.test.js`) hang
+  indefinitely. **This is pre-existing and reproduces on `main` with none of this release's
+  changes applied** — each was verified to hang on a clean worktree at `a78bd3d8`. With those four
+  excluded, the A/B is: `main` 849 tests / 807 pass / 42 fail; this release 913 tests / 870 pass /
+  43 fail — 65 new tests, all passing. The one extra failure in one run was
+  `test/unit/coordinator/http-server.test.js`, which passes 46/46 in isolation and appeared as a
+  *baseline-only* failure in a second run; it binds a real random port and is order-sensitive under
+  parallel load. A second candidate run produced a different single extra failure
+  (`trainer: submit failure`), likewise 19/19 in isolation. **Zero stable regressions.**
+- Two further slow files are worth knowing about when running the suite by hand:
+  `test/unit/scripts/audit-retention-cleanup.test.js` takes ~31 s, and
+  `test/unit/config/rlm.test.js` spawns `python3` once per test (34 subprocesses) and needs
+  ~200 s. Both pass; a short timeout makes them look like failures.
+- `src/governance/` is not yet imported by any runtime path — it is the documentation of record
+  for the provenance of each quantity, and the registry tests are what keep it honest. Wiring the
+  orphaned anomaly scorer to the shipped trust score is a behavioural change to the identity path
+  and is deliberately **not** part of this release.
+- The `security_sensitive_diff` outcome-filter rule and its test remain unpublished
+  in-progress work and are not part of this release.
+
+
 ## [2.12.3] — 2026-11-12 — A revoked agent can be reinstated; `registry.verify()` compares correctly
 
 **Release type:** patch. Two runtime defects in agent lifecycle and credential verification are fixed. Both were found by a source audit of the decision-chain, identity and revocation controls, cross-checked against the deployed stack on 2026-11-12. One is live-reachable today; one is latent.

@@ -524,7 +524,27 @@ class ToolObservationProxy extends EventEmitter {
                   type: 'effect_verification',
                   toolId,
                   target: effectVerification.outcome,
-                  parameters: {},
+                  // ADR-084 part 3: "Report the difference. Not 'did it
+                  // change' but 'what changed, and in which direction'."
+                  // The delta and the direction are the finding, so they
+                  // travel WITH the record - the same way the credential
+                  // classifier's record carries the classifier's finding.
+                  //
+                  // They live INSIDE `action` because the decision-logger's
+                  // canonicalSerialize hashes a fixed field list, and
+                  // `action` is one of those fields: a new top-level key
+                  // would fall outside the hash and the evidence would
+                  // not be covered by it.
+                  //
+                  // The delta is structural (counts, magnitudes, type
+                  // names) and content-free, so this does not weaken the
+                  // "no content in the audit trail" property. The raw
+                  // before/after fingerprints are deliberately NOT
+                  // included - they would re-open the content question.
+                  parameters: {
+                    delta: effectVerification.delta,
+                    direction: effectVerification.direction
+                  },
                   reason: 'effect-verifier'
                 },
                 context: {

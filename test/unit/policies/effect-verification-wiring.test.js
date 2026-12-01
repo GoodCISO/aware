@@ -190,6 +190,173 @@ test('the verification is written as its own decision record', async () => {
 });
 
 // ============================================================================
+// (3b) The record carries the DIFFERENCE, not just "that" there was one
+// ============================================================================
+
+// ADR-084 part 3: "Report the difference. Not 'did it change' but 'what
+// changed, and in which direction'". A record that says only
+// CHANGED_UNEXPECTEDLY tells a forensic reader THAT something was
+// unexpected and nothing about WHAT - "the count grew by 3" would be
+// indistinguishable from "a shell appeared where a solid was".
+//
+// These tests assert on the DELTA VALUES, not on the presence of a key:
+// a control that asserts a fixture property is not a control.
+
+test('the record carries the delta, with its values', async () => {
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  // volume 1 -> 42: the magnitude moved by 41.
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n === 1 ? 1 : 42 }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+
+  const delta = record.action.parameters && record.action.parameters.delta;
+  assert.ok(delta, 'the record must carry the delta');
+  assert.equal(delta.magnitude, 41,
+    'the delta must carry the MAGNITUDE of the change, not just that one happened');
+  assert.equal(delta.count, 0,
+    'the item count did not change, and the delta must say so');
+  assert.deepEqual(delta.types_added, []);
+  assert.deepEqual(delta.types_removed, []);
+
+  assert.equal(record.action.parameters.direction, 'unexpected',
+    'the record must carry the DIRECTION of the change');
+});
+
+test('the record distinguishes a type appearing from a magnitude change', async () => {
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  // A solid becomes a solid AND a shell: the type set grows, the count
+  // grows, and the magnitude grows. A count-only delta could not tell
+  // this apart from a plain rescale.
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => {
+      n += 1;
+      return n === 1
+        ? [{ kind: 'solid', volume: 10 }]
+        : [{ kind: 'solid', volume: 10 }, { kind: 'shell', volume: 3 }];
+    }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  const delta = record.action.parameters.delta;
+  assert.equal(delta.count, 1);
+  assert.equal(delta.magnitude, 3);
+  assert.deepEqual(delta.types_added, ['shell'],
+    'the type set change must be in the delta - it is what makes the '
+    + 'difference actionable rather than merely numeric');
+  assert.deepEqual(delta.types_removed, []);
+});
+
+test('an unchanged state records a zero delta', async () => {
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => [{ volume: 7 }]
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  const delta = record.action.parameters.delta;
+  assert.equal(delta.count, 0);
+  assert.equal(delta.magnitude, 0);
+  assert.deepEqual(delta.types_added, []);
+  assert.deepEqual(delta.types_removed, []);
+  assert.equal(record.action.parameters.direction, 'none');
+});
+
+test('the delta is inside the hashed payload, not in a dropped field', async () => {
+  // The decision-logger's canonicalSerialize hashes a FIXED list of
+  // top-level fields. `action` is one of them; a new top-level key
+  // would fall OUTSIDE the hash and the evidence would not be covered
+  // by it. This asserts the delta really is inside the hashed payload.
+  const { canonicalSerialize } = require('../../../src/audit/decision-logger');
+
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n === 1 ? 1 : 42 }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  const canonical = canonicalSerialize(record);
+  assert.ok(canonical.includes('"magnitude":41'),
+    'the delta must be inside the canonical (hashed) payload - '
+    + `canonical payload was: ${canonical}`);
+  assert.ok(canonical.includes('"direction":"unexpected"'));
+});
+
+test('the record carries no raw fingerprint or content', async () => {
+  // The delta is structural and content-free. The raw before/after
+  // fingerprints must NOT be in the record: they would re-open the
+  // content question that ADR-084 section 6.3 depends on.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => {
+      n += 1;
+      return n === 1
+        ? [{ kind: 'solid', volume: 1 }]
+        : [{ kind: 'shell', volume: 42 }];
+    }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  const params = record.action.parameters;
+  assert.equal(params.before, undefined,
+    'the raw before fingerprint must not be in the record');
+  assert.equal(params.after, undefined,
+    'the raw after fingerprint must not be in the record');
+  assert.equal(params.digest, undefined);
+});
+
+// ============================================================================
 // (4) Fail-open
 // ============================================================================
 

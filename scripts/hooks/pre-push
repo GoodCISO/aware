@@ -154,23 +154,45 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     # definitions against themselves.
     if command -v gitleaks >/dev/null 2>&1; then
         FILE_COUNT="$(echo "$CHANGED_FILES" | wc -l | tr -d ' ')"
-        echo "    -> gitleaks detect (per-file, $FILE_COUNT changed file(s), content from the pushed tree)"
-        PER_FILE_FAILED=0
-        while IFS= read -r f; do
-            [[ -z "$f" ]] && continue
-            TMP_F="$TMP_DIR/$f"
-            [[ -f "$TMP_F" ]] || continue   # deleted, or blob read failed above
-            if ! gitleaks detect --no-git \
-                    --source "$TMP_F" \
-                    --config "$REPO_ROOT/.gitleaks.toml" \
-                    --redact --no-banner --exit-code 1 >/dev/null 2>&1; then
-                echo ""
-                echo "✗ pre-push blocked: gitleaks found a pattern in $f (as committed in $LOCAL_REF)."
-                echo "  See .gitleaks.toml for the rule that fired."
-                PER_FILE_FAILED=1
-            fi
-        done <<< "$CHANGED_FILES"
-        if [[ $PER_FILE_FAILED -eq 1 ]]; then
+        echo "    -> gitleaks detect ($FILE_COUNT changed file(s), content from the pushed tree)"
+        # ONE scan of the temp mirror, not one scan per file.
+        #
+        # The loop this replaces spawned the gitleaks binary once for
+        # EVERY changed file. The comment above it explains why:
+        # "gitleaks 8.x ignores stdin-paths and always scans --source
+        # (or `.`) recursively". That is true, and it is the reason the
+        # workaround existed - but the workaround is unnecessary.
+        #
+        # The temp mirror already contains exactly the pushed blobs, with
+        # the repo-relative paths preserved, and nothing else. gitleaks
+        # recursing that directory therefore visits exactly the changed
+        # files - the same files, the same content, the same rules, and
+        # the same paths for the path-based allowlists. One scan of the
+        # mirror is equivalent to N scans of one file, at 1/N of the
+        # cost.
+        #
+        # The cost was not theoretical. On a new branch the changed-file
+        # set is every tracked file, so the loop spawned 566 processes on
+        # every push, exceeded the hook's timeout, and REFUSED the push.
+        # Every agent pushing a new branch hit this - including a
+        # five-file branch, because a new ref is scanned against the
+        # empty tree.
+        #
+        # Measured: the whole-mirror scan of 566 files takes 0.3-2.9 s.
+        # The per-file loop could not finish inside the timeout.
+        #
+        # The absolute --config path is kept deliberately: when scanning
+        # .gitleaks.toml itself - whose own rules contain the host-path
+        # and LAN-IP regex patterns - a relative-path --source would
+        # cause gitleaks to match its own rule definitions against
+        # themselves.
+        if ! gitleaks detect --no-git \
+                --source "$TMP_DIR" \
+                --config "$REPO_ROOT/.gitleaks.toml" \
+                --redact --no-banner --exit-code 1 >/dev/null 2>&1; then
+            echo ""
+            echo "✗ pre-push blocked: gitleaks found a pattern in the pushed content ($LOCAL_REF)."
+            echo "  See .gitleaks.toml for the rule that fired."
             FAILED=1
         fi
     fi

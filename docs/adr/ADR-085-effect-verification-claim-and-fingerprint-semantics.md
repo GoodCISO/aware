@@ -267,7 +267,9 @@ genuine collisions: 0   (order-swap collisions: 8346, and those are legitimate)
 200k items, all distinct types:  1368.0 ms   (range 1346-1529)
 ```
 
-**The accumulator's width is a correctness property, not a tuning knob.** A 64-bit accumulator (two 32-bit halves) was measured at a **9.55% genuine collision rate** over 200k distinct 2-multisets — 19107 distinct multiset pairs colliding in 200000 trials. A 128-bit accumulator (four 32-bit words of the same SHA-256) measured **0**. **The accumulator is therefore 128-bit, and it must stay at least that wide.** The cost of that choice is measured, not assumed: the width is free (the hash is already computed), and the cost lever is the *number of hashes*, not their width.
+**The accumulator's width is a correctness property, not a tuning knob.** A 64-bit accumulator was measured at a **9.55%-22.25% genuine collision rate** over 200k distinct 2-multisets, depending on how the 64 bits are combined (two 32-bit halves summed modulo 2^32 each: 22.25%; a single 64-bit sum: 9.55%). A 128-bit accumulator (four 32-bit words of the same SHA-256) measured **0**.
+
+**The rate is stated as a range because it is construction-dependent, and the decision does not depend on the exact figure.** Both constructions are catastrophically high — one in five distinct multiset pairs colliding is a false negative in roughly one case in five, in a tamper-evident chain. The decision is that the accumulator is **at least 128 bits**, and it must stay that wide. The cost of that choice is measured, not assumed: the width is free (the hash is already computed), and the cost lever is the *number of hashes*, not their width.
 
 **The reference implementation is a reference, not the implementation.** The coder may choose a different route provided the properties in §8 hold and the cost stays inside the budget. What is NOT the implementer's choice: the accumulator must preserve multiplicity, and it must be at least 128 bits.
 
@@ -443,20 +445,35 @@ Every property claimed in this addendum is a test, not a claim.
 
 Every measured claim in this addendum is reproducible from the PR #38 head (`6a658dc2`) by running the probes named below. They are listed so a reviewer can re-run rather than trust.
 
-| Claim | Probe | Method |
+**The probe is committed with this ADR, next to the text it supports:**
+
+```
+node docs/adr/evidence/adr-085/probe-all.js
+```
+
+It must be run from a tree that has `src/policies/effect-verifier.js` (the PR #38 head, or later). It prints every measured value, so a reviewer re-derives rather than trusts.
+
+| Claim | Probe section | Method |
 |---|---|---|
-| §3.1 order-dependence of the type set and magnitude | `probe_facts.js` | `fingerprint()` on n=63/64/65/100 items with distinct `kind` values, forward vs reversed |
-| §3.1 the 512-item false negative | `probe_facts.js` | 1000 items, item 900's volume 1 → 999999, `verifyEffect()` |
-| §4.1 the discriminator value leaks | `probe_facts.js` | `fingerprint()` / `verifyEffect()` with the secret in a `type` field |
-| §4.1 the shipped test cannot fail | `probe_facts.js` | the same with the secret in a `note` field |
-| §3.4 the candidate's two defects | `probe_adversarial.js` | the candidate's own functions, tested against §3.3's stated invariants |
-| §3.4 the corrected reference implementation | `probe_final.js` | the full property suite (V1-V7) |
-| §3.4 the 64-bit accumulator collision rate | `probe_collision2.js` | 200k distinct 2-multisets, genuine collisions separated from order-swaps |
-| §3.2 the float order-dependence | `probe_float.js` | the same multiset of 500 magnitudes, two orders, `round(1e-6)` applied and not |
-| §3.4 the cost figures | `probe_opt.js` | medians of 5, with the shipped v1 measured in the same run |
+| §3.1 order-dependence of the type set | `S1` | `fingerprint()` on n=63/64/65/100 items with distinct `kind` values, forward vs reversed |
+| §3.1 order-dependence of the magnitude | `S2` | a 100-key object, forward vs reversed key order |
+| §3.1 the 512-item false negative | `S3` | 1000 items, item 900's volume 1 → 999999, `verifyEffect()` |
+| §4.1 the discriminator value leaks | `S4` | `fingerprint()` / `verifyEffect()` with the secret in a `type` field |
+| §4.1 the shipped test cannot fail | `S5` | the same with the secret in a `note` field |
+| §6 `NOT_APPLICABLE` is never produced | `S6` | the source of `effect-verifier.js` |
+| §3.3 multiset multiplicity | `S7` | `{A,A,B}` vs `{A,B,B}`, and `{A,A}` vs `{A}` |
+| §3.3 order-independence | `S8` | `{A,B}` vs `{B,A}`; 300 items / 200 types reversed; a 100-key object reversed |
+| §3.3 completeness | `S9` | a new type at position 199 of 200; a change at item 900 of 1000; a change at depth 6 |
+| §4.2 / §4.3 content-freedom and discrimination | `S10` | the secret absent from the record; two discriminator values give different digests; structural names verbatim |
+| §3.3 bounded record | `S11` | the serialised summary size at 10, 1000 and 200000 items |
+| §3.4 the accumulator's width | `S12` | 200k distinct 2-multisets, with legitimate order-swap collisions separated from genuine ones, for a 64-bit and a 128-bit accumulator |
+| §3.2 the float order-dependence | `S13` | the same multiset of 500 magnitudes in two orders (under the 512 window, so truncation is not a factor), with `round(1e-6)` applied and not |
+| §3.4 the cost | `S14` | medians of 5, with the shipped v1 measured in the same run |
 | §2.1 the reachability measurement | `grep` over `src/`, `test/`, `docs/` | the four symbols, plus the deployed entry points' routes |
 
-**Two probes deliberately separate a LEGITIMATE collision from a GENUINE one.** An additive accumulator is commutative *by design*, so `{A,B}` and `{B,A}` must collide — that is the property, not a defect. A genuine collision is two different multisets with the same sum, and that is a false negative. The first collision measurement counted all collisions and appeared to show a 22% failure rate; separating the two classes showed the 9.55% genuine rate of the 64-bit accumulator and 0% for the 128-bit one. **A collision measurement that does not separate the intended collision from the unintended one will report a sound design as broken** — or, worse, a broken design as sound.
+**The cost measurement is host-dependent, and the probe says so.** The cost is dominated by SHA-256 over the distinct types, so it scales with the CPU the host has left. On this host — which runs the whole agent fleet concurrently, and was measured at a load average between 60 and 130 — the same code ranges from **127 ms** to **5424 ms** for the 200k-distinct-types case. The probe prints the load beside every cost figure and reports a budget miss on a contended host as `SLOW` rather than as a defect, because **a budget miss on a loaded host is a claim about the host, not about the implementation**. The governing figures are the §3.4 medians, measured at a load of 60-70. A re-measurement on an idle host may legitimately be faster; a re-measurement on a busier one may legitimately miss the budget. Either way, the budget is not a property of the code alone, and §7.3's risk row ("the full-state cost is paid on a hot path") already names that it must be re-measured when a host seam lands.
+
+**Two probes deliberately separate a LEGITIMATE collision from a GENUINE one.** An additive accumulator is commutative *by design*, so `{A,B}` and `{B,A}` must collide — that is the property, not a defect. A genuine collision is two different multisets with the same sum, and that is a false negative. The first collision measurement counted all collisions and appeared to show a 22% failure rate; separating the two classes showed a 9.55%-22.25% genuine rate for the 64-bit accumulator (the rate is construction-dependent) and 0% for the 128-bit one. **A collision measurement that does not separate the intended collision from the unintended one will report a sound design as broken** — or, worse, a broken design as sound.
 
 ---
 
@@ -480,6 +497,7 @@ An earlier draft of this addendum was committed to this branch before its author
 | 3 | "`round(1e-6)` absorbed 23 and survived 1" — the float order-dependence is rare and mostly hidden | Re-measured with the truncation defect excluded: **absorbed 1, survived 23**, with 23 of 23 deltas exceeding the rounding band | §3.2 corrected, with the inversion stated explicitly. The conclusion that the rounding band is a safety mechanism is withdrawn. |
 | 4 | "Card created: `t_d7f4a0c2`" | **No such card exists on the board** (`SELECT COUNT(*) FROM tasks WHERE id='t_d7f4a0c2'` → 0) | The claim is withdrawn. The card is created as part of landing this addendum and its id recorded after it exists. |
 | 5 | The §3.2 component cost table's absolute figures (SHA-256 519-787 ms, accumulator 15.1-766 ms) | The SHA-256 floor for 200k distinct names is **625 ms** (hex extraction) or **757 ms** (Buffer reads); the component table's implied end-to-end figures do not reproduce | The table is retained as directional evidence (the hashing is the floor; distinct types drive it) and explicitly marked as not reconcilable with the end-to-end numbers. §3.4's end-to-end medians govern. |
+| 6 | The 64-bit accumulator's genuine collision rate is **9.55%** | The rate is **construction-dependent**: 22.25% when the two 32-bit halves are summed modulo 2^32 each, 9.55% for a single 64-bit sum. The 128-bit accumulator measured **0** under both readings. | §3.4 states the rate as a **range** and says why the decision does not depend on the exact figure. The decision (at least 128 bits) is unchanged; a single-number rate for a construction-dependent quantity was itself an over-claim. |
 
 **The reusable lesson, and the reason this section exists.** Three of the five corrections are the same defect in different clothes: **a measurement was recorded, then a conclusion was drawn from it that the measurement does not support, and the conclusion was carried into the artefact as fact.** The float measurement was inverted. The cost figure was a single-shot number on a contended host that did not reproduce. The candidate was tested against the findings it was written to fix rather than against the invariants the decision claimed, so it passed while violating the property the ADR asserted.
 

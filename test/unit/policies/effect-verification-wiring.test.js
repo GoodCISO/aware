@@ -298,7 +298,7 @@ test('the delta is inside the hashed payload, not in a dropped field', async () 
   // top-level fields. `action` is one of them; a new top-level key
   // would fall OUTSIDE the hash and the evidence would not be covered
   // by it. This asserts the delta really is inside the hashed payload.
-  const { canonicalSerialize } = require('../../../src/audit/decision-logger');
+  const { canonicalSerialize, computeRecordHash } = require('../../../src/audit/decision-logger');
 
   const { proxy, auditLogger } = buildProxy({
     toolRegistry: registryWith('write_report'),
@@ -321,6 +321,31 @@ test('the delta is inside the hashed payload, not in a dropped field', async () 
     'the delta must be inside the canonical (hashed) payload - '
     + `canonical payload was: ${canonical}`);
   assert.ok(canonical.includes('"direction":"unexpected"'));
+
+  // Stronger than the string check: tampering with the delta must change
+  // the record's hash. If the delta were outside the hashed payload, the
+  // hash would be identical and the evidence would be unprotected.
+  const originalHash = computeRecordHash(record, 'prev-hash');
+  const tampered = JSON.parse(JSON.stringify(record));
+  tampered.action.parameters.delta.magnitude = 999;
+  assert.notEqual(computeRecordHash(tampered, 'prev-hash'), originalHash,
+    'tampering with the delta must change the hash - otherwise the delta '
+    + 'is not covered by the chain');
+
+  // ...and a delta parked in a TOP-LEVEL key is invisible to the hash:
+  // canonicalSerialize hashes a fixed field list, and `delta` is not on
+  // it. A record with the delta at the top level must hash the SAME as
+  // the same record without it - which is exactly why the delta has to
+  // live inside `action`.
+  const moved = JSON.parse(JSON.stringify(record));
+  moved.action.parameters = {};
+  moved.delta = record.action.parameters.delta;
+  const withoutTopLevelDelta = JSON.parse(JSON.stringify(moved));
+  delete withoutTopLevelDelta.delta;
+  assert.equal(computeRecordHash(moved, 'prev-hash'),
+               computeRecordHash(withoutTopLevelDelta, 'prev-hash'),
+    'a delta in a top-level key is OUTSIDE canonicalSerialize\'s hashed '
+    + 'field list, so it must not affect the hash at all');
 });
 
 test('the record carries no raw fingerprint or content', async () => {

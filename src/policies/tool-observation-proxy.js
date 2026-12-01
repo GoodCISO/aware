@@ -126,6 +126,11 @@ class ToolObservationProxy extends EventEmitter {
     // exercise the proxy with synthetic strings that intentionally match
     // the patterns can opt out via config.enableCredentialClassification = false.
     this.enableCredentialClassification = config.enableCredentialClassification !== false;
+    // Effect verification (ADR-084). ON by default: it is diagnostic and
+    // fail-open, so it cannot break a call, and its evidence is only
+    // useful if it is being collected. It reads state the caller
+    // supplies; without an observer it does nothing.
+    this.enableEffectVerification = config.enableEffectVerification !== false;
 
     // ADR-048 AST06 toggle — default OFF until the test suite proves
     // the call path is safe. Gates emission of `sandbox_policy_decision`
@@ -454,10 +459,96 @@ class ToolObservationProxy extends EventEmitter {
 
     // 5. Forward to actual executor
     try {
+      // 5z-a. Effect verification (ADR-084, Proposed): capture the BEFORE
+      //         state, before the executor runs.
+      //
+      //         Only the caller knows what state to observe - it supplies
+      //         `observeState` on the agent context. Without an observer
+      //         there is nothing to compare, and the verifier reports
+      //         NOT_APPLICABLE rather than guessing.
+      //
+      //         The pattern is the four-part one from neka-nat/freecad-mcp
+      //         issue #142: fingerprint before, re-check after, report the
+      //         difference, and NEVER fail the call on the check alone.
+      //
+      //         This is NOT target-side enforcement and NOT independent
+      //         execution verification. Both remain ROADMAP in the
+      //         capability register (1.7.3, 1.7.4). It reads state the
+      //         caller already has access to and it blocks nothing.
+      let beforeState;
+      if (this.enableEffectVerification !== false
+          && typeof agentContext.observeState === 'function') {
+        try {
+          beforeState = await agentContext.observeState();
+        } catch (err) {
+          // Fail-open: an observer that throws means no comparison, not
+          // a failed call.
+          // eslint-disable-next-line no-console
+          console.warn(`[tool-observation-proxy] before-state capture failed: ${err.message}`);
+          beforeState = undefined;
+        }
+      }
+
       const rawResult = await this.executor(toolId, parameters, {
         ...agentContext,
         tool
       });
+
+      // 5z-b. Capture the AFTER state and compare.
+      let effectVerification = null;
+      if (this.enableEffectVerification !== false && beforeState !== undefined) {
+        try {
+          const { verifyEffect } = require('./effect-verifier');
+          const afterState = typeof agentContext.observeState === 'function'
+            ? await agentContext.observeState()
+            : undefined;
+          if (afterState !== undefined) {
+            effectVerification = verifyEffect({
+              before: beforeState,
+              after: afterState,
+              expected: agentContext.expectedEffect,
+              toolId,
+              agentId: agentContext.agentId
+            });
+            if (this.auditLogger && typeof this.auditLogger.logDecision === 'function') {
+              const crypto = require('crypto');
+              const record = {
+                decisionId: 'eff-' + crypto.randomUUID(),
+                parentDecisionId: null,
+                timestamp: new Date().toISOString(),
+                actor: {
+                  agentId: agentContext.agentId,
+                  role: agentContext.role
+                },
+                action: {
+                  type: 'effect_verification',
+                  toolId,
+                  target: effectVerification.outcome,
+                  parameters: {},
+                  reason: 'effect-verifier'
+                },
+                context: {
+                  pheromoneScores: {},
+                  heuristicWeights: {},
+                  policyId: 'effect-verifier',
+                  policyVersion: effectVerification.verifier_version
+                },
+                outcome: {
+                  success: true,
+                  latencyMs: 0,
+                  errorMessage: null
+                }
+              };
+              await this.auditLogger.logDecision(record);
+            }
+          }
+        } catch (err) {
+          // Fail-open, same posture as the hooks above. A verifier that
+          // throws must not break the call it was observing.
+          // eslint-disable-next-line no-console
+          console.warn(`[tool-observation-proxy] effect verification failed: ${err.message}`);
+        }
+      }
 
       // 5a. APTS-MR-019 credential classifier. Scan the tool-output
       //      payload for credential patterns BEFORE the payload is

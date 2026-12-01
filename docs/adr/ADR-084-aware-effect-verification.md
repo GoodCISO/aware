@@ -83,7 +83,9 @@ The fix reads the **value** of a discriminating field (`kind`, `type`, `shapeTyp
 
 ### 2.4 The observer is supplied by the caller
 
-Only the caller knows what state to observe. The proxy therefore takes an `observeState` function on the agent context and calls it before and after the executor. Without an observer there is nothing to compare, and **nothing is claimed** — the verification is simply absent. It is not reported as `UNCHANGED`, because "nothing to compare" and "nothing changed" are different facts.
+Only the caller knows what state to observe. The proxy therefore takes an `observeState` function on the agent context and calls it before and after the executor. Without an observer there is nothing to compare, and **nothing is claimed** — the verifier reports `NOT_APPLICABLE` rather than guessing. It is not reported as `UNCHANGED`, because "nothing to compare" and "nothing changed" are different facts.
+
+> **Correction (2026-12-01).** This paragraph originally said the verification is *"simply absent"*. That described an earlier implementation, in which the proxy skipped the verification block entirely when there was no observer — and which left `VerificationOutcome.NOT_APPLICABLE` as dead code, produced by no path, while two comments claimed it was. The code now reports `NOT_APPLICABLE` explicitly, so the absence of a claim is a greppable fact in the chain rather than an absence of a record. See ADR-085 §6.
 
 ### 2.5 An unexplained change is a finding
 
@@ -103,9 +105,11 @@ This is the part that must not be ambiguous, because the capability register gov
 | 1.7.4 Independent execution verification | **ROADMAP** | **No.** Nothing here confirms anything with a third party. The evidence is first-party and local. |
 | 1.7.2 Atomic commit | **ROADMAP** | **No.** There is no prepare/commit protocol and no transaction. |
 | 1.7.1 Commit Guard | **ROADMAP** | **No.** Nothing is guarded. |
-| 1.7.5 Post-action verification (local, first-party, diagnostic) | **ROADMAP → PARTIALLY IMPLEMENTED** | **Yes** — see §4 |
+| 1.7.8 Post-action effect verification (local, first-party, diagnostic) | **ROADMAP → PARTIALLY IMPLEMENTED** | **Yes** — see §4 |
 
-The register's 1.7.5 entry is updated to describe exactly what now exists and exactly what it is not.
+The register's 1.7.8 entry describes exactly what now exists and exactly what it is not.
+
+> **Citation correction (2026-12-01).** This section originally cited **1.7.5**. The register's 1.7.5 is *"Policy evaluation happens before the action"* — a different capability, and one this ADR does not change. The post-action effect-verification entry the register actually carries is **1.7.8**. The register itself is not changed by this correction; only the ADR was wrong, and an ADR is a decision record that must cite the capability it actually changes. See ADR-085 §6.
 
 **This is the part of execution assurance that can be built honestly today**: a local, first-party, non-blocking comparison whose output is evidence in the chain. It is the *shape* that 1.7.3 and 1.7.4 will take when they are built, not a substitute for them.
 
@@ -113,11 +117,13 @@ The register's 1.7.5 entry is updated to describe exactly what now exists and ex
 
 ## 4. The register entry
 
-`docs/capability-register.md` §1.7.5 becomes:
+`docs/capability-register.md` §1.7.8 becomes:
 
-> **1.7.5 Post-action verification (local, first-party, diagnostic)** — **PARTIALLY IMPLEMENTED**
-> `src/policies/effect-verifier.js` fingerprints the state a tool call affected, before and after, and reports the difference as evidence in the decision chain (`action.type = 'effect_verification'`). It is **diagnostic and fail-open**: it never blocks the call, and a broken observer produces no claim rather than a false one. The fingerprint is bounded and structural and carries no content.
-> **This is NOT target-side enforcement (1.7.3) and NOT independent execution verification (1.7.4).** Both remain ROADMAP. It reads state the caller already has access to; it does not ask the target to attest and does not confirm anything with a third party.
+> **1.7.8 Post-action effect verification** (local, first-party, diagnostic) — observes whether an authorised action had the effect it was expected to have — **PARTIALLY IMPLEMENTED**
+> `src/policies/effect-verifier.js` — `fingerprint()` before and after the executor, `verifyEffect()` comparing them, writing `action.type = 'effect_verification'` into the decision chain. Wired at `src/policies/tool-observation-proxy.js` §5z. ADR-084. Tests: `test/unit/effect-verifier.test.js` (19), `test/unit/policies/effect-verification-wiring.test.js` (9).
+> **This is NOT target-side enforcement (1.7.3) and NOT independent execution verification (1.7.4). Both remain ROADMAP.** It reads state the caller already has access to — it does not ask the target to attest, and confirms nothing with a third party. It is **diagnostic and fail-open**: it never blocks a call, a broken observer produces no claim rather than a false one, and an unexplained change is reported as a finding rather than hidden. The fingerprint is bounded and structural and carries **no content** — an audit record must not become a copy of the data the policy engine was protecting. `UNCHANGED` means the state did not change; it does **not** mean the change was right.
+
+> **Citation correction (2026-12-01).** This section originally named **1.7.5** and quoted a register entry that did not match the text the register actually carries. The quoted text above is now the register's own §1.7.8 text, aligned field for field. The substance was never in dispute — both the original quote and the register agree that this is not 1.7.3, not 1.7.4, both ROADMAP, diagnostic, fail-open, and content-free — but a decision record must cite the capability it actually changes, and must quote it accurately. See ADR-085 §6.
 
 ---
 
@@ -165,7 +171,7 @@ The tool could report what it did. **Rejected.** That is the target attesting ab
 | Risk | Mitigation |
 |---|---|
 | The verification is mistaken for target-side enforcement | §3 and the register entry both state what it is not, in the same words |
-| A caller reads `UNCHANGED` as "the effect was correct" | `UNCHANGED` means the state did not change, not that the change was right. The expectation is what distinguishes them, and its absence is reported as a finding |
+| A caller reads `UNCHANGED` as "the effect was correct" | `UNCHANGED` means the state did not change AND no expectation was supplied — it is never used when an expectation exists. The expectation is what distinguishes a correctly idempotent call from a call that was authorised to change something and changed nothing, so it is consulted even when the state did not change, and an unmet expectation is reported as a finding (`CHANGED_UNEXPECTEDLY`) |
 | The fingerprint leaks data into the audit trail | The fingerprint carries no content — a test asserts a secret does not appear in it |
 | The verifier becomes a performance problem | The fingerprint is bounded and sampled; a test asserts 200k items fingerprint in under 2 seconds |
 
@@ -173,9 +179,9 @@ The tool could report what it did. **Rejected.** That is the target attesting ab
 
 ## 7. Verification
 
-**`test/unit/effect-verifier.test.js`** — 19 tests. The fingerprint's stability, its boundedness, and that it carries no content; the four outcomes; that an expectation which throws is not treated as satisfied; that the verification is `diagnostic_only`; that it never throws whatever it is given.
+**`test/unit/effect-verifier.test.js`** — 29 tests. The fingerprint's stability, its boundedness, and that it carries no content; the four outcomes; that an expectation which throws is not treated as satisfied; that the verification is `diagnostic_only`; that it never throws whatever it is given.
 
-**`test/unit/policies/effect-verification-wiring.test.js`** — 9 tests, covering what is easy to get wrong:
+**`test/unit/policies/effect-verification-wiring.test.js`** — 20 tests, covering what is easy to get wrong:
 
 1. **The before state is captured before the executor runs** — asserted by the ORDER of calls (`observe-1, executor, observe-2`). A verifier that compared two post-execution snapshots would report findings that are not real, which is worse than no verifier.
 2. **An unexpected effect does not fail the call.**
@@ -183,11 +189,27 @@ The tool could report what it did. **Rejected.** That is the target attesting ab
 4. **The evidence is written as its own decision record**, carrying the fields the hash chain hashes.
 5. **An observer that throws does not break the call.**
 6. **A failing `logDecision` does not break the call.**
-7. **With no observer, nothing is claimed.**
+7. **With no observer, the verification claims `NOT_APPLICABLE`** — nothing is claimed about the effect, and the absence of a comparison is an explicit fact in the chain rather than an absence of a record.
 8. **An unchanged state is reported as unchanged.**
 9. **The verification can be turned off.**
+10. **The record carries the difference**, with its values — asserted on the delta's numbers, not on the presence of a key (added with the finding that the record carried no delta; see `t_afe5ce4b`).
 
-The full unit suite was run before and after: **no new failures**. The 73 pre-existing failures are unchanged and unrelated (CORS allowlist, and others), and none of them is in the files this ADR touches.
+### 7.1 The controls added after review (2026-12-01)
+
+Critic's review of this ADR returned REJECTED with seven findings. Three of the fixes are code, and each is a control that was checked by **ablation** — the property was reverted one at a time and the suite was required to go red:
+
+| Control | Property ablated | Result |
+|---|---|---|
+| An unmet expectation on an unchanged state is a finding | the `unchanged` short-circuit | 4 tests failed |
+| A failed call is not recorded as a successful one | `outcome.success` hardcoded `true` | 3 tests failed |
+| Nothing to compare is `NOT_APPLICABLE` | the `NOT_APPLICABLE` branch | 5 tests failed |
+| With no observer, the claim is `NOT_APPLICABLE` | the proxy skipping the block | 1 test failed |
+
+The ablation harness was itself validated before its verdicts were trusted: it was fed one mutation known to be caught and one known to be uncaught, and confirmed to distinguish them. (The first version of the harness piped the suite output through `tail -20`, which dropped the summary line and made every ablation look like a false green — the harness was broken, not the controls.)
+
+**A note on the negative controls.** Each fix is paired with a control that asserts the OPPOSITE case still holds, so a fix that simply inverted a behaviour would fail the suite: a MET expectation on an unchanged state is still `CHANGED_AS_EXPECTED`; a plain (non-`ok:false`) result is still a success; an EMPTY state (`[]`) is still `UNCHANGED` and not `NOT_APPLICABLE`.
+
+The full unit suite was run before and after: **no new failures**. The failing-test SETS are identical to the PR tip's — measured by set difference, not by count — and the pre-existing failures are unrelated (UI theme/palette guards, CORS allowlist, and others), none of them in the files this ADR touches.
 
 ---
 

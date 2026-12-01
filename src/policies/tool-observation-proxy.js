@@ -495,72 +495,121 @@ class ToolObservationProxy extends EventEmitter {
       });
 
       // 5z-b. Capture the AFTER state and compare.
+      //
+      // The comparison is attempted whenever effect verification is
+      // enabled - INCLUDING the case where there is nothing to compare.
+      // The verifier decides: given no baseline and no observation it
+      // reports NOT_APPLICABLE, which is an explicit, greppable fact in
+      // the chain. Skipping the block instead would make the absence of a
+      // claim indistinguishable from the absence of a record, and it is
+      // what left VerificationOutcome.NOT_APPLICABLE dead code with two
+      // comments claiming it was produced (ADR-085 section 6).
       let effectVerification = null;
-      if (this.enableEffectVerification !== false && beforeState !== undefined) {
+      if (this.enableEffectVerification !== false) {
         try {
           const { verifyEffect } = require('./effect-verifier');
-          const afterState = typeof agentContext.observeState === 'function'
-            ? await agentContext.observeState()
-            : undefined;
-          if (afterState !== undefined) {
-            effectVerification = verifyEffect({
-              before: beforeState,
-              after: afterState,
-              expected: agentContext.expectedEffect,
-              toolId,
-              agentId: agentContext.agentId
-            });
-            if (this.auditLogger && typeof this.auditLogger.logDecision === 'function') {
-              const crypto = require('crypto');
-              const record = {
-                decisionId: 'eff-' + crypto.randomUUID(),
-                parentDecisionId: null,
-                timestamp: new Date().toISOString(),
-                actor: {
-                  agentId: agentContext.agentId,
-                  role: agentContext.role
-                },
-                action: {
-                  type: 'effect_verification',
-                  toolId,
-                  target: effectVerification.outcome,
-                  // ADR-084 part 3: "Report the difference. Not 'did it
-                  // change' but 'what changed, and in which direction'."
-                  // The delta and the direction are the finding, so they
-                  // travel WITH the record - the same way the credential
-                  // classifier's record carries the classifier's finding.
-                  //
-                  // They live INSIDE `action` because the decision-logger's
-                  // canonicalSerialize hashes a fixed field list, and
-                  // `action` is one of those fields: a new top-level key
-                  // would fall outside the hash and the evidence would
-                  // not be covered by it.
-                  //
-                  // The delta is structural (counts, magnitudes, type
-                  // names) and content-free, so this does not weaken the
-                  // "no content in the audit trail" property. The raw
-                  // before/after fingerprints are deliberately NOT
-                  // included - they would re-open the content question.
-                  parameters: {
-                    delta: effectVerification.delta,
-                    direction: effectVerification.direction
-                  },
-                  reason: 'effect-verifier'
-                },
-                context: {
-                  pheromoneScores: {},
-                  heuristicWeights: {},
-                  policyId: 'effect-verifier',
-                  policyVersion: effectVerification.verifier_version
-                },
-                outcome: {
-                  success: true,
-                  latencyMs: 0,
-                  errorMessage: null
-                }
-              };
-              await this.auditLogger.logDecision(record);
+          let afterState;
+          if (typeof agentContext.observeState === 'function') {
+            try {
+              afterState = await agentContext.observeState();
+            } catch (err) {
+              // Fail-open, same posture as the before-capture above: an
+              // observer that throws means no comparison, not a failed
+              // call. The verifier reports NOT_APPLICABLE.
+              // eslint-disable-next-line no-console
+              console.warn(`[tool-observation-proxy] after-state capture failed: ${err.message}`);
+              afterState = undefined;
             }
+          }
+          effectVerification = verifyEffect({
+            before: beforeState,
+            after: afterState,
+            expected: agentContext.expectedEffect,
+            toolId,
+            agentId: agentContext.agentId
+          });
+          if (this.auditLogger && typeof this.auditLogger.logDecision === 'function') {
+            const crypto = require('crypto');
+            // The CALL's own outcome, derived from what the executor
+            // returned. A tool that reports failure without throwing
+            // returns `{ ok: false, error: ... }` - that is the normal
+            // shape for a tool that reports failure without an
+            // exception - and the executor's THROW case never reaches
+            // here at all, because the verification block sits inside
+            // the try before the executor's own catch.
+            //
+            // The convention matches the rest of the repo
+            // (src/coordinator/http-server.js:1007): `ok === false` is
+            // the failure signal, everything else is a success.
+            const callSucceeded = !(rawResult
+              && typeof rawResult === 'object'
+              && rawResult.ok === false);
+            const callErrorMessage = callSucceeded
+              ? null
+              : (typeof rawResult.error === 'string' && rawResult.error)
+                || (rawResult.error && typeof rawResult.error.message === 'string'
+                  ? rawResult.error.message
+                  : 'tool call reported ok=false');
+            const record = {
+              decisionId: 'eff-' + crypto.randomUUID(),
+              parentDecisionId: null,
+              timestamp: new Date().toISOString(),
+              actor: {
+                agentId: agentContext.agentId,
+                role: agentContext.role
+              },
+              action: {
+                type: 'effect_verification',
+                toolId,
+                target: effectVerification.outcome,
+                // ADR-084 part 3: "Report the difference. Not 'did it
+                // change' but 'what changed, and in which direction'."
+                // The delta and the direction are the finding, so they
+                // travel WITH the record - the same way the credential
+                // classifier's record carries the classifier's finding.
+                //
+                // They live INSIDE `action` because the decision-logger's
+                // canonicalSerialize hashes a fixed field list, and
+                // `action` is one of those fields: a new top-level key
+                // would fall outside the hash and the evidence would
+                // not be covered by it.
+                //
+                // The delta is structural (counts, magnitudes, type
+                // names) and content-free, so this does not weaken the
+                // "no content in the audit trail" property. The raw
+                // before/after fingerprints are deliberately NOT
+                // included - they would re-open the content question.
+                parameters: {
+                  delta: effectVerification.delta,
+                  direction: effectVerification.direction
+                },
+                reason: 'effect-verifier'
+              },
+              context: {
+                pheromoneScores: {},
+                heuristicWeights: {},
+                policyId: 'effect-verifier',
+                policyVersion: effectVerification.verifier_version
+              },
+              outcome: {
+                // The CALL's outcome, not the EFFECT's. These are two
+                // different facts and this field is read as the first
+                // one: the decision-logger's CEF export maps it to
+                // Info vs Warn, and its CSV export carries it as a
+                // column. Hardcoding `true` made a failed call export
+                // as an Info event - a false statement about the call.
+                //
+                // The convention is the one the rest of the repo uses
+                // (src/coordinator/http-server.js:1007): a tool that
+                // reports failure returns an object with `ok: false`
+                // rather than throwing, so `ok === false` is the
+                // failure signal and everything else is a success.
+                success: callSucceeded,
+                latencyMs: 0,
+                errorMessage: callErrorMessage
+              }
+            };
+            await this.auditLogger.logDecision(record);
           }
         } catch (err) {
           // Fail-open, same posture as the hooks above. A verifier that

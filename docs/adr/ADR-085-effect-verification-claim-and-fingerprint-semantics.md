@@ -100,7 +100,7 @@ And it defines **PARTIALLY IMPLEMENTED** as: *"Real code exists, but an importan
 | **(b)** Instantiate the proxy in the gateway's tool path | Large, and **there is no gateway tool path to put it in** — measured above: no route in either entry point executes a tool | Not a code fix. It is a capability that does not exist yet, and inventing the path to host the fix would make the register true by construction rather than by measurement. |
 | **(c)** Demote 1.7.8 to ROADMAP | Smallest diff | **Rejected.** It would be a *false* demotion. The code exists, is tested (28 tests), and is correct. ROADMAP means "planned and specified, not implemented" — the register's own definition — and the code IS implemented. Demoting a real implementation to ROADMAP destroys the signal that the code is sound and waiting for a host seam. |
 
-**D1 also requires a follow-up card.** The correct long-term shape is that some host actually executes a tool, and the proxy is in that path. That is not this PR's job and not this addendum's job — but it must be tracked, or the register will carry a permanent "unwired" caveat that nobody ever discharges. **The card is created as part of landing this addendum** and its id is recorded in §5.
+**D1 also requires a follow-up card.** The correct long-term shape is that some host actually executes a tool, and the proxy is in that path. That is not this PR's job and not this addendum's job — but it must be tracked, or the register will carry a permanent "unwired" caveat that nobody ever discharges. **Card `t_10b88799`**, created with this addendum (see §5).
 
 **D1 invariant (falsification test).** For every capability AWARE's register claims as IMPLEMENTED or PARTIALLY IMPLEMENTED, there exists a named runtime path (a route, an entry point, a host integration seam) that reaches the code. If the evidence column names only a file and line, the entry is a **DEMONSTRATION**, not an IMPLEMENTED or PARTIALLY IMPLEMENTED claim.
 
@@ -362,10 +362,10 @@ Two forms, and the difference matters:
 |---|---|---|
 | `t_afe5ce4b` — the chain record carries no delta (critical) | coder | **unchanged**; this addendum confirms the delta is content-free under D3, because the delta carries type **digests**, not type values |
 | `t_b0deb6eb` — `outcome.success` hardcoded, `UNCHANGED` short-circuits, ADR cites `1.7.5` | coder | **unchanged** for findings 2 and 6; finding 7's correction is specified in §6 below |
-| **new** — implement the fingerprint v2 (D2 + D3), bump `VERIFIER_VERSION` to `2.0.0` | coder | **D2 and D3 above** |
-| **new** — the host seam that executes tools, so 1.7.8 stops being unwired | architect → designer/coder | **D1 below** |
+| **`t_ddae3fc0`** — implement the fingerprint v2 (D2 + D3), bump `VERIFIER_VERSION` to `2.0.0` | coder | **D2 and D3 above** |
+| **`t_10b88799`** — the host seam that executes tools, so 1.7.8 stops being unwired | architect | **D1 below** |
 
-**The two new cards are created with this addendum**, and their ids are recorded in the landing comment on the card that owns this decision. An ADR that names a card id is a claim about the board; the id is recorded **after** the card exists, not before.
+**Both cards were created with this addendum**, and their ids above were recorded **after** the cards existed and were read back from the board. An earlier draft of this addendum named a card id (`t_d7f4a0c2`) that had never been created; that claim is withdrawn in §10. An ADR that names a card id is a claim about the board, and a claim about the board is checkable — so it is checked before it is written down.
 
 **Ordering.** The fingerprint v2 work must land **after** `t_afe5ce4b` (the delta), because the delta's shape depends on what the fingerprint emits. `t_afe5ce4b`'s own note says the delta is correct either way — under D3 the delta carries digests, and `types_added`/`types_removed` become sets of digest strings. **The delta's `types_added`/`types_removed` fields must therefore be re-checked against D3**: a reader of the chain can no longer tell *which* type appeared, only *that a new type appeared*. That is the intended trade — the chain's job is to evidence a change, not to carry the state — but it must be **stated in the ADR**, not discovered later.
 
@@ -403,7 +403,7 @@ Additionally, the ADR's §2.4 and the proxy's own comment (`tool-observation-pro
   **The cost figure is a median, not a single run, and the host was contended while it was measured** (load average 63-122 on 28 CPUs, with unrelated TLC model-checking processes at 378% CPU). Single-run figures on this host vary by 2-3×. Every cost number in this addendum is therefore a **median of 5 runs**, and any re-measurement on a quieter host may legitimately be faster. A single measurement that lands near the budget is not evidence either way; the budget claim rests on the median plus the headroom (1368 ms against 2000 ms is 32% headroom, and the range's upper bound was 1529 ms).
 - **The chain can no longer name the type that changed.** `types_added` carries digests. A forensic reader sees *that* a type appeared, not *which*. This is the correct trade for a content-free audit trail, and it is a real loss of forensic detail that must be stated rather than discovered.
 - **The digest is unkeyed**, so a low-entropy discriminator value remains guessable from the digest. Named as a residual in §4.2, not solved.
-- **1.7.8 carries a permanent caveat** until a host that executes tools is deployed. The card created with this addendum tracks it.
+- **1.7.8 carries a permanent caveat** until a host that executes tools is deployed. Card `t_10b88799` tracks it.
 
 ### 7.3 Risks
 
@@ -479,7 +479,7 @@ It must be run from a tree that has `src/policies/effect-verifier.js` (the PR #3
 
 ## 9. What this addendum does NOT decide
 
-- **How a host that executes tools should be built.** That is a separate ADR and a separate card (created with this addendum). The ACS host adapter (`src/acs/host-adapter.js`, `preToolCall`/`postToolCall`) is the natural seam and it already has a `post_tool_call` intervention point — but choosing it is a design decision this addendum does not make, and the register must not be corrected a second time when it is made.
+- **How a host that executes tools should be built.** That is a separate ADR and a separate card (`t_10b88799`). The ACS host adapter (`src/acs/host-adapter.js`, `preToolCall`/`postToolCall`) is the natural seam and it already has a `post_tool_call` intervention point — but choosing it is a design decision this addendum does not make, and the register must not be corrected a second time when it is made.
 - **The keyed-digest variant.** Deferred to the same card, with the reasoning in §4.2 recorded so it is not re-litigated.
 - **Whether `expectedEffect` should have a default.** The review noted that `agentContext.expectedEffect` has no caller, so `CHANGED_AS_EXPECTED` is unreachable in production and every change is `CHANGED_UNEXPECTEDLY`. That is the honest default ADR-084 argues for. It is not a defect, and it is not changed here.
 - **The `enableEffectVerification` flag's default.** It is ON in the proxy today. With no runtime caller the flag is currently inert; its default becomes meaningful only when a host lands.

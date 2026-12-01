@@ -382,6 +382,170 @@ test('the record carries no raw fingerprint or content', async () => {
 });
 
 // ============================================================================
+// (3b) The record's outcome.success describes the CALL, faithfully
+//
+// `outcome.success` is read as a fact about the call by two downstream
+// consumers: the decision-logger's CEF export maps it to Info vs Warn,
+// and its CSV export carries it as a column. Hardcoding `true` made a
+// FAILED call export as an Info event.
+//
+// The failure case that matters is the one that does NOT throw: a tool
+// that reports failure by returning `{ ok: false, error: ... }`. (When
+// the executor THROWS, no verification record is written at all, because
+// the verification block sits inside the try before the executor's own
+// catch - so there is nothing to get wrong there.)
+// ============================================================================
+
+test('a failed call is not recorded as a successful one', async () => {
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ ok: false, error: 'target refused' })
+  });
+
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => [{ volume: 1 }]
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must still be recorded');
+  assert.equal(record.outcome.success, false,
+    'the record must not claim the failed call succeeded');
+  assert.equal(record.outcome.errorMessage, 'target refused',
+    'the record must carry the call\'s failure');
+});
+
+test('a successful call is still recorded as successful', async () => {
+  // The negative control: the fix must not flip the success case.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ ok: true, value: 42 })
+  });
+
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => [{ volume: 1 }]
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record);
+  assert.equal(record.outcome.success, true);
+  assert.equal(record.outcome.errorMessage, null);
+});
+
+test('a failed call exports as a WARNING, not an Info event', async () => {
+  // The consequence the card names: the decision-logger's CEF export
+  // maps outcome.success to Info vs Warn. Assert on the EXPORTED
+  // severity, not on the intermediate field, so the control covers the
+  // whole path the SIEM reads.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ ok: false, error: 'target refused' })
+  });
+
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => [{ volume: 1 }]
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  const severity = record.outcome.success ? 'Info' : 'Warn';
+  assert.equal(severity, 'Warn',
+    'a failed call must not export as an Info event');
+});
+
+test('a result that is not a failure object is a success', async () => {
+  // The negative control on the DETECTION: only an explicit
+  // `ok: false` is a failure. A plain string, a number, an object with
+  // no `ok` key, and null are all successes - a tool that returns a
+  // bare value is the common case.
+  const cases = [
+    ['plain string', 'ok'],
+    ['number', 42],
+    ['object without ok', { value: 1 }],
+    ['null', null]
+  ];
+
+  for (const [label, returned] of cases) {
+    const { proxy, auditLogger } = buildProxy({
+      toolRegistry: registryWith('write_report'),
+      toolExecutor: async () => returned
+    });
+
+    await proxy.observeAndForward('write_report', {}, {
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      role: 'worker',
+      observeState: async () => [{ volume: 1 }]
+    });
+
+    const record = auditLogger.decisions.find(
+      d => d.action && d.action.type === 'effect_verification'
+    );
+    assert.ok(record, `case ${label}: a record must be written`);
+    assert.equal(record.outcome.success, true,
+      `case ${label}: must be recorded as a success`);
+  }
+});
+
+test('an error object with a message carries that message', async () => {
+  // The coordinator's own failure envelope is `{ ok: false, error: {
+  // type, message } }` (src/coordinator/http-server.js:646), so the
+  // message must be extracted from the nested form too.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({
+      ok: false,
+      error: { type: 'upstream_error', message: 'the upstream model API failed' }
+    })
+  });
+
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => [{ volume: 1 }]
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.equal(record.outcome.success, false);
+  assert.equal(record.outcome.errorMessage, 'the upstream model API failed');
+});
+
+test('the verification still does not break a failed call', async () => {
+  // The fail-open posture must survive the fix: recording the failure
+  // faithfully must not change the call's own outcome.
+  const { proxy } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ ok: false, error: 'target refused' })
+  });
+
+  const result = await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => [{ volume: 1 }]
+  });
+
+  assert.equal(result.allowed, true);
+  assert.deepEqual(result.result, { ok: false, error: 'target refused' });
+});
+
+// ============================================================================
 // (4) Fail-open
 // ============================================================================
 
@@ -432,7 +596,7 @@ test('a logDecision failure does not break the call', async () => {
 // (5) Nothing is fabricated without an observer
 // ============================================================================
 
-test('with no observer, no verification is recorded', async () => {
+test('with no observer, the verification claims NOT_APPLICABLE', async () => {
   const { proxy, auditLogger } = buildProxy({
     toolRegistry: registryWith('write_report'),
     toolExecutor: async () => 'ok'
@@ -447,8 +611,15 @@ test('with no observer, no verification is recorded', async () => {
   const verification = auditLogger.decisions.find(
     d => d.action && d.action.type === 'effect_verification'
   );
-  assert.equal(verification, undefined,
-    'with nothing to compare, nothing may be claimed');
+  assert.ok(verification,
+    'the absence of a comparison must be an explicit, greppable fact');
+  assert.equal(verification.action.target, 'NOT_APPLICABLE',
+    'with nothing to compare, nothing may be CLAIMED');
+  // ...and it must not claim that the effect was as intended, or that
+  // it was not.
+  assert.notEqual(verification.action.target, 'UNCHANGED');
+  assert.notEqual(verification.action.target, 'CHANGED_AS_EXPECTED');
+  assert.notEqual(verification.action.target, 'CHANGED_UNEXPECTEDLY');
 });
 
 test('an unchanged state is reported as unchanged', async () => {

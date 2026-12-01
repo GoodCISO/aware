@@ -92,9 +92,28 @@ const VERIFIER_VERSION = '1.0.0';
 /**
  * The outcomes a verification can produce.
  *
- * `UNCHANGED` and `CHANGED_AS_EXPECTED` are the two that mean the
- * operation behaved. `CHANGED_UNEXPECTEDLY` is the finding. `NOT_APPLICABLE`
- * is the honest answer when there was nothing to compare.
+ * The outcome is the VERDICT ON THE EFFECT - "was the effect as
+ * intended" - and it is driven by the caller's expectation whenever one
+ * is supplied:
+ *
+ *   - `CHANGED_AS_EXPECTED` - the expectation was met.
+ *   - `CHANGED_UNEXPECTEDLY` - the expectation was not met. THIS is the
+ *     finding. It covers BOTH "it changed something nobody expected" and
+ *     "it was supposed to change something and changed nothing": the
+ *     expectation is what distinguishes them, so it is consulted even
+ *     when the state did not change.
+ *   - `UNCHANGED` - no expectation was supplied and nothing changed.
+ *     There is nothing to find.
+ *   - `NOT_APPLICABLE` - there was nothing to compare, so nothing is
+ *     claimed. This is an explicit, greppable fact in the chain rather
+ *     than an absence of a record.
+ *
+ * Note that the outcome is NOT a statement about whether the bytes moved.
+ * Whether anything moved is carried by the `delta` and by the two
+ * fingerprints, which are equal exactly when the state did not change.
+ * So an outcome of `CHANGED_UNEXPECTEDLY` with an all-zero delta means
+ * "nothing moved, and that was not what was intended" - a real and
+ * important finding, and the exact shape this verifier exists to catch.
  */
 const VerificationOutcome = {
   UNCHANGED: 'UNCHANGED',
@@ -278,6 +297,18 @@ function round(value) {
  * that nobody expected is exactly the finding, and calling it
  * "unknown" would hide it.
  *
+ * The expectation is consulted WHENEVER IT IS SUPPLIED, including when
+ * the state did not change. That is the whole point: a tool that was
+ * authorised to change something, reported success, and changed nothing
+ * is the defect this verifier exists to catch, and the expectation is
+ * the only thing that distinguishes it from a correctly idempotent
+ * call. `UNCHANGED` is therefore only ever reported when NO expectation
+ * was supplied.
+ *
+ * If `before` or `after` is absent there is nothing to compare, and the
+ * result is `NOT_APPLICABLE` — an explicit statement that no comparison
+ * was made, rather than a comparison that was silently faked.
+ *
  * The result is DIAGNOSTIC. It never blocks and it never fails the call.
  *
  * @param {Object} options
@@ -291,6 +322,45 @@ function round(value) {
 function verifyEffect(options) {
   const { before, after, expected, toolId, agentId } = options || {};
 
+  // Nothing to compare. A missing baseline or a missing observation is
+  // NOT an empty state - it is the absence of the thing the comparison
+  // is made against. Reporting a comparison we cannot make is a false
+  // statement about the effect, so the honest answer is NOT_APPLICABLE.
+  //
+  // This is why the absent case is checked BEFORE fingerprinting: an
+  // absent state and an empty one fingerprint identically (count 0,
+  // magnitude 0, no types), so once they are fingerprinted the
+  // difference is gone.
+  const hasBaseline = before !== undefined && before !== null;
+  const hasObservation = after !== undefined && after !== null;
+
+  if (!hasBaseline || !hasObservation) {
+    const absentFp = fingerprint(undefined);
+    return {
+      verifier_version: VERIFIER_VERSION,
+      outcome: VerificationOutcome.NOT_APPLICABLE,
+      // UNKNOWN, not NONE: nothing moved is not what was measured here -
+      // nothing could be measured.
+      direction: ChangeDirection.UNKNOWN,
+      before: absentFp,
+      after: absentFp,
+      delta: {
+        count: 0,
+        magnitude: 0,
+        types_added: [],
+        types_removed: []
+      },
+      toolId: toolId || null,
+      agentId: agentId || null,
+      diagnostic_only: true,
+      // Why the comparison could not be made, so a reader does not have to
+      // infer it from the absence of a difference.
+      not_applicable_reason: !hasBaseline
+        ? 'no baseline to compare against'
+        : 'no observation to compare with'
+    };
+  }
+
   const beforeFp = fingerprint(before);
   const afterFp = fingerprint(after);
 
@@ -299,10 +369,23 @@ function verifyEffect(options) {
   let outcome;
   let direction;
 
-  if (unchanged) {
-    outcome = VerificationOutcome.UNCHANGED;
-    direction = ChangeDirection.NONE;
-  } else if (typeof expected === 'function') {
+  if (typeof expected === 'function') {
+    // The expectation is consulted FIRST, whether or not the state
+    // changed.
+    //
+    // The state not changing is NOT by itself the answer. A tool that was
+    // authorised to change something, reported success, and changed
+    // nothing is the defect this verifier exists to catch - and the
+    // expectation is the only thing that distinguishes it from a
+    // correctly idempotent call. Short-circuiting to UNCHANGED before
+    // consulting `expected` made a no-op call with an unmet expectation
+    // indistinguishable from a no-op call nobody expected anything of,
+    // which is exactly the "wrong boolean" shape the freecad-mcp issue
+    // describes.
+    //
+    // For an unchanged state the two fingerprints are equal, so "I
+    // expected the count to grow" is expressible and correctly returns
+    // false.
     let matched = false;
     try {
       matched = Boolean(expected(beforeFp, afterFp));
@@ -312,10 +395,24 @@ function verifyEffect(options) {
       // expected".
       matched = false;
     }
-    outcome = matched
-      ? VerificationOutcome.CHANGED_AS_EXPECTED
-      : VerificationOutcome.CHANGED_UNEXPECTEDLY;
-    direction = matched ? ChangeDirection.EXPECTED : ChangeDirection.UNEXPECTED;
+    if (matched) {
+      outcome = VerificationOutcome.CHANGED_AS_EXPECTED;
+      direction = ChangeDirection.EXPECTED;
+    } else if (unchanged) {
+      // The expectation was supplied, it was not met, and nothing moved.
+      // That is a finding, not a quiet UNCHANGED: the caller asked for a
+      // change that did not happen.
+      outcome = VerificationOutcome.CHANGED_UNEXPECTEDLY;
+      direction = ChangeDirection.UNEXPECTED;
+    } else {
+      outcome = VerificationOutcome.CHANGED_UNEXPECTEDLY;
+      direction = ChangeDirection.UNEXPECTED;
+    }
+  } else if (unchanged) {
+    // No expectation was supplied and nothing changed. There is nothing
+    // to find: the state is what it was.
+    outcome = VerificationOutcome.UNCHANGED;
+    direction = ChangeDirection.NONE;
   } else {
     // No expectation was supplied. The change is real and unexplained.
     outcome = VerificationOutcome.CHANGED_UNEXPECTEDLY;

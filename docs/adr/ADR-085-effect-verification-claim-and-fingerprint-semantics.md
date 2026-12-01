@@ -1,6 +1,6 @@
 # ADR-085 — Effect verification: the capability-register claim, the fingerprint's order-independence, and the discriminator-value policy
 
-**Status:** Proposed (2026-12-01)
+**Status:** Proposed (2026-12-01). **Re-measured** against PR #38 head `6a658dc2` on 2026-12-01; five claims of an earlier draft of this file were corrected — see §10.
 **Author:** Archimedes (Architect)
 **Amends:** ADR-084 (`docs/adr/ADR-084-aware-effect-verification.md`, Proposed, 2026-11-29, Pixel with Coder)
 **Reviewers:** required — Critic (reviewer), Sentinel (auditor), Pixel (designer), Forge (coder)
@@ -8,7 +8,7 @@
 **Note on numbering:** this file is numbered ADR-085 rather than `ADR-084-A1` because `scripts/pre-commit-check.sh:137-155` enforces filename-level uniqueness of the `ADR-NNN` prefix, and an addendum suffix trips that check. The relationship to ADR-084 is stated in the header and in section 1.
 **Related:** ADR-080 (`decisionChainDepth` — the same "no runtime producer" defect, measured), ADR-083 (compose credential store as single source of truth), kanban `t_4b77cf45` (this card), `t_afe5ce4b` (the critical delta finding), `t_b0deb6eb` (the outcome.success / UNCHANGED / citation findings)
 **Context:** `src/policies/effect-verifier.js`, `src/policies/tool-observation-proxy.js`, `test/unit/effect-verifier.test.js`, `test/unit/policies/effect-verification-wiring.test.js`, `GoodCISO/goodciso-web/docs/capability-register.md` §1.7.8
-**Measured on:** PR #38 head `6a658dc2`, base `09336260`. Every number below is a probe output, not an estimate.
+**Measured on:** PR #38 head `6a658dc2`, base `09336260`. Every number below is a probe output, not an estimate; §8.12 names the probe behind each one.
 
 ---
 
@@ -100,7 +100,7 @@ And it defines **PARTIALLY IMPLEMENTED** as: *"Real code exists, but an importan
 | **(b)** Instantiate the proxy in the gateway's tool path | Large, and **there is no gateway tool path to put it in** — measured above: no route in either entry point executes a tool | Not a code fix. It is a capability that does not exist yet, and inventing the path to host the fix would make the register true by construction rather than by measurement. |
 | **(c)** Demote 1.7.8 to ROADMAP | Smallest diff | **Rejected.** It would be a *false* demotion. The code exists, is tested (28 tests), and is correct. ROADMAP means "planned and specified, not implemented" — the register's own definition — and the code IS implemented. Demoting a real implementation to ROADMAP destroys the signal that the code is sound and waiting for a host seam. |
 
-**D1 also creates a follow-up card.** The correct long-term shape is that some host actually executes a tool, and the proxy is in that path. That is not this PR's job and not this addendum's job — but it must be tracked, or the register will carry a permanent "unwired" caveat that nobody ever discharges. Card created: `t_d7f4a0c2`.
+**D1 also requires a follow-up card.** The correct long-term shape is that some host actually executes a tool, and the proxy is in that path. That is not this PR's job and not this addendum's job — but it must be tracked, or the register will carry a permanent "unwired" caveat that nobody ever discharges. **The card is created as part of landing this addendum** and its id is recorded in §5.
 
 **D1 invariant (falsification test).** For every capability AWARE's register claims as IMPLEMENTED or PARTIALLY IMPLEMENTED, there exists a named runtime path (a route, an entry point, a host integration seam) that reaches the code. If the evidence column names only a file and line, the entry is a **DEMONSTRATION**, not an IMPLEMENTED or PARTIALLY IMPLEMENTED claim.
 
@@ -175,13 +175,25 @@ The card proposed three options and leaned to a fourth combination. I measured a
 
 Both fit the 2-second budget with >2× headroom. **The dedup cache is load-bearing**: without it, hashing every item costs 519 ms even when there is one distinct type; with it, 15.1 ms. A hash-per-item implementation with no cache is the shape a naive implementer would write, and it is 34× slower for no reason.
 
-**The floating-point sum is a real but smaller problem than the truncation.** Measured with mixed magnitudes (200k items, forward vs reversed):
+**Correction — these component figures were single-shot measurements on a contended host, and the end-to-end figures they implied did not reproduce.** Measured later, in isolation, on the same host (load average 63-122): the SHA-256 floor for 200k distinct names is **625 ms** (hex-word extraction) or **757 ms** (Buffer reads), not the 519-787 ms range above, and the end-to-end cost of a correct implementation is **127.8 ms / 1368.0 ms** (median of 5), not the 15-766 ms the component table suggests for the accumulator path. The component table is directionally right — **the hashing is the cost floor, and the number of distinct types drives it** — but its absolute numbers are optimistic and its implied end-to-end figures are wrong. **The governing cost numbers are the end-to-end medians in §3.4**, not this table. A component table that is never reconciled against the end-to-end number is a table of intentions.
+
+**The floating-point sum is a real defect, and it is NOT rarer than it looks — the earlier reading of this measurement was inverted.**
+
+Isolating the float question from the truncation question — the same multiset of 500 magnitudes (under the 512 window, so the sample window is not a factor), summed in two orders, with mixed exponents so float associativity error shows:
 
 ```
-n=200000  raw fwd!=rev: true  delta=3.0518e-5  AFTER round(1e-6) fwd!=rev: true  delta=3.0518e-5
+magnitude fwd=6048857939.161943  rev=6048857939.161948
+equal as v1 reports: false      delta = 4.768e-6
+v1 digest equal: false
 ```
 
-And across 24 randomised trials, `round(1e-6)` **absorbed 23 and survived 1**. So the float order-dependence is real but rare, and `round(1e-6)` mostly hides it. It is not the load-bearing defect; the truncation is. But it is a defect, and "mostly hidden" is not "absent" — in a tamper-evident chain, a 1-in-24 chance of a spurious `CHANGED_UNEXPECTEDLY` is a false positive in the worst possible place.
+Over 24 randomised trials: **the magnitude differed in 23 of 24**, with deltas spanning 9.537e-7 to 1.144e-5 — **23 of 23 exceeding the 1e-6 rounding band**. Applying `round(1e-6)` to the raw sums: **survived 23, absorbed 1**.
+
+> **Correction.** An earlier draft of this addendum recorded this measurement as *"round(1e-6) absorbed 23 and survived 1"*, and concluded the float order-dependence was rare and mostly hidden by the rounding band. **That was an inversion of the measurement.** Re-measured with the truncation defect removed from the picture, the rounding band absorbs **one** trial and survives **23**. The conclusion is the opposite of what the earlier draft stated: **`round(1e-6)` does not hide the float order-dependence; it preserves it in 23 of 24 trials.**
+
+The defect is still not the load-bearing one — the truncation produces false *negatives* (a real change reported as no change) and the float produces false *positives* (no change reported as a change) — but the earlier draft materially understated its frequency, and a false positive in a tamper-evident chain is exactly the failure that destroys trust in the chain. It also means the rounding band is **not** a safety mechanism, which is what the earlier draft's conclusion implied.
+
+**The exact accumulator removes the float question entirely, and this is now measured rather than asserted.** Accumulating in micro-units (`BigInt`, 1e-6 fixed point) is order-independent *by construction* — addition over integers is associative and commutative — and costs 17.0 ms over 200k items. Measured over the same 24 randomised trials: **the exact sums differed in 0 of 24**.
 
 **An exact accumulator removes the float question entirely.** Accumulating in **micro-units** (`BigInt`, 1e-6 fixed point) is order-independent *by construction* — addition over integers is associative and commutative — and costs 17.0 ms over 200k items. It also removes the need for `round()` to absorb float noise, which means the rounding no longer has to be a tolerance band that can hide a real change.
 
@@ -216,31 +228,54 @@ Concretely:
 
 **D2 invariant (boundedness test).** The **serialised summary** must be under 2 KB for any input, including 200,000 items. Measured on the candidate: 1504 bytes. This is the test that discharges ADR-084 §2.2's "bounded" constraint under the new design, because the bound now lives in the record rather than in the sampling.
 
-### 3.4 The candidate, measured
+### 3.4 The reference implementation, measured
 
-A candidate implementation was written and measured against the five properties before this section was written. Results:
+**A first candidate was written and measured, and it did not satisfy this addendum's own stated invariants.** Two defects were found by testing the candidate against §3.3 rather than against the card's findings. Both are recorded here because the failure mode is the reusable part: **a candidate that is measured only against the defects it was written to fix will pass while violating the properties the decision claims.**
+
+| Defect | How it was found | Consequence |
+|---|---|---|
+| The candidate used a **`Set` of distinct type names**, not the multiset accumulator §3.3 point 1 specifies. | Two states with the same count, the same distinct type set and a different multiplicity — `{A,A,B}` vs `{A,B,B}` — produced the **same digest**. | §3.3 point 1's explicit claim ("the accumulator is over the multiset of type digests, so `{A,A}` and `{A}` differ") was **false of the candidate**. A state holding three solids and a state holding a solid, a shell and a solid would have fingerprinted identically. |
+| The candidate's cost was **not inside** ADR-084 §6.3's 2-second budget. | 200k items with 200k distinct types: median **3082 ms** (256-bit BigInt accumulator over a SHA-256 per distinct type), range 2860-3565 ms. | The stated budget was not met by the artefact that claimed to meet it. |
+
+**The corrected reference implementation** (below) fixes both: it implements the multiset accumulator §3.3 point 1 specifies, and it meets the budget. Its measured results:
 
 ```
+=== multiset multiplicity (the §3.3 point 1 claim) ===
+{A,A,B} vs {A,B,B}   digests differ: true
+{A,A}   vs {A}       digests differ: true
 === order-independence ===
-digest equal (300 items, 200 distinct types, reversed): true
-digest equal (100-key object, reversed key order):      true
+{A,B} vs {B,A}:                             digests equal: true
+300 items / 200 distinct types, reversed:   digests equal: true
+100-key object, reversed key order:         digests equal: true
 === completeness ===
-change at item 900 of 1000 detected:                     true
-new type beyond the 64-record window detected:           true
+change at item 900 of 1000 detected:        true
+new type beyond the 64-record window:       true
+a change at depth 6 detected:               true
 === content-free ===
 recorded types: ["d:2ad6945a56311ddc"]
-secret in the whole summary:                              false
-still discriminates A from secret:                       true
+secret in the whole summary:                 false
+still discriminates A from secret:          true
+structural type names verbatim:             true
 === bounded record ===
 n=     10: recorded types=10  summary bytes= 363
 n=   1000: recorded types=64  summary bytes=1500
 n= 200000: recorded types=64  summary bytes=1504
-=== cost ===
-200k items, 1 distinct type:      505.9 ms
-200k items, all distinct types:   904.9 ms
+=== accumulator collision rate, 128-bit, over 200k distinct 2-multisets ===
+genuine collisions: 0   (order-swap collisions: 8346, and those are legitimate)
+=== cost, median of 5 ===
+200k items, 1 distinct type:      127.8 ms   (range 24-168)
+200k items, all distinct types:  1368.0 ms   (range 1346-1529)
 ```
 
-Both costs are inside ADR-084 §6.3's 2-second budget. The candidate is a **reference for the implementer, not the implementation** — the coder may choose a different route provided the five properties hold and the cost stays inside the budget.
+**The accumulator's width is a correctness property, not a tuning knob.** A 64-bit accumulator (two 32-bit halves) was measured at a **9.55% genuine collision rate** over 200k distinct 2-multisets — 19107 distinct multiset pairs colliding in 200000 trials. A 128-bit accumulator (four 32-bit words of the same SHA-256) measured **0**. **The accumulator is therefore 128-bit, and it must stay at least that wide.** The cost of that choice is measured, not assumed: the width is free (the hash is already computed), and the cost lever is the *number of hashes*, not their width.
+
+**The reference implementation is a reference, not the implementation.** The coder may choose a different route provided the properties in §8 hold and the cost stays inside the budget. What is NOT the implementer's choice: the accumulator must preserve multiplicity, and it must be at least 128 bits.
+
+**One implementation detail is load-bearing and is recorded because getting it wrong is expensive.** The per-type hash must be computed **once per distinct type** and cached, and **one** hash must serve **both** purposes: the accumulator element and the recorded name's digest. The first candidate hashed every distinct discriminator value twice — once for the accumulator and once for the recorded name. Measured: the hashing is the cost floor (200k SHA-256 = 625 ms of hex-word extraction, 757 ms of Buffer reads), so the second hash is not a rounding error, it is a doubling of the dominant cost.
+
+**The digest pre-image contains no raw values.** It is `{v, count, magnitude, type_multiset_accumulator, types_total}`. The 64 recorded type names are a human-readable **projection** and are not part of the pre-image — which is what makes the pre-image content-free while the record stays useful.
+
+**The recorded projection is chosen by digest order, not by raw-value order.** If the projection were chosen by sorting the raw values, then *which* values reach the record would depend on the values themselves, and the recorded set would encode the rank of each value in the state. Sorting by the recorded (digested) name removes that dependence. Structural type names (`null`, `array`, `object`, …) are code-derived and sort by their own name, so they are always visible.
 
 ---
 
@@ -326,6 +361,9 @@ Two forms, and the difference matters:
 | `t_afe5ce4b` — the chain record carries no delta (critical) | coder | **unchanged**; this addendum confirms the delta is content-free under D3, because the delta carries type **digests**, not type values |
 | `t_b0deb6eb` — `outcome.success` hardcoded, `UNCHANGED` short-circuits, ADR cites `1.7.5` | coder | **unchanged** for findings 2 and 6; finding 7's correction is specified in §6 below |
 | **new** — implement the fingerprint v2 (D2 + D3), bump `VERIFIER_VERSION` to `2.0.0` | coder | **D2 and D3 above** |
+| **new** — the host seam that executes tools, so 1.7.8 stops being unwired | architect → designer/coder | **D1 below** |
+
+**The two new cards are created with this addendum**, and their ids are recorded in the landing comment on the card that owns this decision. An ADR that names a card id is a claim about the board; the id is recorded **after** the card exists, not before.
 
 **Ordering.** The fingerprint v2 work must land **after** `t_afe5ce4b` (the delta), because the delta's shape depends on what the fingerprint emits. `t_afe5ce4b`'s own note says the delta is correct either way — under D3 the delta carries digests, and `types_added`/`types_removed` become sets of digest strings. **The delta's `types_added`/`types_removed` fields must therefore be re-checked against D3**: a reader of the chain can no longer tell *which* type appeared, only *that a new type appeared*. That is the intended trade — the chain's job is to evidence a change, not to carry the state — but it must be **stated in the ADR**, not discovered later.
 
@@ -358,10 +396,12 @@ Additionally, the ADR's §2.4 and the proxy's own comment (`tool-observation-pro
 ### 7.2 Negative
 
 - **`VERIFIER_VERSION` becomes `2.0.0`**, so v1 evidence and v2 evidence are distinguishable and a v1 digest is not comparable to a v2 digest. This is the cost of the module's own rule, and it is correct: a verifier that changes its meaning must change its version.
-- **The fingerprint gets slower.** Measured: the candidate takes 505.9 ms over 200,000 items with one distinct type and 904.9 ms with 200,000 distinct types, against a v1 sample-based cost of a fraction of that. Inside ADR-084 §6.3's 2-second budget, but not free — and the cost is now paid on the **full** state rather than a 512-item window. That is the intended trade: the false negative was bought with that saving.
+- **The fingerprint gets slower.** Measured against the shipped v1 in the same run: v1 medians **0.2 ms** (1 distinct type) and **0.1 ms** (200k distinct types), because v1 samples 512 items. The v2 reference implementation medians **127.8 ms** and **1368.0 ms** respectively. Inside ADR-084 §6.3's 2-second budget, but three orders of magnitude slower than v1 — and the cost is now paid on the **full** state rather than a 512-item window. That is the intended trade: the false negative was bought with that saving.
+
+  **The cost figure is a median, not a single run, and the host was contended while it was measured** (load average 63-122 on 28 CPUs, with unrelated TLC model-checking processes at 378% CPU). Single-run figures on this host vary by 2-3×. Every cost number in this addendum is therefore a **median of 5 runs**, and any re-measurement on a quieter host may legitimately be faster. A single measurement that lands near the budget is not evidence either way; the budget claim rests on the median plus the headroom (1368 ms against 2000 ms is 32% headroom, and the range's upper bound was 1529 ms).
 - **The chain can no longer name the type that changed.** `types_added` carries digests. A forensic reader sees *that* a type appeared, not *which*. This is the correct trade for a content-free audit trail, and it is a real loss of forensic detail that must be stated rather than discovered.
 - **The digest is unkeyed**, so a low-entropy discriminator value remains guessable from the digest. Named as a residual in §4.2, not solved.
-- **1.7.8 carries a permanent caveat** until a host that executes tools is deployed. Card `t_d7f4a0c2` tracks it.
+- **1.7.8 carries a permanent caveat** until a host that executes tools is deployed. The card created with this addendum tracks it.
 
 ### 7.3 Risks
 
@@ -399,11 +439,50 @@ Every property claimed in this addendum is a test, not a claim.
 10. §3 and §4 cite **1.7.8**, not 1.7.5.
 11. The `NOT_APPLICABLE` outcome is either produced by `verifyEffect` when there is nothing to compare, or the constant and both comments are corrected — the documentation and the code agree.
 
+### 8.12 Provenance of every number in this addendum
+
+Every measured claim in this addendum is reproducible from the PR #38 head (`6a658dc2`) by running the probes named below. They are listed so a reviewer can re-run rather than trust.
+
+| Claim | Probe | Method |
+|---|---|---|
+| §3.1 order-dependence of the type set and magnitude | `probe_facts.js` | `fingerprint()` on n=63/64/65/100 items with distinct `kind` values, forward vs reversed |
+| §3.1 the 512-item false negative | `probe_facts.js` | 1000 items, item 900's volume 1 → 999999, `verifyEffect()` |
+| §4.1 the discriminator value leaks | `probe_facts.js` | `fingerprint()` / `verifyEffect()` with the secret in a `type` field |
+| §4.1 the shipped test cannot fail | `probe_facts.js` | the same with the secret in a `note` field |
+| §3.4 the candidate's two defects | `probe_adversarial.js` | the candidate's own functions, tested against §3.3's stated invariants |
+| §3.4 the corrected reference implementation | `probe_final.js` | the full property suite (V1-V7) |
+| §3.4 the 64-bit accumulator collision rate | `probe_collision2.js` | 200k distinct 2-multisets, genuine collisions separated from order-swaps |
+| §3.2 the float order-dependence | `probe_float.js` | the same multiset of 500 magnitudes, two orders, `round(1e-6)` applied and not |
+| §3.4 the cost figures | `probe_opt.js` | medians of 5, with the shipped v1 measured in the same run |
+| §2.1 the reachability measurement | `grep` over `src/`, `test/`, `docs/` | the four symbols, plus the deployed entry points' routes |
+
+**Two probes deliberately separate a LEGITIMATE collision from a GENUINE one.** An additive accumulator is commutative *by design*, so `{A,B}` and `{B,A}` must collide — that is the property, not a defect. A genuine collision is two different multisets with the same sum, and that is a false negative. The first collision measurement counted all collisions and appeared to show a 22% failure rate; separating the two classes showed the 9.55% genuine rate of the 64-bit accumulator and 0% for the 128-bit one. **A collision measurement that does not separate the intended collision from the unintended one will report a sound design as broken** — or, worse, a broken design as sound.
+
 ---
 
 ## 9. What this addendum does NOT decide
 
-- **How a host that executes tools should be built.** That is a separate ADR and a separate card (`t_d7f4a0c2`). The ACS host adapter (`src/acs/host-adapter.js`, `preToolCall`/`postToolCall`) is the natural seam and it already has a `post_tool_call` intervention point — but choosing it is a design decision this addendum does not make, and the register must not be corrected a second time when it is made.
+- **How a host that executes tools should be built.** That is a separate ADR and a separate card (created with this addendum). The ACS host adapter (`src/acs/host-adapter.js`, `preToolCall`/`postToolCall`) is the natural seam and it already has a `post_tool_call` intervention point — but choosing it is a design decision this addendum does not make, and the register must not be corrected a second time when it is made.
 - **The keyed-digest variant.** Deferred to the same card, with the reasoning in §4.2 recorded so it is not re-litigated.
 - **Whether `expectedEffect` should have a default.** The review noted that `agentContext.expectedEffect` has no caller, so `CHANGED_AS_EXPECTED` is unreachable in production and every change is `CHANGED_UNEXPECTEDLY`. That is the honest default ADR-084 argues for. It is not a defect, and it is not changed here.
 - **The `enableEffectVerification` flag's default.** It is ON in the proxy today. With no runtime caller the flag is currently inert; its default becomes meaningful only when a host lands.
+
+---
+
+## 10. Corrections to the earlier draft of this addendum
+
+An earlier draft of this addendum was committed to this branch before its author was interrupted. **It was re-measured line by line before being landed**, and five of its claims did not survive. They are recorded here because a decision record that silently replaces its own earlier numbers is not a decision record.
+
+| # | Earlier draft claimed | Measured | Correction |
+|---|---|---|---|
+| 1 | The candidate implements §3.3 point 1's multiset accumulator, so `{A,A}` and `{A}` differ | The candidate used a `Set` of distinct names. `{A,A,B}` and `{A,B,B}` produced the **same digest**. | §3.4 rewritten with a corrected reference implementation that uses a multiset accumulator. §3.3's claim is now true of the artefact. |
+| 2 | Cost: "200k items, all distinct types: 904.9 ms" — inside the 2-second budget | A correct implementation measured at a **median of 1368 ms** (range 1346-1529) for the same case; the first candidate measured **3082 ms** | §3.4 reports the measured median and range, and §7.2 states the cost against the shipped v1 in the same run. |
+| 3 | "`round(1e-6)` absorbed 23 and survived 1" — the float order-dependence is rare and mostly hidden | Re-measured with the truncation defect excluded: **absorbed 1, survived 23**, with 23 of 23 deltas exceeding the rounding band | §3.2 corrected, with the inversion stated explicitly. The conclusion that the rounding band is a safety mechanism is withdrawn. |
+| 4 | "Card created: `t_d7f4a0c2`" | **No such card exists on the board** (`SELECT COUNT(*) FROM tasks WHERE id='t_d7f4a0c2'` → 0) | The claim is withdrawn. The card is created as part of landing this addendum and its id recorded after it exists. |
+| 5 | The §3.2 component cost table's absolute figures (SHA-256 519-787 ms, accumulator 15.1-766 ms) | The SHA-256 floor for 200k distinct names is **625 ms** (hex extraction) or **757 ms** (Buffer reads); the component table's implied end-to-end figures do not reproduce | The table is retained as directional evidence (the hashing is the floor; distinct types drive it) and explicitly marked as not reconcilable with the end-to-end numbers. §3.4's end-to-end medians govern. |
+
+**The reusable lesson, and the reason this section exists.** Three of the five corrections are the same defect in different clothes: **a measurement was recorded, then a conclusion was drawn from it that the measurement does not support, and the conclusion was carried into the artefact as fact.** The float measurement was inverted. The cost figure was a single-shot number on a contended host that did not reproduce. The candidate was tested against the findings it was written to fix rather than against the invariants the decision claimed, so it passed while violating the property the ADR asserted.
+
+The discipline that catches this class is stated in §8.12: **every number names the probe that produced it, and every probe is runnable against a named commit.** A number that cannot be re-derived is a claim wearing a measurement's clothes.
+
+**The five decisions themselves are unchanged.** D1 (rewrite the register's evidence column; the state stays PARTIALLY IMPLEMENTED), D2 (split the DETECTION bound from the RECORD bound; delete `MAX_ITEMS`; `VERIFIER_VERSION` → `2.0.0`), and D3 (a per-value digest, not a charset constraint) all survived re-measurement. The corrections are to the supporting measurements and to one artefact, not to the decisions.

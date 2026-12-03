@@ -98,3 +98,31 @@ SECURITY-FINDINGS-*.md
 
 # package-lock.json is intentionally NOT shipped (see v2.3.0 release notes)
 package-lock.json
+
+# Investor, pitch and conference material — NEVER committed.
+#
+# Why this rule exists:
+# On 2026-11-10 the npm publish of @goodciso/aware@2.12.0 shipped every file
+# in docs/investor/ to the PUBLIC registry, because `npm pack` reads the
+# WORKING TREE rather than the tag. npm tarballs are immutable, so that copy
+# is permanent and cannot be withdrawn.
+#
+# The same files were NOT tracked in git — they were merely untracked, because
+# nobody had run `git add` on them. Untracked is not excluded: one
+# `git add docs/investor/` from any agent, on any branch, would publish the
+# pitch deck and the founder's employment history to this public Apache-2.0
+# repository, permanently, in git history.
+#
+# The material now lives in a SEPARATE PRIVATE repository:
+#   ~/src/aware-investor-private/  (private remote: alvin/aware-investor-private)
+#
+# If you need to edit it, edit it there. Do not copy it back here.
+# If you find a copy here, remove it and report it.
+docs/investor/
+docs/design/
+docs/private/
+
+# NOTE: docs/research/ is deliberately NOT ignored here. Two files under it
+# ARE tracked in git on origin/main; they are excluded from the npm tarball by
+# .npmignore instead. That is the intended split — public in git, not shipped
+# in the package. Only the directories above are private in BOTH channels.

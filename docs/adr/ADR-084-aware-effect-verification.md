@@ -35,7 +35,7 @@ The proposed fix fingerprints every shape before a script runs, re-checks the on
 
 ### 1.2 What AWARE already has, and what is missing
 
-`src/policies/tool-observation-proxy.js` already observes every tool call at the gateway. It captures the call's parameters and the agent's identity before the call, and it post-processes the result afterwards (the APTS-MR-019 credential classifier redacts secrets in the tool output before it can reach the model).
+`src/policies/tool-observation-proxy.js` observes every tool call that passes through it. It captures the call's parameters and the agent's identity before the call, and it post-processes the result afterwards (the APTS-MR-019 credential classifier redacts secrets in the tool output before it can reach the model).
 
 So there are already two observation points around the executor — one before, one after — and **nothing compares them**.
 
@@ -89,6 +89,8 @@ Only the caller knows what state to observe. The proxy therefore takes an `obser
 
 When the caller supplies no expectation, any change is reported as `CHANGED_UNEXPECTEDLY`. Reporting it as "unknown" would hide the finding, and a change that nobody expected is precisely the finding.
 
+When the caller DOES supply an expectation and the state did not change, the outcome is `EXPECTED_CHANGE_DID_NOT_HAPPEN` — not `CHANGED_UNEXPECTEDLY`. Nothing changed, and the delta that travels in the same chain record says so; reporting "changed" would contradict it. This is the freecad-mcp "wrong boolean" shape: a tool that reported success and did not do the thing.
+
 When the caller does supply an expectation and it **throws**, the change is reported as unexpected. A broken expectation must not be read as a satisfied one.
 
 ---
@@ -107,7 +109,7 @@ This is the part that must not be ambiguous, because the capability register gov
 
 **The register's `1.7.5` is a different capability** — "Policy evaluation happens *before* the action", which is IMPLEMENTED and unaffected. This ADR changes `1.7.8`.
 
-The register's 1.7.5 entry is updated to describe exactly what now exists and exactly what it is not.
+The register's 1.7.8 entry is updated to describe exactly what now exists and exactly what it is not.
 
 **This is the part of execution assurance that can be built honestly today**: a local, first-party, non-blocking comparison whose output is evidence in the chain. It is the *shape* that 1.7.3 and 1.7.4 will take when they are built, not a substitute for them.
 
@@ -185,9 +187,9 @@ The tool could report what it did. **Rejected.** That is the target attesting ab
 
 ## 7. Verification
 
-**`test/unit/effect-verifier.test.js`** — 19 tests. The fingerprint's stability, its boundedness, and that it carries no content; the four outcomes; that an expectation which throws is not treated as satisfied; that the verification is `diagnostic_only`; that it never throws whatever it is given.
+**`test/unit/effect-verifier.test.js`**. The fingerprint's stability, its boundedness, and that it carries no content; the five outcomes; that an expectation which throws is not treated as satisfied; that the verification is `diagnostic_only`; that it never throws whatever it is given.
 
-**`test/unit/policies/effect-verification-wiring.test.js`** — 9 tests, covering what is easy to get wrong:
+**`test/unit/policies/effect-verification-wiring.test.js`**, covering what is easy to get wrong:
 
 1. **The before state is captured before the executor runs** — asserted by the ORDER of calls (`observe-1, executor, observe-2`). A verifier that compared two post-execution snapshots would report findings that are not real, which is worse than no verifier.
 2. **An unexpected effect does not fail the call.**

@@ -1,8 +1,15 @@
-# ADR-084 — Private documents live outside the repository and outside the package
+# ADR-086 — Private documents live outside the repository and outside the package
 
 **Status:** Proposed (2026-12-02)
 **Author:** Chronicler (Scribe)
 **Reviewers:** required — Sentinel (auditor), Archimedes (architect)
+**Note on numbering:** this file was first written as ADR-084. ADR-084 and ADR-085
+were both claimed by other work in flight (`ADR-084-aware-effect-verification.md`
+on the `feat/effect-verification` line, and `ADR-085-effect-verification-claim-and-fingerprint-semantics.md`),
+so the number was changed to ADR-086. `scripts/pre-commit-check.sh` enforces
+filename-level uniqueness of the `ADR-NNN` prefix, and two files sharing a
+prefix would fail that check. ADR-086 was free in every worktree and on every
+branch when this renumbering was made (2026-12-03).
 
 ---
 
@@ -28,6 +35,48 @@ The remaining 21 were 13 ADRs, two `docs/research/` files, one `docs/design/` fi
 **The permanence.** npm tarballs are immutable. `npm unpublish` only works within 72 hours of publication and is refused entirely for versions with dependents; using it would also break the tag-to-tarball correspondence that `scripts/publish-guard.mjs` exists to guarantee. **The 2.12.0 payload is permanently public.** No decision in this ADR can undo it.
 
 **The second failure mode.** In git, the same six files were never tracked — but they were also never *excluded*. `docs/investor/` was absent from `.gitignore`, so it was untracked by accident rather than by design. One `git add docs/investor/` from any of the ~20 agents sharing this checkout, on any branch, would have published the pitch deck and the founder's employment history to a public Apache-2.0 repository, permanently, in git history. The exposure was one command away.
+
+### The git channel had ALREADY failed — this ADR is not a prevention, it is a repair
+
+The two Sentinel reviews on the planning card (`t_8793b6ef`) each measured the
+git channel independently and both found the same thing, contradicting the
+plan's §1.1 premise that "git is not currently leaking anything". Re-measured
+on 2026-12-03, from outside the repository and unauthenticated:
+
+```
+$ curl -s -o /dev/null -w '%{http_code}' \
+    https://raw.githubusercontent.com/GoodCISO/aware/feat/effect-verification/docs/investor/AI-SEED-FUND-PITCH.md
+200
+
+$ curl -s -o /dev/null -w '%{http_code}' \
+    https://raw.githubusercontent.com/GoodCISO/aware/1dce5655798a38b186903e635168d1a637903c0a/docs/investor/AI-SEED-FUND-PITCH.md
+200
+```
+
+The material was committed on **2026-11-20 08:10:32 +0000** by the `coder`
+profile, in commits `9196faa9` and `44678bff`, and the branch
+`feat/effect-verification` reached the **public** GitHub remote. Three
+independent public doors serve it today:
+
+| Door | State on 2026-12-03 | Survives branch deletion? |
+|---|---|---|
+| GitHub branch `feat/effect-verification` (`1dce5655`) | live, `HTTP 200` | no |
+| GitHub PR #37 (closed, not merged) | changed-file list still lists all 6 files | yes |
+| GitHub commit served by SHA (`1dce5655`, `44678bff`) | `HTTP 200` | yes |
+| Gitea `alvin/aware` branch `feat/effect-verification-t_pixel` | **the Gitea repo is `private: false`**, and `GET /alvin/aware/raw/branch/feat/effect-verification-t_pixel/docs/investor/AI-SEED-FUND-PITCH.md` returns `200` unauthenticated | no |
+| Gitea PR #28 (open, mergeable) | lists all 6 files; merging it would land them on `main` | yes, as `refs/pull/28/head` |
+
+The Gitea finding matters because `alvin/aware` is **intentionally public** —
+the operator decided that on 2026-11-14 (card `t_c99ab1b8`): it is an Apache-2.0
+project whose GitHub mirror is public. So "the material is on a public remote"
+is not a mistake in the Gitea repo's visibility. It is a mistake in **which
+branch** carries the files.
+
+**Therefore the git-channel remedy is not a `.gitignore` line.** The
+`.gitignore` rule in §2 below prevents a *future* `git add`. It cannot remove
+what is already in two public branches, two public PRs, two public commit
+SHAs, and one public Gitea branch. Those need the branch and PR remediation
+recorded in the "Open items" section below.
 
 ---
 
@@ -105,7 +154,14 @@ The `files[]` whitelist and `.npmignore` double guard shipped in 2.12.1 and clos
 
 ## Open items
 
-1. **`npm deprecate @goodciso/aware@2.12.0`** — marks the version deprecated in `npm view`; it does not remove the tarball. Worth doing only if someone has already installed 2.12.0. Not done by this ADR, because it is a registry-side action with an operator-visible effect and no send authority.
-2. **The remaining 21 leaked files.** They are public in 2.12.0 and unreviewed. The secret scan was clean, but the correctness question — whether consumers installed code that was never in any tag — is separate, and is with Sentinel.
-3. **Fleet-wide guardrails.** This ADR fixes one repository. The general failure mode is a publishing step that reads a working tree instead of a reviewed artefact, and that class can recur on any package the fleet publishes. Sentinel has been asked to design the fleet-level guard; see the card `t_8793b6ef`.
-4. **The disclosure position.** The accurate answer to "how is this material handled?" is: *it was published by mistake in one historical release; the fix shipped in 2.12.1; the source of truth is now a private repository.* A claim of "never public" would be contradicted by the registry.
+1. **The live public git exposure — the highest-priority item, and it is NOT a `.gitignore` line.** Measured 2026-12-03, unauthenticated, from outside the host:
+   - GitHub branch `feat/effect-verification` (`1dce5655`) serves all six files. **DELETE IT.**
+   - GitHub PR #37 (closed) still lists all six files in its changed-file list. The diff and the commit SHAs remain retrievable after branch deletion; this reduces discoverability, it does not retract.
+   - Gitea `alvin/aware` branch `feat/effect-verification-t_pixel` serves all six files, because `alvin/aware` is `private: false` **by operator decision** (`t_c99ab1b8`, 2026-11-14). **Delete this branch too**, and close Gitea PR #28 without merging it — merging it would land the material on the public `main`.
+   - The three commits `f119b43f`, `d852ee0b`, `92cbe278` and the effect-verification work on `1dce5655` are **not** on `main` and must be preserved. A sanitized replacement branch has been prepared at `fix/effect-verification-sanitized-t_8793b6ef`: it carries the same effect-verification content as the clean upstream branch `57f6986c` (which supersedes `1dce5655` with 1 critical, 3 major and 3 minor fixes) plus the three non-investor fix commits, with **zero** `docs/investor/` paths.
+   - **This requires an operator "go".** Deleting a public branch and closing a public PR are destructive operations on a remote that the operator controls, and the `git-push-authority` rule blocks public-remote operations without explicit approval.
+2. **`npm deprecate @goodciso/aware@2.12.0`** — marks the version deprecated in `npm view`; it does not remove the tarball. Worth doing only if someone has already installed 2.12.0. Not done by this ADR, because it is a registry-side action with an operator-visible effect and no send authority.
+3. **The remaining 21 leaked files.** They are public in 2.12.0 and unreviewed. The secret scan was clean, but the correctness question — whether consumers installed code that was never in any tag — is separate, and is with Sentinel.
+4. **Fleet-wide guardrails.** This ADR fixes one repository. The general failure mode is a publishing step that reads a working tree instead of a reviewed artefact, and that class can recur on any package the fleet publishes. Sentinel has been asked to design the fleet-level guard; see the card `t_20807bcd`.
+5. **The disclosure position.** The accurate answer to "how is this material handled?" is: *it was published by mistake in one historical release; the fix shipped in 2.12.1; the source of truth is now a private repository.* A claim of "never public" would be contradicted by the registry **and by the public git branches above**.
+6. **`docs/design/2026-09-30-worktree-safe-privacy-hooks.md` is not in the private repo.** This ADR adds `docs/design/` to `.gitignore`, but the file itself is untracked in the AWARE tree and is not preserved anywhere else except the immutable 2.12.0 tarball. It should be moved into the private repository or a private design store before the ignore rule makes it invisible.

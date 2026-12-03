@@ -2,6 +2,29 @@
 
 All notable changes to AWARE Evolution are documented here.
 
+## [Unreleased] — private documents moved out of the repository and the package
+
+**Kanban:** t_8793b6ef
+**ADR:** ADR-086
+
+### Security
+
+- **The AWARE investor material now lives in a separate private repository, outside this tree.** `docs/investor/` (the seed-fund pitch markdown, the pitch deck in HTML, PDF and PPTX form, the deck builder, and the CSA AGM speaker submission) has moved to `~/src/aware-investor-private/`, whose remote is `alvin/aware-investor-private` on the local Gitea, created with `private: true` and verified by reading the flag back. This fixes both publication channels **by construction** rather than by exclusion list: no AWARE script, CI job or publish step can reach those files by relative path, because `npm pack` reads the working tree and the git tree no longer contains them.
+- **`.gitignore` now excludes `docs/investor/`, `docs/design/` and `docs/private/`.** Before this change `docs/investor/` was merely *untracked* — nobody had run `git add` on it. Untracked is not excluded: one `git add docs/investor/` from any of the ~20 agents sharing this checkout, on any branch, would have published the pitch deck and the founder's employment history to this public Apache-2.0 repository, permanently, in git history. The exposure was one command away.
+- **`docs/research/` is deliberately NOT ignored.** Two files under it are tracked in git on `origin/main` and are excluded from the npm tarball by `.npmignore` instead. That is the intended split — public in git, not shipped in the package.
+- **`.npmignore` keeps `docs/investor/` as a backstop**, annotated to say so. If the material is ever copied back into the tree, npm must still refuse to ship it.
+- **`scripts/publish-guard.mjs` records the resolution** in its header and keeps the historical file list, because that list is the worked example of why the guard exists and is what its own test asserts against.
+
+### Fixed
+
+- **The git channel had already failed, and is being repaired separately.** The planning document for this change asserted that git was "not currently leaking anything". Two independent Sentinel reviews measured otherwise, and re-measuring on 2026-12-03 from outside the repository confirmed it: the six files were committed on 2026-11-20 (`9196faa9`, `44678bff`) and the branch `feat/effect-verification` reached the **public** GitHub remote, where it is still served unauthenticated by branch name, by commit SHA, and through PR #37. The same files are served by the public Gitea repo `alvin/aware` on branch `feat/effect-verification-t_pixel`, and Gitea PR #28 is open and mergeable. The `.gitignore` rule above prevents recurrence; it cannot retract what is already published. Branch and PR remediation is recorded as open item 1 in ADR-086 and requires an operator decision because it is a destructive operation on a public remote.
+
+### Known and accepted
+
+- **`@goodciso/aware@2.12.0` is permanently public.** npm tarballs are immutable, `npm unpublish` only works within 72 hours and is refused for versions with dependents, and unpublishing would break the tag-to-tarball correspondence that `publish-guard` exists to guarantee. The tarball contains no credential — the secret scan found zero matches for private keys, bearer tokens, AWS access keys or Slack tokens — but it does disclose the founder's professional history, the commercial ask, the use of funds, and a conference submission. The same scan reported 142 `aware-host-path-disclosure` findings — host paths under the operator's home directory, and the absolute path of the operator's home folder — across 14 files, concentrated in ADR-062 and ADR-063. No credential rule fired, and no match pointed at a credential directory, but the tarball did disclose the author's home-directory layout and username. The paths themselves are not reproduced here, because writing them into this file would trip the same rule.
+- **The accurate disclosure position**, if an investor or advisor asks: *"it was published by mistake in one historical release; the fix shipped in 2.12.1; the source of truth is now a private repository."* A claim of "never public" would be contradicted by the registry and by the public git branches.
+- **The deck builder moved with the artefacts.** `build-pitch-deck-pptx.py` resolves its paths relative to its own directory by design, so it works unchanged from the private repository, but any future contributor must run it from there — not from `~/src/AWARE`.
+
 ## [Unreleased] — POST /v2/mandates (RiskMandate acceptance)
 
 **Kanban:** t_ae57240e

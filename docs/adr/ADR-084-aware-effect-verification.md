@@ -103,7 +103,9 @@ This is the part that must not be ambiguous, because the capability register gov
 | 1.7.4 Independent execution verification | **ROADMAP** | **No.** Nothing here confirms anything with a third party. The evidence is first-party and local. |
 | 1.7.2 Atomic commit | **ROADMAP** | **No.** There is no prepare/commit protocol and no transaction. |
 | 1.7.1 Commit Guard | **ROADMAP** | **No.** Nothing is guarded. |
-| 1.7.5 Post-action verification (local, first-party, diagnostic) | **ROADMAP → PARTIALLY IMPLEMENTED** | **Yes** — see §4 |
+| **1.7.8** Post-action verification (local, first-party, diagnostic) | **ROADMAP → PARTIALLY IMPLEMENTED** | **Yes** — see §4 |
+
+**The register's `1.7.5` is a different capability** — "Policy evaluation happens *before* the action", which is IMPLEMENTED and unaffected. This ADR changes `1.7.8`.
 
 The register's 1.7.5 entry is updated to describe exactly what now exists and exactly what it is not.
 
@@ -113,11 +115,21 @@ The register's 1.7.5 entry is updated to describe exactly what now exists and ex
 
 ## 4. The register entry
 
-`docs/capability-register.md` §1.7.5 becomes:
+`docs/capability-register.md` §1.7.8 becomes:
 
-> **1.7.5 Post-action verification (local, first-party, diagnostic)** — **PARTIALLY IMPLEMENTED**
-> `src/policies/effect-verifier.js` fingerprints the state a tool call affected, before and after, and reports the difference as evidence in the decision chain (`action.type = 'effect_verification'`). It is **diagnostic and fail-open**: it never blocks the call, and a broken observer produces no claim rather than a false one. The fingerprint is bounded and structural and carries no content.
+> **1.7.8 Post-action verification (local, first-party, diagnostic)** — observes whether an authorised action had the effect it was expected to have
+> **PARTIALLY IMPLEMENTED**
+> `src/policies/effect-verifier.js` fingerprints the state a tool call affected, before and after, and reports the difference as evidence in the decision chain (`action.type = 'effect_verification'`, with the delta and the direction in `action.parameters`). It is **diagnostic and fail-open**: it never blocks the call, and a broken observer produces no claim rather than a false one. The fingerprint is bounded and structural and carries **no content** — an audit record must not become a copy of the data the policy engine was protecting.
+> **The wiring is present in `src/policies/tool-observation-proxy.js` §5z, but the proxy has no runtime caller** — the same status ADR-080 records for the AST06/ATLAS annotation path. Nothing constructs it in the deployed entry points today, so the capability is implemented and NOT YET EXERCISED IN PRODUCTION.
 > **This is NOT target-side enforcement (1.7.3) and NOT independent execution verification (1.7.4).** Both remain ROADMAP. It reads state the caller already has access to; it does not ask the target to attest and does not confirm anything with a third party.
+
+### 4.1 On the proxy having no runtime caller
+
+The effect verification is implemented, tested and wired into the observation proxy — and the observation proxy is not yet instantiated anywhere in the deployed path. `src/gateway/server.js` and `src/coordinator/http-server.js`, the two entry points the images run, contain no reference to it. ADR-080 recorded the same for the annotation hooks.
+
+This is pre-existing and it is **not** a reason to withdraw the capability: the code is correct, the tests exercise it directly, and the proxy is the designated observation point for exactly this kind of evidence. But it **is** a reason the register must not say the gateway is doing it. Hence the second paragraph above.
+
+Wiring the proxy into a runtime path is a separate piece of work, and it is not this ADR's job.
 
 ---
 

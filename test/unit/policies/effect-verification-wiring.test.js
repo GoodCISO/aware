@@ -160,6 +160,65 @@ test('a failing call still fails, and the verification does not change that', as
 // (3) The evidence reaches the audit chain
 // ============================================================================
 
+test('the chain record carries the DIFFERENCE, not just the verdict', async () => {
+  // Part 3 of the ADR-084 pattern is "report the difference - not 'did
+  // it change' but 'what changed, and in which direction'". A
+  // four-value enum cannot tell a reader whether the count grew or the
+  // magnitude grew or a type appeared.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+  assert.ok(record.action.parameters.delta,
+    'the record must carry the delta');
+  assert.ok(record.action.parameters.direction,
+    'the record must carry the direction');
+  assert.strictEqual(record.action.parameters.delta.magnitude, 1,
+    'the delta must report the magnitude that changed');
+  assert.strictEqual(record.action.parameters.direction, 'unexpected',
+    'the direction must say the change was unexpected');
+});
+
+test('the chain record reports the CALL outcome, not a constant', async () => {
+  // outcome.success is read as a fact about the CALL by the CEF and
+  // CSV exports. A tool that reports failure by RETURNING
+  // { success: false } - the normal case - must not export as Info.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ success: false, error: 'target refused' })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record);
+  assert.strictEqual(record.outcome.success, false,
+    'the record must not assert the call succeeded when it did not');
+  assert.match(record.outcome.errorMessage, /target refused/,
+    'the record must carry the call error');
+});
+
 test('the verification is written as its own decision record', async () => {
   const { proxy, auditLogger } = buildProxy({
     toolRegistry: registryWith('write_report'),

@@ -496,6 +496,17 @@ class ToolObservationProxy extends EventEmitter {
 
       // 5z-b. Capture the AFTER state and compare.
       let effectVerification = null;
+
+      // The CALL's own outcome, read from the executor's result. The
+      // executor reports failure by RETURNING { success: false, error }
+      // rather than by throwing, so this is the normal path.
+      const callSucceeded = !(rawResult && typeof rawResult === 'object'
+        && rawResult.success === false);
+      const callError = (rawResult && typeof rawResult === 'object'
+        && rawResult.success === false)
+        ? (rawResult.error || 'the call reported failure')
+        : null;
+
       if (this.enableEffectVerification !== false && beforeState !== undefined) {
         try {
           const { verifyEffect } = require('./effect-verifier');
@@ -524,7 +535,21 @@ class ToolObservationProxy extends EventEmitter {
                   type: 'effect_verification',
                   toolId,
                   target: effectVerification.outcome,
-                  parameters: {},
+                  // The DIFFERENCE, not just the verdict. Part 3 of the
+                  // ADR-084 pattern is "report the difference - not 'did
+                  // it change' but 'what changed, and in which
+                  // direction'", and a forensic reader of the chain
+                  // cannot learn WHAT from a four-value enum.
+                  //
+                  // The credential-classifier record above already
+                  // carries its own finding into the chain; this carries
+                  // the verifier's. The delta is structural - counts,
+                  // magnitudes, type names - so it does not weaken the
+                  // "no content in the audit trail" property.
+                  parameters: {
+                    delta: effectVerification.delta,
+                    direction: effectVerification.direction
+                  },
                   reason: 'effect-verifier'
                 },
                 context: {
@@ -534,9 +559,17 @@ class ToolObservationProxy extends EventEmitter {
                   policyVersion: effectVerification.verifier_version
                 },
                 outcome: {
-                  success: true,
+                  // The CALL's success, not a constant. A tool that
+                  // reports failure without throwing - the normal case -
+                  // would otherwise export as `Info` in the CEF and CSV
+                  // exports, which read outcome.success as a fact about
+                  // the call.
+                  //
+                  // The verifier's own finding is the DIFFERENCE, carried
+                  // in action.parameters. This field is the call.
+                  success: callSucceeded,
                   latencyMs: 0,
-                  errorMessage: null
+                  errorMessage: callError
                 }
               };
               await this.auditLogger.logDecision(record);

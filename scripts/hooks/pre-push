@@ -99,9 +99,17 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
             # No common ancestor with any remote (fully new repo / first push).
             # Fall back to the diff vs an empty tree — this WILL scan every
             # tracked file. Acceptable for a bootstrap push.
-            RANGE_OR_TREE="$(git hash-object -t tree /dev/null 2>/dev/null || true)"
-            [[ -z "$RANGE_OR_TREE" ]] && RANGE_OR_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # well-known empty-tree SHA
-            RANGE_OR_TREE="$RANGE_OR_TREE..$LOCAL_SHA"
+            # The empty-tree SHA must be used AS A REVISION. "..$LOCAL_SHA"
+            # is NOT the empty tree to the commit: git parses a leading
+            # ".." as "the WORKING TREE to SHA", so the diff then includes
+            # every UNCOMMITTED working-tree change. That produced a false
+            # block on a clean five-file push - the hook reported 14
+            # changed files including an UNTRACKED script that was not in
+            # the commit, and the public-boundary check then failed with
+            # "read failed: ENOENT" for a file the mirror never contained.
+            EMPTY_TREE_SHA="$(git hash-object -t tree /dev/null 2>/dev/null || true)"
+            [[ -z "$EMPTY_TREE_SHA" ]] && EMPTY_TREE_SHA="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # well-known empty-tree SHA
+            RANGE_OR_TREE="$EMPTY_TREE_SHA..$LOCAL_SHA"
             RANGE_LABEL="(new ref: $LOCAL_REF, full diff vs empty tree)"
         else
             RANGE_OR_TREE="$DIFF_BASE..$LOCAL_SHA"
@@ -252,7 +260,20 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     while IFS= read -r f; do
         [[ -z "$f" ]] && continue
         case "$f" in
-            scripts/*) SCRIPT_BLOBS_IN_REF+=("$TMP_DIR/$f") ;;
+            scripts/*)
+                # Only a file the push CARRIES can be checked. The comment
+                # above used to say "the checker only verifies files that
+                # exist, so deletions are ignored" - but the hook was
+                # passing every scripts/ path in the changed set,
+                # including one the push DELETES. The mirror is built
+                # from the pushed tree, so a deleted file is not in it,
+                # and the checker was handed a path that did not exist
+                # and failed with ENOENT.
+                #
+                # Reproduced exactly: a force-push that removes a
+                # scripts/ file was REFUSED with "read failed: ENOENT".
+                [[ -f "$TMP_DIR/$f" ]] && SCRIPT_BLOBS_IN_REF+=("$TMP_DIR/$f")
+                ;;
         esac
     done <<< "$CHANGED_FILES"
     if [[ ${#SCRIPT_BLOBS_IN_REF[@]} -gt 0 && -f "$PUBLIC_BOUNDARY_CHECK" ]]; then

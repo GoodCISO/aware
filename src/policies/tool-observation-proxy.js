@@ -57,6 +57,72 @@ const EventEmitter = require('events');
  * does NOT block the model call; the caller retains its own enforcement
  * path.
  */
+/**
+ * Classify an executor's RESULT as succeeded, failed, or unknown.
+ *
+ * A tool call can fail in several shapes, and this repo defines more
+ * than one of them. The classifier knows the repo's own conventions:
+ *
+ *   { success: false, ... }                    - the generic shape
+ *   { ok: false, ... }                         - the coordinator's
+ *                                                 convention
+ *   { error: ... } with no success/ok          - this proxy's own
+ *                                                 defaultExecutor, and
+ *                                                 any other error result
+ *   { status: 'error', ... }                   - a gateway shape
+ *
+ * Anything else is UNKNOWN. Unknown is not success: the chain's
+ * `outcome.success` is read by the CEF and CSV exports as a fact about
+ * the call, so an unrecognised shape must not be reported as one.
+ *
+ * The error text is reduced to a short string because the raw error
+ * object may be structured, and it travels into an audit record.
+ */
+function classifyCallOutcome(rawResult) {
+  if (rawResult === undefined || rawResult === null) {
+    return { outcome: 'unknown', error: 'the executor returned no result' };
+  }
+  if (typeof rawResult !== 'object') {
+    // A bare string or number is not a shape this repo defines.
+    return { outcome: 'unknown', error: null };
+  }
+
+  const failed = rawResult.success === false
+    || rawResult.ok === false
+    || rawResult.status === 'error'
+    || (rawResult.error !== undefined
+        && rawResult.error !== null
+        && rawResult.success === undefined
+        && rawResult.ok === undefined);
+
+  if (!failed) {
+    if (rawResult.success === true || rawResult.ok === true) {
+      return { outcome: 'succeeded', error: null };
+    }
+    // No failure marker and no success marker: the shape is not one
+    // this repo defines. UNKNOWN, not success.
+    return { outcome: 'unknown', error: null };
+  }
+
+  const raw = rawResult.error;
+  let message = 'the call reported failure';
+  if (typeof raw === 'string' && raw.length > 0) {
+    message = raw;
+  } else if (raw && typeof raw === 'object') {
+    // The coordinator's envelope: { type, message }.
+    if (typeof raw.message === 'string' && raw.message.length > 0) {
+      message = raw.message;
+    } else if (typeof raw.type === 'string' && raw.type.length > 0) {
+      message = raw.type;
+    }
+  } else if (typeof rawResult.statusCode === 'number') {
+    message = `the call failed with status ${rawResult.statusCode}`;
+  }
+
+  // Bounded: this travels into an audit record.
+  return { outcome: 'failed', error: message.slice(0, 200) };
+}
+
 class ToolObservationProxy extends EventEmitter {
   /**
    * @param {Object} config - Configuration
@@ -497,15 +563,26 @@ class ToolObservationProxy extends EventEmitter {
       // 5z-b. Capture the AFTER state and compare.
       let effectVerification = null;
 
-      // The CALL's own outcome, read from the executor's result. The
-      // executor reports failure by RETURNING { success: false, error }
-      // rather than by throwing, so this is the normal path.
-      const callSucceeded = !(rawResult && typeof rawResult === 'object'
-        && rawResult.success === false);
-      const callError = (rawResult && typeof rawResult === 'object'
-        && rawResult.success === false)
-        ? (rawResult.error || 'the call reported failure')
-        : null;
+      // The CALL's own outcome, read from the executor's result.
+      //
+      // The executor reports failure by RETURNING a result, not by
+      // throwing, and this repo defines several failure shapes:
+      //
+      //   { success: false, error }                     - the generic shape
+      //   { error: 'NO_EXECUTOR_CONFIGURED', toolId }   - this proxy's own
+      //                                                    defaultExecutor:
+      //                                                    the tool did not
+      //                                                    run AT ALL
+      //   { ok: false, error: {type, message} }         - the coordinator's
+      //                                                    own convention
+      //   { status: 'error', statusCode: 502 }          - a gateway shape
+      //
+      // An unrecognised shape is UNKNOWN, not success. "true" was a
+      // claim the code could not support, and the CEF and CSV exports
+      // read outcome.success as a fact about the call.
+      const callOutcome = classifyCallOutcome(rawResult);
+      const callSucceeded = callOutcome.outcome === 'succeeded';
+      const callError = callOutcome.error;
 
       if (this.enableEffectVerification !== false && beforeState !== undefined) {
         try {
@@ -567,7 +644,14 @@ class ToolObservationProxy extends EventEmitter {
                   //
                   // The verifier's own finding is the DIFFERENCE, carried
                   // in action.parameters. This field is the call.
+                  //
+                  // `success` is a BOOLEAN and cannot express three
+                  // states, so the three-state answer is carried
+                  // alongside it: an executor result in a shape this
+                  // repo does not define is `unknown`, and the boolean
+                  // must not assert success for it.
                   success: callSucceeded,
+                  outcome: callOutcome.outcome,
                   latencyMs: 0,
                   errorMessage: callError
                 }

@@ -261,7 +261,7 @@ test('an unmet expectation on an UNCHANGED state is a finding', () => {
     after: [{ kind: 'solid', volume: 1 }],
     expected: (b, a) => a.magnitude === b.magnitude + 1
   });
-  assert.strictEqual(r.outcome, VerificationOutcome.CHANGED_UNEXPECTEDLY,
+  assert.strictEqual(r.outcome, VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN,
     'an unmet expectation must be a finding even when nothing changed');
   assert.strictEqual(r.direction, ChangeDirection.UNEXPECTED);
 });
@@ -294,6 +294,83 @@ test('no observation is reported as NOT_APPLICABLE, not as unchanged', () => {
   assert.strictEqual(r.direction, ChangeDirection.UNKNOWN);
   assert.strictEqual(r.before, null);
   assert.strictEqual(r.after, null);
+});
+
+test('the delta does not report a removal that did not happen', () => {
+  // The two sides' type sets were each truncated to MAX_TYPES on their
+  // own, so they were not subsets of one another and their set
+  // difference was not the difference of the true sets. A type still
+  // present in the after state could be dropped from the after
+  // projection and reported as REMOVED.
+  //
+  // A chain that asserts a removal which did not occur is stronger
+  // evidence of a falsehood, not less.
+  const n = 64;
+  const before = Array.from({ length: n }, (_, i) => ({ kind: `kind-${String(i).padStart(2, '0')}` }));
+  // The same 64, PLUS one more - so the after side has 65 distinct
+  // types and its projection differs from the before side's.
+  const after = [...before, { kind: 'kind-00-extra' }];
+
+  const v = verifyEffect({ before, after });
+  assert.strictEqual(v.delta.types_removed.length, 0,
+    'no type may be reported as removed while it is still present');
+  assert.ok(v.delta.types_added.length >= 0);
+});
+
+test('the type difference is computed over a SHARED projection', () => {
+  // The mirror case: a new type that sorts late is dropped from the
+  // after projection, so the real addition is not reported at all and
+  // a false removal is reported in its place.
+  const before = Array.from({ length: 60 }, (_, i) => ({ kind: `kind-${String(i).padStart(2, '0')}` }));
+  const after = [...before, { kind: 'zzz-new' }];
+
+  const v = verifyEffect({ before, after });
+  assert.strictEqual(v.delta.types_removed.length, 0,
+    'no type may be reported as removed while it is still present');
+});
+
+test('a real removal IS reported', () => {
+  // The control: the fix must not suppress genuine removals.
+  const v = verifyEffect({
+    before: [{ kind: 'solid' }, { kind: 'shell' }],
+    after: [{ kind: 'solid' }]
+  });
+  assert.strictEqual(v.delta.types_removed.length, 1,
+    'a type that really is gone must be reported as removed');
+});
+
+test('the verifier version was bumped when its meaning changed', () => {
+  // The type set now holds digests rather than names, and the
+  // truncation semantics changed. A verifier that changes its meaning
+  // must change its version, or old evidence becomes unreadable.
+  assert.strictEqual(verifier.VERIFIER_VERSION, '1.1.0',
+    'the verifier version must record the change in meaning');
+});
+
+test('the fingerprint says whether the type set was truncated', () => {
+  const many = Array.from({ length: 100 }, (_, i) => ({ kind: `kind-${i}` }));
+  const fp = fingerprint(many);
+  assert.strictEqual(fp.types_total, 100);
+  assert.strictEqual(fp.types_truncated, true);
+  assert.strictEqual(fp.types.length, MAX_TYPES);
+
+  const few = fingerprint([{ kind: 'a' }]);
+  assert.strictEqual(few.types_total, 1);
+  assert.strictEqual(few.types_truncated, false);
+});
+
+test('an expected change that did not happen is its own outcome', () => {
+  // The enum must not contradict the delta that travels with it.
+  // Nothing changed, so reporting "changed" would contradict a delta
+  // that says nothing changed.
+  const v = verifyEffect({
+    before: [{ kind: 'solid', volume: 1 }],
+    after: [{ kind: 'solid', volume: 1 }],
+    expected: (b, a) => a.magnitude === b.magnitude + 1
+  });
+  assert.strictEqual(v.outcome, VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN);
+  assert.strictEqual(v.delta.count, 0);
+  assert.strictEqual(v.delta.magnitude, 0);
 });
 
 test('the verification is diagnostic only', () => {

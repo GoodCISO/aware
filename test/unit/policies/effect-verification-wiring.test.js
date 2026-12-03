@@ -219,10 +219,88 @@ test('the chain record reports the CALL outcome, not a constant', async () => {
     'the record must carry the call error');
 });
 
+test('the chain records the proxy own NO_EXECUTOR_CONFIGURED as a failure', async () => {
+  // The proxy's own defaultExecutor returns
+  // { error: 'NO_EXECUTOR_CONFIGURED', toolId } - the tool did not run
+  // AT ALL. The chain must not record that as a success.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ error: 'NO_EXECUTOR_CONFIGURED', toolId: 'write_report' })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+  assert.strictEqual(record.outcome.success, false,
+    'a call that never ran must not be recorded as a success');
+  assert.match(record.outcome.errorMessage, /NO_EXECUTOR_CONFIGURED/);
+});
+
+test('the chain records the coordinator own ok:false convention as a failure', async () => {
+  // src/coordinator/http-server.js returns
+  // { ok: false, error: { type, message } } on failure.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ ok: false, error: { type: 'upstream_error', message: 'the model API failed' } })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record);
+  assert.strictEqual(record.outcome.success, false,
+    "the coordinator's own failure convention must be detected");
+  assert.match(record.outcome.errorMessage, /the model API failed/);
+});
+
+test('an UNRECOGNISED result shape is unknown, not a success', async () => {
+  // The honest answer for a shape this repo does not define. The CEF
+  // and CSV exports read outcome.success as a fact about the call, so
+  // an unrecognised shape must not be reported as one.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ somethingElse: 42 })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record);
+  assert.strictEqual(record.outcome.outcome, 'unknown',
+    'an unrecognised shape must be unknown');
+  assert.notStrictEqual(record.outcome.success, true,
+    'an unrecognised shape must not assert success');
+});
+
 test('the verification is written as its own decision record', async () => {
   const { proxy, auditLogger } = buildProxy({
     toolRegistry: registryWith('write_report'),
-    toolExecutor: async () => 'ok'
+    toolExecutor: async () => ({ success: true })
   });
 
   let n = 0;

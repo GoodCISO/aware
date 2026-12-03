@@ -87,7 +87,7 @@ const MAX_TYPES = 64;
  * produces. A verifier that changes its meaning must change its
  * version, or old evidence becomes unreadable.
  */
-const VERIFIER_VERSION = '1.0.0';
+const VERIFIER_VERSION = '1.1.0';
 
 /**
  * The outcomes a verification can produce.
@@ -100,6 +100,12 @@ const VerificationOutcome = {
   UNCHANGED: 'UNCHANGED',
   CHANGED_AS_EXPECTED: 'CHANGED_AS_EXPECTED',
   CHANGED_UNEXPECTEDLY: 'CHANGED_UNEXPECTEDLY',
+  // The caller expected a change and the state did not change. This is
+  // DISTINCT from CHANGED_UNEXPECTEDLY: nothing changed, so reporting
+  // "changed" would contradict the delta that travels in the same
+  // record. It is the freecad-mcp "wrong boolean" shape - a tool that
+  // reported success and did not do the thing.
+  EXPECTED_CHANGE_DID_NOT_HAPPEN: 'EXPECTED_CHANGE_DID_NOT_HAPPEN',
   NOT_APPLICABLE: 'NOT_APPLICABLE'
 };
 
@@ -161,15 +167,47 @@ function fingerprint(state) {
     magnitude += numericMagnitude(item);
   }
 
+  // The FULL sorted type set, and the bounded projection of it.
+  //
+  // Both are carried because they answer different questions. The
+  // projection is what the digest is computed over, so the digest is
+  // bounded and deterministic. The full set is what the DELTA's
+  // type-set difference is computed over, because differencing two
+  // independently truncated projections is not the difference of the
+  // true sets - each side would keep its own MAX_TYPES smallest names,
+  // so a type still present in the after state could be dropped from
+  // the after projection and reported as REMOVED.
+  //
+  // The two are reconciled at the point of comparison, over a SHARED
+  // projection: the MAX_TYPES smallest names of the union.
+  const allTypes = Array.from(types).sort();
   const summary = {
     count: items.length,
     magnitude: round(magnitude),
     // Sorted, THEN truncated - so the cap is deterministic.
-    types: Array.from(types).sort().slice(0, MAX_TYPES)
+    types: allTypes.slice(0, MAX_TYPES),
+    // The full set, and whether the projection dropped anything. A
+    // reader of the record can tell "the type set is bounded" from
+    // "the type set changed".
+    types_total: allTypes.length,
+    types_truncated: allTypes.length > MAX_TYPES
   };
 
   summary.digest = digestOf(summary);
   return summary;
+}
+
+/**
+ * The type names present in `a` and not in `b`.
+ *
+ * Both sides are projected onto the SAME set - the MAX_TYPES smallest
+ * names of the union - so the result is a real difference rather than
+ * an artefact of two different truncations.
+ */
+function diffTypes(a, b) {
+  const union = Array.from(new Set([...a, ...b])).sort().slice(0, MAX_TYPES);
+  const inB = new Set(b);
+  return union.filter(t => a.includes(t) && !inB.has(t));
 }
 
 /**
@@ -388,9 +426,14 @@ function verifyEffect(options) {
       // and did not do the thing. It must be a finding, not an
       // UNCHANGED - which is indistinguishable from a correctly
       // idempotent call.
+      //
+      // The outcome says "the expected change did not happen", NOT
+      // "changed unexpectedly". Nothing changed, and the delta that
+      // travels in the same record says so; reporting "changed" would
+      // contradict it.
       outcome = matched
         ? VerificationOutcome.UNCHANGED
-        : VerificationOutcome.CHANGED_UNEXPECTEDLY;
+        : VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN;
       direction = matched ? ChangeDirection.NONE : ChangeDirection.UNEXPECTED;
     } else {
       outcome = matched
@@ -414,8 +457,24 @@ function verifyEffect(options) {
     delta: {
       count: afterFp.count - beforeFp.count,
       magnitude: round(afterFp.magnitude - beforeFp.magnitude),
-      types_added: afterFp.types.filter(t => !beforeFp.types.includes(t)),
-      types_removed: beforeFp.types.filter(t => !afterFp.types.includes(t))
+      // The set difference is computed over a SHARED projection: the
+      // MAX_TYPES lexicographically smallest names of the UNION of the
+      // two type sets.
+      //
+      // Differencing two INDEPENDENTLY truncated projections is not the
+      // difference of the true sets. Each side kept its own 64 smallest
+      // names, so a type still present in the after state could be
+      // dropped from the after projection and reported as REMOVED -
+      // and the record asserted a removal that did not happen.
+      //
+      // A chain that asserts a false removal is stronger evidence of a
+      // falsehood, not less, and the delta now travels in the record.
+      //
+      // The union is truncated, so both sides are comparable, and
+      // `types_truncated` says so rather than letting the truncation
+      // masquerade as a difference.
+      types_added: diffTypes(afterFp.types, beforeFp.types),
+      types_removed: diffTypes(beforeFp.types, afterFp.types)
     },
     toolId: toolId || null,
     agentId: agentId || null,

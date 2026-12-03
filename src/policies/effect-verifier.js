@@ -140,6 +140,15 @@ function fingerprint(state) {
   const items = Array.isArray(state) ? state : (state === null || state === undefined ? [] : [state]);
 
   let magnitude = 0;
+  // The type set is collected WHOLE and sorted BEFORE it is truncated.
+  //
+  // Truncating while collecting made the surviving 64 depend on
+  // iteration order: the same state presented in a different order
+  // fingerprinted differently, which produced a spurious
+  // CHANGED_UNEXPECTEDLY finding in a tamper-evident audit chain - the
+  // worst place for a false positive. ADR-084 requires that "two
+  // fingerprints of the same state must be equal, so the summary cannot
+  // depend on iteration order."
   const types = new Set();
   let sampled = 0;
 
@@ -147,8 +156,7 @@ function fingerprint(state) {
     if (sampled >= MAX_ITEMS) break;
     sampled += 1;
 
-    const type = describeType(item);
-    if (types.size < MAX_TYPES) types.add(type);
+    types.add(describeType(item));
 
     magnitude += numericMagnitude(item);
   }
@@ -156,7 +164,8 @@ function fingerprint(state) {
   const summary = {
     count: items.length,
     magnitude: round(magnitude),
-    types: Array.from(types).sort()
+    // Sorted, THEN truncated - so the cap is deterministic.
+    types: Array.from(types).sort().slice(0, MAX_TYPES)
   };
 
   summary.digest = digestOf(summary);
@@ -183,6 +192,21 @@ const TYPE_DISCRIMINATORS = ['kind', 'type', 'shapeType', 'objectType'];
  * "Object", so a state holding a solid and a shell would fingerprint
  * identically to one holding two solids - and the difference between
  * them is exactly what the type set exists to catch.
+ *
+ * A DISCRIMINATOR's value is never stored. It is replaced by a digest
+ * of that value.
+ *
+ * This matters more than it looks. The discriminator is a field whose
+ * VALUE names the type - `kind: 'solid'`, `type: 'shell'` - and those
+ * are domain type names, not content. But nothing enforced that: a
+ * domain that uses `type` for user-controlled data (a document type, a
+ * record type) would have put that value into the audit trail, into
+ * the digest pre-image, and - via the chain record - into the evidence.
+ *
+ * A digest preserves the discrimination - two different type names
+ * still give two different digests, so a solid and a shell still
+ * fingerprint differently - while making the fingerprint content-free
+ * BY CONSTRUCTION rather than by luck.
  */
 function describeType(value) {
   if (value === null) return 'null';
@@ -192,12 +216,12 @@ function describeType(value) {
   for (const field of TYPE_DISCRIMINATORS) {
     const candidate = value[field];
     if (typeof candidate === 'string' && candidate.length > 0 && candidate.length <= 64) {
-      return candidate;
+      return `t:${digestValue(candidate)}`;
     }
   }
 
   if (value.constructor && value.constructor.name && value.constructor.name !== 'Object') {
-    return value.constructor.name;
+    return `c:${value.constructor.name}`;
   }
   return 'object';
 }
@@ -224,7 +248,12 @@ function numericMagnitude(value, depth = 0) {
   }
 
   let total = 0;
-  for (const key of Object.keys(value).slice(0, MAX_TYPES)) {
+  // The keys are SORTED before the cap is applied, for the same reason
+  // the type set is: Object.keys order for string keys is insertion
+  // order, so slicing it directly made the magnitude depend on the
+  // order the object was built in.
+  const keys = Object.keys(value).sort().slice(0, MAX_TYPES);
+  for (const key of keys) {
     const child = value[key];
     if (typeof child === 'number' && Number.isFinite(child)) {
       total += child;
@@ -233,6 +262,24 @@ function numericMagnitude(value, depth = 0) {
     }
   }
   return total;
+}
+
+/**
+ * A digest over a single discriminator VALUE.
+ *
+ * This is separate from digestOf() because that one hashes the
+ * summary's comparable fields (count, magnitude, types). Hashing a
+ * discriminator through it would hash the same empty shape every time,
+ * so every type name would produce the same digest and the type set
+ * would stop discriminating at all - a solid and a shell would
+ * fingerprint identically.
+ *
+ * The namespace prefix keeps it distinct from the summary digest.
+ */
+function digestValue(value) {
+  return crypto.createHash('sha256')
+    .update(`discriminator:${value}`)
+    .digest('hex');
 }
 
 /**
@@ -291,6 +338,29 @@ function round(value) {
 function verifyEffect(options) {
   const { before, after, expected, toolId, agentId } = options || {};
 
+  // Nothing to compare. The behaviour is right - nothing is claimed -
+  // but it must be an OUTCOME rather than an omission, so a reader of
+  // the chain can tell "no observation was made" from "the state did
+  // not change".
+  if (before === undefined || after === undefined) {
+    return {
+      verifier_version: VERIFIER_VERSION,
+      outcome: VerificationOutcome.NOT_APPLICABLE,
+      direction: ChangeDirection.UNKNOWN,
+      before: null,
+      after: null,
+      delta: {
+        count: 0,
+        magnitude: 0,
+        types_added: [],
+        types_removed: []
+      },
+      toolId: toolId || null,
+      agentId: agentId || null,
+      diagnostic_only: true
+    };
+  }
+
   const beforeFp = fingerprint(before);
   const afterFp = fingerprint(after);
 
@@ -299,7 +369,7 @@ function verifyEffect(options) {
   let outcome;
   let direction;
 
-  if (unchanged) {
+  if (unchanged && typeof expected !== 'function') {
     outcome = VerificationOutcome.UNCHANGED;
     direction = ChangeDirection.NONE;
   } else if (typeof expected === 'function') {
@@ -312,10 +382,22 @@ function verifyEffect(options) {
       // expected".
       matched = false;
     }
-    outcome = matched
-      ? VerificationOutcome.CHANGED_AS_EXPECTED
-      : VerificationOutcome.CHANGED_UNEXPECTEDLY;
-    direction = matched ? ChangeDirection.EXPECTED : ChangeDirection.UNEXPECTED;
+    if (unchanged) {
+      // The caller expected a change and nothing changed. That is the
+      // freecad-mcp "wrong boolean" shape: the tool reported success
+      // and did not do the thing. It must be a finding, not an
+      // UNCHANGED - which is indistinguishable from a correctly
+      // idempotent call.
+      outcome = matched
+        ? VerificationOutcome.UNCHANGED
+        : VerificationOutcome.CHANGED_UNEXPECTEDLY;
+      direction = matched ? ChangeDirection.NONE : ChangeDirection.UNEXPECTED;
+    } else {
+      outcome = matched
+        ? VerificationOutcome.CHANGED_AS_EXPECTED
+        : VerificationOutcome.CHANGED_UNEXPECTEDLY;
+      direction = matched ? ChangeDirection.EXPECTED : ChangeDirection.UNEXPECTED;
+    }
   } else {
     // No expectation was supplied. The change is real and unexplained.
     outcome = VerificationOutcome.CHANGED_UNEXPECTEDLY;

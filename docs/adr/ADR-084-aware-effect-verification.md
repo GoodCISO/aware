@@ -190,7 +190,25 @@ The register's 1.7.8 entry is updated to describe exactly what now exists and ex
 
 ### 4.1 On the proxy having no runtime caller
 
-The effect verification is implemented, tested and wired into the observation proxy — and the observation proxy is not yet instantiated anywhere in the deployed path. `src/gateway/server.js` and `src/coordinator/http-server.js`, the two entry points the images run, contain no reference to it. ADR-080 recorded the same for the annotation hooks.
+The effect verification is implemented, tested and wired into the observation proxy — and the observation proxy is not yet instantiated anywhere in the deployed path. ADR-080 recorded the same for the annotation hooks.
+
+"Deployed path" needs to be enumerated, because the repository builds more than one image and the entry points differ in what they reach. The images and their commands are:
+
+| image | `CMD` | entry point | reaches `src/policies/tool-observation-proxy.js`? |
+|---|---|---|---|
+| `Dockerfile` (default) | `npm start` → `node src/api/index.js` | `src/api/index.js` | **yes — the module is loaded** |
+| `Dockerfile.gateway` | `node src/gateway/server.js` | `src/gateway/server.js` | no path |
+| `Dockerfile.coordinator` | `node src/coordinator/http-server.js` | `src/coordinator/http-server.js` | no path |
+| `Dockerfile.ui`, `src/ui/Dockerfile.ui` | `nginx -g "daemon off;"` | — | no (serves static assets; runs no Node) |
+| `Dockerfile.training` | `python3 -m modal._container_entrypoint` | — | no (copies no `src/`; runs no Node) |
+
+`docker-compose.coordinator.yml` overrides the coordinator image's command with `node src/trainer/index.js` for the `trainer` service, which likewise has no path to the proxy.
+
+The default image's entry point does reach the module: `src/api/index.js` requires `src/api/routes/policies.js`, which requires `src/policies/index.js`, which requires `src/policies/tool-observation-proxy.js` at module load (`src/policies/index.js:53`). The gateway and coordinator entry points do not reach it at all — neither contains a reference to `src/policies/`, and neither has a require path to it.
+
+(The npm package's own `main`, `src/index.js`, also reaches the module — it requires `src/api/index.js` — but it is a library entry point, not an image command.)
+
+**Loading the module is not instantiating it.** The default image loads `tool-observation-proxy.js` into the module cache, but nothing in `src/` ever constructs the proxy: the only construction sites in the tree are the factory `createToolObservationProxy` (`src/policies/tool-observation-proxy.js:1401`), which has no caller in `src/`, and the `new ToolObservationProxy(...)` calls in `test/`. So the conclusion is unchanged — the capability is implemented and **NOT YET EXERCISED IN PRODUCTION** — but the reason is precisely "never instantiated", not "never reached".
 
 This is pre-existing and it is **not** a reason to withdraw the capability: the code is correct, the tests exercise it directly, and the proxy is the designated observation point for exactly this kind of evidence. But it **is** a reason the register must not say the gateway is doing it. Hence the second paragraph above.
 

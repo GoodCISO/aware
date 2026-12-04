@@ -86,8 +86,19 @@ const MAX_TYPES = 64;
  * The version of this module, recorded in every verification it
  * produces. A verifier that changes its meaning must change its
  * version, or old evidence becomes unreadable.
+ *
+ * 1.2.0 - the digest's pre-image now carries the FULL type set and
+ * `types_total`, not the bounded 64-name projection. A digest written by
+ * 1.1.0 and one written by 1.2.0 are NOT comparable across the
+ * boundary: the same state hashes differently under the two. The
+ * version is the only thing in the record that says so.
+ *
+ * 1.1.0 - the type set holds digests of discriminator values, and the
+ * truncation is "the 64 lexicographically smallest names".
+ *
+ * 1.0.0 - the original meaning.
  */
-const VERIFIER_VERSION = '1.1.0';
+const VERIFIER_VERSION = '1.2.0';
 
 /**
  * The outcomes a verification can produce.
@@ -204,13 +215,19 @@ function fingerprint(state) {
   // The FULL sorted type set, and the bounded projection of it.
   //
   // Both are carried because they answer different questions. The
-  // projection is what the digest is computed over, so the digest is
-  // bounded and deterministic. The full set is what the DELTA's
-  // type-set difference is computed over, because differencing two
-  // independently truncated projections is not the difference of the
-  // true sets - each side would keep its own MAX_TYPES smallest names,
-  // so a type still present in the after state could be dropped from
-  // the after projection and reported as REMOVED.
+  // projection is what the RECORD carries, so the written evidence does
+  // not grow with the state. The full set is what the DIGEST is
+  // computed over, because a digest computed over the projection lets
+  // the truncation decide what "unchanged" means - two states whose
+  // 64-name projections are identical but whose type sets differ would
+  // hash the same and be reported as UNCHANGED.
+  //
+  // The full set is ALSO what the DELTA's type-set difference is
+  // computed over, because differencing two independently truncated
+  // projections is not the difference of the true sets - each side
+  // would keep its own MAX_TYPES smallest names, so a type still
+  // present in the after state could be dropped from the after
+  // projection and reported as REMOVED.
   //
   // The two are reconciled at the point of comparison, over a SHARED
   // projection: the MAX_TYPES smallest names of the union.
@@ -220,14 +237,14 @@ function fingerprint(state) {
     magnitude: round(magnitude),
     // Sorted, THEN truncated - so the cap is deterministic.
     types: allTypes.slice(0, MAX_TYPES),
-    // The full set, and whether the projection dropped anything. A
-    // reader of the record can tell "the type set is bounded" from
+    // The full set's size, and whether the projection dropped anything.
+    // A reader of the record can tell "the type set is bounded" from
     // "the type set changed".
     types_total: allTypes.length,
     types_truncated: allTypes.length > MAX_TYPES
   };
 
-  summary.digest = digestOf(summary);
+  summary.digest = digestOf(summary, allTypes);
   return summary;
 }
 
@@ -356,12 +373,39 @@ function digestValue(value) {
 
 /**
  * A digest over a fingerprint's comparable fields.
+ *
+ * The pre-image carries the FULL sorted type set, not the bounded
+ * projection.
+ *
+ * This is load-bearing, not a detail. If the digest were computed over
+ * the projection, the projection would decide what "unchanged" means: two
+ * states whose 64-name projections are identical but whose type sets
+ * differ - one holding 100 distinct types, the other 64 - would hash
+ * identically, and `verifyEffect` would report UNCHANGED for a state
+ * whose type set measurably changed. The truncation would be the
+ * detector, and a bounded projection silently stands in for the thing it
+ * projects.
+ *
+ * `types_total` is in the pre-image as well, so the count of distinct
+ * types is part of the digest even when the SETS agree. The two are
+ * redundant against each other in the general case and deliberately so:
+ * `types_total` is the cheap, obvious field, and a pre-image that
+ * carries it is one a reader can check by eye.
+ *
+ * The digest is still a fixed-size hash, so the RECORD stays bounded:
+ * `allTypes` is the full set, but it never reaches the record - only the
+ * digest of it does.
+ *
+ * @param {Object} summary - The fingerprint summary.
+ * @param {string[]} [allTypes] - The full sorted type set.
+ * @returns {string} The SHA-256 hex digest.
  */
-function digestOf(summary) {
+function digestOf(summary, allTypes) {
   const canonical = JSON.stringify({
     count: summary.count,
     magnitude: summary.magnitude,
-    types: summary.types
+    types: allTypes || summary.types,
+    types_total: summary.types_total
   });
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }

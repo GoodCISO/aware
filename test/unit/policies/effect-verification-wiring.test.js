@@ -27,6 +27,8 @@ const {
   ToolObservationProxy
 } = require('../../../src/policies/tool-observation-proxy');
 
+const { MAX_TYPES } = require('../../../src/policies/effect-verifier');
+
 function capturingAuditLogger() {
   const decisions = [];
   const observations = [];
@@ -56,6 +58,39 @@ function registryWith(toolId) {
   return {
     getTool: async (id) => (id === toolId ? { id, enabled: true } : null)
   };
+}
+
+/**
+ * A pool of names whose DIGESTS sort in a known order.
+ *
+ * The type set holds DIGESTS of the discriminator values, not the names,
+ * so the 64 names that survive the projection are the 64 smallest
+ * DIGESTS. A name that sorts late by NAME may sort early by digest, so
+ * a fixture that picks names by name order does not get the projection
+ * it thinks it gets. This picks them by digest order instead, so the
+ * projection of both sides is genuinely identical.
+ */
+function namesByDigestOrder(count) {
+  const names = [];
+  for (let i = 0; names.length < count; i += 1) {
+    names.push(`kind-${String(i).padStart(5, '0')}`);
+  }
+  return names.sort((a, b) => {
+    const da = discriminatorDigest(a);
+    const db = discriminatorDigest(b);
+    return da < db ? -1 : da > db ? 1 : 0;
+  });
+}
+
+/**
+ * The digest of a discriminator value, the way `describeType` computes
+ * it. Duplicated here deliberately: the test must not reach into the
+ * module's internals to build its own fixture.
+ */
+function discriminatorDigest(value) {
+  return require('node:crypto').createHash('sha256')
+    .update(`discriminator:${value}`)
+    .digest('hex');
 }
 
 function buildProxy(config = {}) {
@@ -190,6 +225,65 @@ test('the chain record carries the DIFFERENCE, not just the verdict', async () =
     'the delta must report the magnitude that changed');
   assert.strictEqual(record.action.parameters.direction, 'unexpected',
     'the direction must say the change was unexpected');
+});
+
+test('the chain record carries the TRUNCATION flags, so a reader can tell a bounded type set from a changed one', async () => {
+  // The card's second half. The flags were computed by the verifier and
+  // then dropped on the floor: the record carried `delta` and
+  // `direction` and nothing else, so a forensic reader of the chain
+  // could not tell "the type set was bounded" from "the type set
+  // changed" - which is what the PR's own card claimed the flags were
+  // for.
+  //
+  // The fixture is the same one the verifier's own test uses: the type
+  // set is built from the DIGEST order of the discriminator values,
+  // because the type set holds digests rather than names, so a name
+  // that sorts late by NAME may sort early by digest.
+  const ordered = namesByDigestOrder(100);
+  const base = ordered.slice(0, MAX_TYPES);
+  const extras = ordered.slice(MAX_TYPES);
+
+  const many = [...base, ...extras].map(kind => ({ kind }));
+  const few = [];
+  for (const kind of base) few.push({ kind });
+  while (few.length < many.length) few.push({ kind: base[base.length - 1] });
+
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return n === 1 ? many : few; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+
+  assert.ok(record.action.parameters.types_total,
+    'the record must carry types_total');
+  assert.ok(record.action.parameters.types_truncated,
+    'the record must carry types_truncated');
+
+  assert.strictEqual(record.action.parameters.types_total.before, 100,
+    'the record must report the before side type count');
+  assert.strictEqual(record.action.parameters.types_total.after, MAX_TYPES,
+    'the record must report the after side\'s full type count');
+  assert.strictEqual(record.action.parameters.types_truncated.before, true,
+    'the record must say the before side was truncated');
+  assert.strictEqual(record.action.parameters.types_truncated.after, false,
+    'the record must say the after side was not truncated');
+
+  // And the verdict must not be UNCHANGED - the whole point of the
+  // flags is that the truncation was deciding the verdict.
+  assert.notStrictEqual(record.action.target, 'UNCHANGED',
+    'a type set that shrank must not be reported as unchanged');
 });
 
 test('the chain record reports the CALL outcome, not a constant', async () => {

@@ -623,9 +623,37 @@ class ToolObservationProxy extends EventEmitter {
                   // the verifier's. The delta is structural - counts,
                   // magnitudes, type names - so it does not weaken the
                   // "no content in the audit trail" property.
+                  //
+                  // `types_total` and `types_truncated` answer the
+                  // question the delta cannot: whether the type sets
+                  // this difference was computed over were BOUNDED. A
+                  // reader who sees `types_truncated: true` knows the
+                  // recorded type set is a 64-name projection and that
+                  // a difference outside it is not visible in the
+                  // delta - which is the difference between "the type
+                  // set changed" and "the type set is bounded".
+                  //
+                  // Both sides are carried, under the same `before` /
+                  // `after` names `verifyEffect` uses, because the
+                  // delta is a comparison: a bound on ONE side is
+                  // enough to change what the delta can mean, and a
+                  // reader cannot infer which side was truncated from
+                  // a single flag.
                   parameters: {
                     delta: effectVerification.delta,
-                    direction: effectVerification.direction
+                    direction: effectVerification.direction,
+                    types_total: {
+                      before: effectVerification.before
+                        ? effectVerification.before.types_total : null,
+                      after: effectVerification.after
+                        ? effectVerification.after.types_total : null
+                    },
+                    types_truncated: {
+                      before: effectVerification.before
+                        ? effectVerification.before.types_truncated : null,
+                      after: effectVerification.after
+                        ? effectVerification.after.types_truncated : null
+                    }
                   },
                   reason: 'effect-verifier'
                 },

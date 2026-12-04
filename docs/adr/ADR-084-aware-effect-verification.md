@@ -66,14 +66,32 @@ A fingerprint is a **summary**, not a copy:
 |---|---|
 | `count` | how many items the state holds |
 | `magnitude` | the sum of the numeric magnitudes found, sampled |
-| `types` | the sorted, de-duplicated set of type names |
-| `digest` | SHA-256 over the three above |
+| `types` | the sorted, de-duplicated set of type names, **bounded to 64** — the projection |
+| `types_total` | how many distinct type names the state holds, **unbounded** |
+| `types_truncated` | whether `types` is a projection — that is, whether `types_total > 64` |
+| `digest` | SHA-256 over `count`, `magnitude`, the **full** type set and `types_total` |
 
 Three constraints follow, and each is a test:
 
-- **Bounded.** At most 512 items are sampled and at most 64 type names are held. A fingerprint over an unbounded document is a denial of service waiting to happen.
+- **Bounded.** At most 512 items are sampled and at most 64 type names are held in the RECORD. A fingerprint over an unbounded document is a denial of service waiting to happen.
 - **Structural.** It summarises shape and magnitude, not content. **A fingerprint goes into an audit record, and audit records are written to disk and exported** — if the fingerprint carried the content, the audit trail would become a copy of the data the policy engine was protecting.
 - **Comparable.** Two fingerprints of the same state must be equal, so the summary cannot depend on iteration order, wall-clock time, or float representation. Magnitudes are rounded to 1e-6 for exactly this reason.
+
+### 2.2.1 The RECORD is bounded; the DIGEST is not
+
+`types` is bounded to 64 names because it is what the RECORD carries. The digest is computed over the **full** type set, not the projection.
+
+This distinction is load-bearing, and getting it wrong is a defect that reports a real change as no change. If the digest were computed over the projection, then two states with the same 64-name projection but different type sets would hash identically — and the bounded projection would be deciding what "unchanged" means. A reader would be told "nothing changed" about a state whose type set measurably changed, and the flags that exist to expose exactly that (`types_total`, `types_truncated`) would be in neither the digest nor the record, so they would expose nothing.
+
+The bound that matters lives in the **record**, not in the detection. The digest stays a fixed-size hash, so the full type set never reaches the chain — only its digest does. This is ADR-085 D2's own rule ("the digest is computed over the full set, not the projection"), adopted here rather than waited for: the v1 record must be honest until v2 lands.
+
+The digest's pre-image also carries `types_total`. It is **redundant** with the full set — the count of distinct types is determined by the set — and it is kept for two reasons that are about the record rather than about collision-resistance: it is the field a reader can check by eye, and it is the count the record's `types_truncated` claim rests on. The load-bearing field is the full set: a pre-image carrying `types_total` alone would still collide, because the count does not identify the set.
+
+### 2.2.2 The chain record carries the truncation flags
+
+The fingerprint's `types_total` and `types_truncated` are not only on the in-memory fingerprint — they are in the **chain record**, under `action.parameters`, per side (`before` / `after`), alongside `delta` and `direction`.
+
+A flag on an in-memory value that never reaches the record is a flag that no reader can see, and "a reader can tell 'the type set is bounded' from 'the type set changed'" is a claim about the RECORD, not about the module. Both sides are carried because the delta is a comparison: a bound on **one** side is enough to change what the delta can mean, and a reader cannot infer which side was truncated from a single flag.
 
 ### 2.3 The type set discriminates
 
@@ -142,7 +160,7 @@ The register's 1.7.8 entry is updated to describe exactly what now exists and ex
 
 > **1.7.8 Post-action verification (local, first-party, diagnostic)** — observes whether an authorised action had the effect it was expected to have
 > **PARTIALLY IMPLEMENTED**
-> `src/policies/effect-verifier.js` fingerprints the state a tool call affected, before and after, and reports the difference as evidence in the decision chain (`action.type = 'effect_verification'`, with the delta and the direction in `action.parameters`). It is **diagnostic and fail-open**: it never blocks the call, and a broken observer produces no claim rather than a false one. The fingerprint is bounded and structural and carries **no content** — an audit record must not become a copy of the data the policy engine was protecting.
+> `src/policies/effect-verifier.js` fingerprints the state a tool call affected, before and after, and reports the difference as evidence in the decision chain (`action.type = 'effect_verification'`, with the delta, the direction, and the per-side `types_total` / `types_truncated` in `action.parameters`). It is **diagnostic and fail-open**: it never blocks the call, and a broken observer produces no claim rather than a false one. The fingerprint is bounded and structural and carries **no content** — an audit record must not become a copy of the data the policy engine was protecting.
 > **The wiring is present in `src/policies/tool-observation-proxy.js` §5z, but the proxy has no runtime caller** — the same status ADR-080 records for the AST06/ATLAS annotation path. Nothing constructs it in the deployed entry points today, so the capability is implemented and NOT YET EXERCISED IN PRODUCTION.
 > **This is NOT target-side enforcement (1.7.3) and NOT independent execution verification (1.7.4).** Both remain ROADMAP. It reads state the caller already has access to; it does not ask the target to attest and does not confirm anything with a third party.
 
@@ -217,6 +235,13 @@ The `isFinding` predicate has its own section, because the predicate is what dec
 
 The covering test for the defect itself is the unmet-expectation case: an unmet expectation on an unchanged state yields `EXPECTED_CHANGE_DID_NOT_HAPPEN` **and** `isFinding(v) === true`.
 
+**The truncation must not decide what "unchanged" means.** The fingerprint's type set is bounded to 64 names, and the digest is computed over the **full** set, so two states with the same 64-name projection but different type sets cannot collide. The tests build their fixtures in **digest order**, not name order, because the type set holds digests of the discriminator values — a name that sorts late by name may sort early by digest, so a fixture that picks names by name order does not get the projection it thinks it gets. Two fixtures are used, and they answer different questions:
+
+- one holds the type **count** constant and varies only the types **beyond** the projection (so only the full set can tell the states apart), and
+- one varies the type **count** (so `types_total` differs), which is the shape the defect was reported in.
+
+Both negative halves are asserted too: the projection still discriminates (a type *inside* it changes the digest), and two states agreeing on the full type set still hash identically (the fix did not make every pair collide).
+
 **`test/unit/policies/effect-verification-wiring.test.js`**, covering what is easy to get wrong:
 
 1. **The before state is captured before the executor runs** — asserted by the ORDER of calls (`observe-1, executor, observe-2`). A verifier that compared two post-execution snapshots would report findings that are not real, which is worse than no verifier.
@@ -232,6 +257,24 @@ The covering test for the defect itself is the unmet-expectation case: an unmet 
 The full unit suite was run before and after: **no new failures**. The 73 pre-existing failures are unchanged and unrelated (CORS allowlist, and others), and none of them is in the files this ADR touches.
 
 ---
+
+### 7.1 Digests are not comparable across a version boundary
+
+`context.policyVersion` carries the verifier's version in the hashed payload of every chain record. That is the mechanism that makes old evidence readable — but it is a mechanism nobody reads unless the ADR says what the boundary MEANS.
+
+Two boundaries exist in the v1 line, and **a digest written on one side of either boundary is not comparable with a digest written on the other**:
+
+| Version | Meaning of the digest | Boundary |
+|---|---|---|
+| `1.0.0` | over `count`, `magnitude`, and the type names (untruncated-at-collect semantics, first 64 encountered) | — |
+| `1.1.0` | over `count`, `magnitude`, and the type names, where the names are **digests** of the discriminator values and the truncation is "the 64 lexicographically smallest" | `669434a9` (PR #38) |
+| `1.2.0` | over `count`, `magnitude`, the **full** type set, and `types_total` | this change |
+
+The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is this change: the digest's pre-image moved from the 64-name projection to the full type set.
+
+The consequence is the same in both cases and is worth stating plainly: **a verifier comparing a pre-boundary fingerprint with a post-boundary one reports a change where there is none**, and a reader comparing two records labelled with different `policyVersion` values must not treat their digests as comparable. The version travels in the record precisely so that this is detectable; it is not detectable by inspection of the digests.
+
+`1.2.0` is the second meaning change, and it is deliberately **not** folded into `1.1.0`. The rule is that the version moves exactly once per meaning change, so a version that skips one is a version that no longer means anything.
 
 ## 8. Provenance of the pattern
 

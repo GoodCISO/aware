@@ -67,8 +67,8 @@ A fingerprint is a **summary**, not a copy:
 | `count` | how many items the state holds |
 | `magnitude` | the sum of the numeric magnitudes found, sampled |
 | `types` | the sorted, de-duplicated set of type names, **bounded to 64** — the projection |
-| `types_total` | how many distinct type names the state holds, **unbounded** |
-| `types_truncated` | whether `types` is a projection — that is, whether `types_total > 64` |
+| `types_total` | how many distinct type names the **sampled** state holds — unbounded by `MAX_TYPES` (64), but bounded by the `MAX_ITEMS` (512) sample, so it counts the types seen in the first 512 items, not every type in the state |
+| `types_truncated` | whether `types` is a projection — that is, whether `types_total > 64`. It reports the **projection's** bound only: it does not report the `MAX_ITEMS` sample bound, so `types_truncated: false` does not mean the state's whole type set was captured |
 | `digest` | SHA-256 over `count`, `magnitude`, the **full** type set and `types_total` |
 
 Three constraints follow, and each is a test:
@@ -86,6 +86,8 @@ This distinction is load-bearing, and getting it wrong is a defect that reports 
 The bound that matters lives in the **record**, not in the detection. The digest stays a fixed-size hash, so the full type set never reaches the chain — only its digest does. This is ADR-085 D2's own rule ("the digest is computed over the full set, not the projection"), adopted here rather than waited for: the v1 record must be honest until v2 lands.
 
 The digest's pre-image also carries `types_total`. It is **redundant** with the full set — the count of distinct types is determined by the set — and it is kept for two reasons that are about the record rather than about collision-resistance: it is the field a reader can check by eye, and it is the count the record's `types_truncated` claim rests on. The load-bearing field is the full set: a pre-image carrying `types_total` alone would still collide, because the count does not identify the set.
+
+Redundancy is not the same as harmlessness, and the distinction matters to anyone reading this table. Removing `types_total` from the pre-image does **not** weaken the digest's ability to tell two states apart — two states with different type sets still cannot collide — so no collision-covering test fails. It **does** change every digest value, so a digest written under one pre-image is not reproducible under the other. That makes `types_total` part of the **version boundary** recorded in §7.1, and it is why it cannot be dropped from an already-published version. The record itself carries `types_total` and `types_truncated` per side (§2.2.2), so the count is visible to a reader either way; the pre-image's copy is what lets a reader recompute a digest by hand.
 
 ### 2.2.2 The chain record carries the truncation flags
 

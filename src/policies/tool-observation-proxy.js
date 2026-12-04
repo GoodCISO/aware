@@ -639,6 +639,15 @@ class ToolObservationProxy extends EventEmitter {
                   // enough to change what the delta can mean, and a
                   // reader cannot infer which side was truncated from
                   // a single flag.
+                  //
+                  // The DELTA's own counts and truncation flags are
+                  // carried inside `delta` itself (they are the
+                  // delta's fields), so a reader who sees three named
+                  // types can tell from the same object whether those
+                  // three are the whole difference or the 64 smallest
+                  // of a larger one. A bounded name list that does
+                  // not say it is bounded is a claim the reader cannot
+                  // check.
                   parameters: {
                     delta: effectVerification.delta,
                     direction: effectVerification.direction,

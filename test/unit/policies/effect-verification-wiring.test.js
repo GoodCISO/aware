@@ -286,6 +286,58 @@ test('the chain record carries the TRUNCATION flags, so a reader can tell a boun
     'a type set that shrank must not be reported as unchanged');
 });
 
+test('the chain record carries the DELTA\'s counts and flags, so a bounded name list is checkable', async () => {
+  // Card t_ce074410. The delta's type difference is computed over the
+  // FULL type sets and the TRUTH is then projected for the record - so
+  // the named difference is bounded, and the record must say by how
+  // much.
+  //
+  // A reader who sees three named types and no count cannot tell
+  // whether those three are the whole difference or the 64 smallest of
+  // a larger one. A bounded name list that does not say it is bounded
+  // is a claim the reader cannot check - and this is a TAMPER-EVIDENT
+  // CHAIN, where a reader is told a specific structural fact.
+  //
+  // The fixture is built in DIGEST order, because the type set holds
+  // digests of the discriminator values rather than the names.
+  const ordered = namesByDigestOrder(300);
+  const base = ordered.slice(0, 40);
+  // 120 types beyond the base: the difference is larger than the
+  // 64-name projection of the difference itself.
+  const extras = ordered.slice(40, 160);
+
+  const before = base.map(kind => ({ kind }));
+  const after = [...before, ...extras.map(kind => ({ kind }))];
+
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return n === 1 ? before : after; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+
+  const delta = record.action.parameters.delta;
+  assert.strictEqual(delta.types_added_count, 120,
+    'the record must carry the TRUE count of the difference');
+  assert.strictEqual(delta.types_added.length, MAX_TYPES,
+    'the named difference is still bounded');
+  assert.strictEqual(delta.types_added_truncated, true,
+    'the record must say the named difference is a projection');
+  assert.strictEqual(delta.types_removed_count, 0);
+  assert.strictEqual(delta.types_removed_truncated, false);
+});
+
 test('the chain record reports the CALL outcome, not a constant', async () => {
   // outcome.success is read as a fact about the CALL by the CEF and
   // CSV exports. A tool that reports failure by RETURNING

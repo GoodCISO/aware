@@ -352,8 +352,188 @@ test('the verifier version was bumped when its meaning changed', () => {
   // The type set now holds digests rather than names, and the
   // truncation semantics changed. A verifier that changes its meaning
   // must change its version, or old evidence becomes unreadable.
-  assert.strictEqual(verifier.VERIFIER_VERSION, '1.1.0',
+  //
+  // 1.2.0 is the SECOND meaning change: the digest's pre-image now
+  // carries the FULL type set and `types_total`, not the bounded
+  // 64-name projection. A digest written by 1.1.0 and one written by
+  // 1.2.0 are not comparable across the boundary, and the version is
+  // the only thing in the record that says so.
+  assert.strictEqual(verifier.VERIFIER_VERSION, '1.2.0',
     'the verifier version must record the change in meaning');
+});
+
+// ---------------------------------------------------------------------------
+// The truncation must not decide what "unchanged" means
+//
+// The defect: the digest was computed over the BOUNDED 64-name
+// projection, while `types_total` / `types_truncated` were computed and
+// then ignored by the only consumer that compares two fingerprints.
+//
+// Two states with the same 64-name projection but different `types_total`
+// therefore produced the SAME digest, and `verifyEffect` reported
+// UNCHANGED for a state whose type set measurably changed.
+//
+// The fixtures below are built from the digest of the discriminator
+// value, because the type set holds DIGESTS rather than the names: the
+// 64 names that survive the projection are the 64 smallest DIGESTS, so
+// a name that sorts late by NAME may sort early by digest. The fixture
+// therefore picks names by their DIGEST order, so that the projection
+// of both sides is genuinely identical.
+// ---------------------------------------------------------------------------
+
+const crypto = require('node:crypto');
+
+/**
+ * The digest of a discriminator value, the way `describeType` computes
+ * it. Duplicated here deliberately: the test must not reach into the
+ * module's internals to build its own fixture.
+ */
+function discriminatorDigest(value) {
+  return crypto.createHash('sha256')
+    .update(`discriminator:${value}`)
+    .digest('hex');
+}
+
+/**
+ * A pool of names whose DIGESTS sort in a known order, so a fixture can
+ * choose names that survive (or fall outside) a 64-name projection.
+ */
+function namesByDigestOrder(count) {
+  const names = [];
+  for (let i = 0; names.length < count; i += 1) {
+    names.push(`kind-${String(i).padStart(5, '0')}`);
+  }
+  return names.sort((a, b) => {
+    const da = discriminatorDigest(a);
+    const db = discriminatorDigest(b);
+    return da < db ? -1 : da > db ? 1 : 0;
+  });
+}
+
+/**
+ * Two states with the SAME 64-name projection and the SAME item count
+ * and magnitude, but a DIFFERENT `types_total`.
+ *
+ * `many` holds 100 items of 100 distinct types. `few` holds 100 items
+ * of 64 distinct types (one of them repeated). The 64 smallest digests
+ * are the same names in both, so both projections are identical.
+ */
+function sameProjectionDifferentTotals() {
+  const ordered = namesByDigestOrder(100);
+  const base = ordered.slice(0, MAX_TYPES);
+  const extras = ordered.slice(MAX_TYPES);
+
+  const many = [...base, ...extras].map(kind => ({ kind }));
+  const few = [];
+  for (const kind of base) few.push({ kind });
+  while (few.length < many.length) few.push({ kind: base[base.length - 1] });
+
+  return { many, few };
+}
+
+test('two states with the same projection but different types_total do NOT collide', () => {
+  // THE COVERING TEST. The fixture is built so that the two states are
+  // indistinguishable to the 64-name projection - same count, same
+  // magnitude, same projected names - and differ ONLY in the type set
+  // the projection hides.
+  const { many, few } = sameProjectionDifferentTotals();
+  const a = fingerprint(many);
+  const b = fingerprint(few);
+
+  // The fixture really is a collision candidate: the projection cannot
+  // tell them apart. If this stops holding, the test below is no
+  // longer testing what it claims to test.
+  assert.deepStrictEqual(a.types, b.types,
+    'the fixture must have the SAME 64-name projection on both sides');
+  assert.strictEqual(a.count, b.count, 'the fixture must have the same item count');
+  assert.strictEqual(a.magnitude, b.magnitude, 'the fixture must have the same magnitude');
+
+  // And they really do differ in the field the projection hides.
+  assert.strictEqual(a.types_total, 100);
+  assert.strictEqual(b.types_total, MAX_TYPES);
+  assert.strictEqual(a.types_truncated, true);
+  assert.strictEqual(b.types_truncated, false);
+
+  assert.notStrictEqual(a.digest, b.digest,
+    'the truncation must not decide what "unchanged" means');
+});
+
+test('a type-set change hidden by the projection is NOT reported as UNCHANGED', () => {
+  // The consequence of the collision, end to end. Before the fix this
+  // returned UNCHANGED with an empty delta for a state whose type set
+  // measurably changed.
+  const { many, few } = sameProjectionDifferentTotals();
+  const v = verifyEffect({ before: many, after: few });
+
+  assert.notStrictEqual(v.outcome, VerificationOutcome.UNCHANGED,
+    'a type set that shrank must not be reported as unchanged');
+  assert.strictEqual(v.outcome, VerificationOutcome.CHANGED_UNEXPECTEDLY);
+});
+
+test('the digest is computed over the FULL type set, not the projection', () => {
+  // The structural property, asserted directly rather than through the
+  // collision: the digest must change when a type BEYOND the projection
+  // is added, even though the projection is unchanged.
+  const ordered = namesByDigestOrder(200);
+  const base = ordered.slice(0, MAX_TYPES);
+  const beyond = ordered[MAX_TYPES];
+
+  const withoutBeyond = base.map(kind => ({ kind }));
+  const withBeyond = [...withoutBeyond, { kind: beyond }];
+
+  const a = fingerprint(withoutBeyond);
+  const b = fingerprint(withBeyond);
+
+  assert.strictEqual(a.types.length, MAX_TYPES);
+  assert.strictEqual(b.types.length, MAX_TYPES);
+  assert.deepStrictEqual(a.types, b.types,
+    'the projection is unchanged - only the full set differs');
+  assert.notStrictEqual(a.digest, b.digest,
+    'a type beyond the projection must still change the digest');
+  assert.strictEqual(a.types_total, MAX_TYPES);
+  assert.strictEqual(b.types_total, MAX_TYPES + 1);
+});
+
+test('the digest still changes when the PROJECTION itself changes', () => {
+  // The negative control for the fix. Putting the full set into the
+  // digest must not stop the projection from discriminating: a type
+  // that sorts INSIDE the projection still has to change the digest.
+  const ordered = namesByDigestOrder(100);
+  const base = ordered.slice(0, MAX_TYPES);
+  const inside = ordered[10];
+
+  const withoutInside = base.filter(k => k !== inside).map(kind => ({ kind }));
+  const withInside = [...withoutInside, { kind: inside }];
+
+  assert.notStrictEqual(fingerprint(withoutInside).digest, fingerprint(withInside).digest,
+    'a type inside the projection must still change the digest');
+});
+
+test('two states with the same projection AND the same types_total still collide', () => {
+  // The other half of the negative control: the fix must not make every
+  // pair of states collide. Two states that agree on the FULL type set
+  // must still hash the same, or every verification would report a
+  // change.
+  const { many } = sameProjectionDifferentTotals();
+  const a = fingerprint(many);
+  const b = fingerprint([...many].reverse());
+
+  assert.strictEqual(a.types_total, b.types_total);
+  assert.deepStrictEqual(a.types, b.types);
+  assert.strictEqual(a.digest, b.digest,
+    'the same state must still fingerprint identically');
+});
+
+test('the digest carries types_total, so a changed type COUNT is detected', () => {
+  // `types_total` is in the pre-image as well as the full set. This
+  // asserts the field is load-bearing on its own: two states whose
+  // full type sets agree in NAME but differ in COUNT cannot - but two
+  // states that differ in count of DISTINCT types must.
+  const three = fingerprint([{ kind: 'a' }, { kind: 'b' }, { kind: 'c' }]);
+  const two = fingerprint([{ kind: 'a' }, { kind: 'b' }]);
+  assert.strictEqual(three.types_total, 3);
+  assert.strictEqual(two.types_total, 2);
+  assert.notStrictEqual(three.digest, two.digest);
 });
 
 test('the fingerprint says whether the type set was truncated', () => {

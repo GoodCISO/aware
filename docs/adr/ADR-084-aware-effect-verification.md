@@ -93,6 +93,30 @@ The fingerprint's `types_total` and `types_truncated` are not only on the in-mem
 
 A flag on an in-memory value that never reaches the record is a flag that no reader can see, and "a reader can tell 'the type set is bounded' from 'the type set changed'" is a claim about the RECORD, not about the module. Both sides are carried because the delta is a comparison: a bound on **one** side is enough to change what the delta can mean, and a reader cannot infer which side was truncated from a single flag.
 
+### 2.2.3 The DELTA is computed over the full type sets, and its projection says so
+
+The delta's type difference is the difference of the two states' **full** type sets. The **names** it carries are projected — the 64 lexicographically smallest names of the true difference — and the projection travels with the delta's **true count** and a **truncation flag**:
+
+| Field | Meaning |
+|---|---|
+| `types_added` | the 64 smallest names of the types present in the after state and not in the before state |
+| `types_removed` | the 64 smallest names of the types present in the before state and not in the after state |
+| `types_added_count` | how many types were **really** added — the count over the full sets, not `types_added.length` |
+| `types_removed_count` | how many types were **really** removed |
+| `types_added_truncated` | whether `types_added` is a projection of a larger difference |
+| `types_removed_truncated` | whether `types_removed` is a projection of a larger difference |
+
+This is the same rule the fingerprint's own projection follows (§2.2.1): **the bound that matters lives in the record, not in the detection**. The difference is computed over the truth and the truth is then projected for the record.
+
+**Why a projection cannot be applied to the difference's inputs.** A projection can only ever hide a difference that falls outside it, so projecting the difference's *inputs* cannot preserve the difference. Two projections of the inputs were tried, and each hid a real difference:
+
+- **Each side's own projection** (the pre-PR-#41 shape). Each side kept its own 64 smallest names, so the projections were not subsets of one another: a type still present in the after state could be dropped from the after projection and reported as **REMOVED** — a removal that did not happen.
+- **The 64 smallest names of the UNION** (the PR #41 shape). This fixed the false removal, and introduced the mirror defect: a type whose name sorts beyond the union's 64 names is absent from the projection, so it could **never** appear in the difference. Measured at the `1.2.0` head: a real addition at digest rank 201 produced an **empty** `types_added`, and a real removal at the same rank produced an **empty** `types_removed`. The verdict was right; the *content* of the delta was wrong.
+
+The second shape is the more dangerous of the two, because it fails **silently**: the delta said "a type changed" and named the wrong one, or named none at all. A chain that asserts a removal that did not happen, or that names the wrong type, is stronger evidence of a falsehood, not less — and the delta travels in the record.
+
+**The projection must not be silent.** A bounded list of names with no count is a claim the reader cannot check: three names and no count is indistinguishable from "three types changed" and "the 64 smallest of 300 changed". So the count and the flag travel with the names, inside the delta, and therefore into `action.parameters.delta` with them.
+
 ### 2.3 The type set discriminates
 
 The first implementation of `describeType` returned the constructor name. Every plain object is `Object`, so a state holding a solid and a shell fingerprinted identically to one holding two solids — and the difference between them is exactly what the type set exists to catch.
@@ -242,6 +266,20 @@ The covering test for the defect itself is the unmet-expectation case: an unmet 
 
 Both negative halves are asserted too: the projection still discriminates (a type *inside* it changes the digest), and two states agreeing on the full type set still hash identically (the fix did not make every pair collide).
 
+**The delta must report WHICH type changed, not merely THAT one did.** The delta's type difference is computed over the full type sets (§2.2.3), and the tests cover both halves of that claim plus the projection's honesty:
+
+- a real **addition** whose name sorts beyond the 64-name projection **is** reported;
+- a real **removal** whose name sorts beyond it **is** reported;
+- the difference is computed over the full sets — asserted by **sweeping** the added type across digest ranks 64 to 139, so the test does not pass by luck at one rank;
+- the count is the **true** count of the difference, and the names are the 64 smallest of it;
+- a difference that fits inside the bound is **not** flagged as truncated (a flag that is always `true` is as useless as no flag);
+- the counts and flags are present even when nothing was compared, so the delta's shape does not depend on the case;
+- the two pre-existing controls still hold — a type that is still present is never reported as removed, and a removal that really happened is reported.
+
+The fixtures are built in **digest order**, and each asserts the projection-equality it depends on *inside* the test, so a fixture cannot silently stop exercising the defect. This discipline is not decorative: an earlier fixture on the sibling card was a false green for exactly this reason.
+
+The fix was **mutation-tested**. Nine mutations were applied to the committed tree and every one had to make the suite go red: restoring the exact `1.2.0` union projection, restoring the pre-PR-#41 independent projections, reporting the projected length as the count, a truncation flag that never fires, a truncation flag that is always true, dropping the counts and flags, not truncating the difference at all, computing the digest over the projection instead of the full set, and dropping the counts from the `NOT_APPLICABLE` delta. The harness itself was validated first — it verifies that each mutation changed the source bytes and aborts if it did not, because a harness that silently fails to apply its mutation reports "green" for every mutation and certifies nothing.
+
 **`test/unit/policies/effect-verification-wiring.test.js`**, covering what is easy to get wrong:
 
 1. **The before state is captured before the executor runs** — asserted by the ORDER of calls (`observe-1, executor, observe-2`). A verifier that compared two post-execution snapshots would report findings that are not real, which is worse than no verifier.
@@ -262,19 +300,35 @@ The full unit suite was run before and after: **no new failures**. The 73 pre-ex
 
 `context.policyVersion` carries the verifier's version in the hashed payload of every chain record. That is the mechanism that makes old evidence readable — but it is a mechanism nobody reads unless the ADR says what the boundary MEANS.
 
-Two boundaries exist in the v1 line, and **a digest written on one side of either boundary is not comparable with a digest written on the other**:
+Three boundaries exist in the v1 line, and **a digest written on one side of either of the first two is not comparable with a digest written on the other**:
 
 | Version | Meaning of the digest | Boundary |
 |---|---|---|
 | `1.0.0` | over `count`, `magnitude`, and the type names (untruncated-at-collect semantics, first 64 encountered) | — |
 | `1.1.0` | over `count`, `magnitude`, and the type names, where the names are **digests** of the discriminator values and the truncation is "the 64 lexicographically smallest" | `669434a9` (PR #38) |
-| `1.2.0` | over `count`, `magnitude`, the **full** type set, and `types_total` | this change |
+| `1.2.0` | over `count`, `magnitude`, the **full** type set, and `types_total` | PR #41 |
+| `1.3.0` | **unchanged** from `1.2.0` — over `count`, `magnitude`, the **full** type set, and `types_total` | this change |
 
-The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is this change: the digest's pre-image moved from the 64-name projection to the full type set.
+The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is PR #41: the digest's pre-image moved from the 64-name projection to the full type set.
 
-The consequence is the same in both cases and is worth stating plainly: **a verifier comparing a pre-boundary fingerprint with a post-boundary one reports a change where there is none**, and a reader comparing two records labelled with different `policyVersion` values must not treat their digests as comparable. The version travels in the record precisely so that this is detectable; it is not detectable by inspection of the digests.
+**The `1.2.0` → `1.3.0` boundary is a DELTA boundary, not a DIGEST boundary.** The digest's meaning did not change: it still hashes the full type set and `types_total`, so **digests ARE comparable across it**, and a digest written under `1.2.0` and one written under `1.3.0` mean the same thing. What changed is the **delta**: under `1.2.0` the type difference was computed over the 64 smallest names of the *union* of the two type sets, and under `1.3.0` it is computed over the full sets (§2.2.3).
 
-`1.2.0` is the second meaning change, and it is deliberately **not** folded into `1.1.0`. The rule is that the version moves exactly once per meaning change, so a version that skips one is a version that no longer means anything.
+This distinction matters, and it is the reason the version is stamped at all. A reader comparing two records' `context.policyVersion` sees the boundary; but what the boundary MEANS is not uniform across the fields of the record:
+
+| Field | Comparable across `1.2.0` / `1.3.0`? |
+|---|---|
+| `digest` | **yes** — its meaning did not change |
+| `delta.types_added` / `delta.types_removed` | **no** — a different difference |
+| `delta.types_added_count` / `delta.types_removed_count` | **no** — the field did not exist under `1.2.0` |
+| `delta.types_added_truncated` / `delta.types_removed_truncated` | **no** — the field did not exist under `1.2.0` |
+| `delta.count` / `delta.magnitude` | **yes** — unchanged |
+| `types_total` / `types_truncated` (per side) | **yes** — unchanged |
+
+So the general rule still holds: **a verifier comparing a pre-boundary fingerprint with a post-boundary one reports a change where there is none**, and a reader comparing two records labelled with different `policyVersion` values must not treat their digests as comparable without checking which field they are comparing. The version travels in the record precisely so that this is detectable; it is not detectable by inspection of the digests.
+
+`1.3.0` is the third meaning change, and it is deliberately **not** folded into `1.2.0`. The rule is that the version moves exactly once per meaning change, so a version that skips one is a version that no longer means anything.
+
+**The delta's boundary is a genuine consequence of fixing a defect, and it is worth stating plainly**: a chain written under `1.2.0` may contain a delta that named the wrong type, or named none. Those records are not wrong about the *verdict* — the verdict was right — but they are wrong about the *content* of the difference, and they cannot be repaired after the fact. The fix makes the delta true from `1.3.0` onward; it does not rewrite history, and it must not pretend to.
 
 ## 8. Provenance of the pattern
 

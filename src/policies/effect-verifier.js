@@ -485,10 +485,12 @@ function digestValue(value) {
  * `types_total` re-hashes every state, so a digest written by this
  * version is not reproducible by a version without it - which makes the
  * field a VERSION BOUNDARY, not a cosmetic extra. The two claims are
- * different, and "no test fails" was read as "the digest is unchanged".
- * It is not: at 94f0b6ef, when this note was written, the mutation
- * failed no test at all, and the suite has since grown a test that pins
- * a digest value, so the mutation is caught there now.
+ * different, and "no test fails" was once read as "the digest is
+ * unchanged". It is not: the digest value changes on every state.
+ *
+ * Both halves are covered by a test - `removing types_total from the
+ * pre-image changes the digest VALUE` - so neither can drift back into
+ * a false claim.
  *
  * It is kept anyway, for two reasons that are about the record rather
  * than about collision-resistance.

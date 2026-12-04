@@ -580,6 +580,49 @@ test('the digest carries types_total, so a changed type COUNT is detected', () =
   assert.notStrictEqual(three.digest, two.digest);
 });
 
+test('types_total counts the SAMPLED types, so it is bounded by MAX_ITEMS', () => {
+  // ADR-084 §2.2's field table used to call `types_total` "unbounded".
+  // It is not: the type set is collected over the first `MAX_ITEMS`
+  // items only, so the count is bounded by the SAMPLE, not by the
+  // state. This test is the falsifiable control for that row.
+  //
+  // Two cases, both measured:
+  //
+  //   1000 items, 1000 distinct types  -> types_total = 512 (MAX_ITEMS)
+  //   600 items, first 512 all 'common',
+  //          last 88 distinct 'lateN'    -> types_total = 1
+  //
+  // The second case is the one that matters: the state holds 89
+  // distinct types, but the count says 1 - and `types_truncated` is
+  // FALSE, because the projection bound was not reached. A reader
+  // taking `types_total: 1` as "the state holds one type" is wrong,
+  // and the flag does not warn them.
+  //
+  // The MAX_ITEMS cap itself is `t_ddae3fc0`'s defect (fingerprint v2
+  // deletes it). This test pins the CURRENT behaviour so the ADR's
+  // description of it cannot silently become false again.
+  const many = Array.from({ length: 1000 }, (_, i) => ({ kind: `t${i}` }));
+  assert.strictEqual(fingerprint(many).types_total, MAX_ITEMS,
+    'the count must be bounded by the MAX_ITEMS sample, not by the state');
+
+  const late = [];
+  for (let i = 0; i < MAX_ITEMS; i += 1) late.push({ kind: 'common' });
+  for (let i = 0; i < 88; i += 1) late.push({ kind: `late${i}` });
+
+  const fp = fingerprint(late);
+  assert.strictEqual(fp.types_total, 1,
+    'the types beyond the sample window must not be counted');
+  assert.strictEqual(fp.types_truncated, false,
+    'the projection bound was not reached, so the flag stays false even ' +
+    'though the sample window was');
+
+  // The state really does hold 89 distinct types - the count is not
+  // measuring the state, it is measuring the sample.
+  const distinct = new Set(late.map((item) => item.kind));
+  assert.strictEqual(distinct.size, 89,
+    'the fixture must hold more distinct types than the count reports');
+});
+
 test('removing types_total from the pre-image changes the digest VALUE', () => {
   // The NEGATIVE CONTROL for the `digestOf` comment, which used to say
   // that removing `types_total` from the pre-image "changes no digest

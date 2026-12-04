@@ -524,6 +524,42 @@ test('two states with the same projection AND the same types_total still collide
     'the same state must still fingerprint identically');
 });
 
+test('the digest is computed over the FULL type set, not just types_total', () => {
+  // The stricter fixture, and the one that separates the FULL SET from
+  // the `types_total` COUNT.
+  //
+  // The previous fixture differed in `types_total` (100 vs 64), so
+  // `types_total` alone in the pre-image was enough to break the
+  // collision - which means it did NOT prove that the full type set
+  // reaches the digest. This fixture holds the type COUNT constant and
+  // varies only the types BEYOND the projection:
+  //
+  //   both sides: 100 items, 100 distinct types, the SAME 64 smallest
+  //   digests, and the SAME types_total (100) - but the remaining 36
+  //   types are different names.
+  //
+  // Only the full set can tell these apart. `types_total` is 100 on
+  // both sides and the projection is identical on both sides, so a
+  // digest computed over either of those alone collides.
+  const ordered = namesByDigestOrder(200);
+  const base = ordered.slice(0, MAX_TYPES);          // the shared projection
+  const extrasA = ordered.slice(MAX_TYPES, 100);      // 36 extras, side A
+  const extrasB = ordered.slice(100, 136);            // 36 different extras, side B
+
+  const a = fingerprint([...base, ...extrasA].map(kind => ({ kind })));
+  const b = fingerprint([...base, ...extrasB].map(kind => ({ kind })));
+
+  // The fixture must be a collision candidate for BOTH cheap fields.
+  assert.deepStrictEqual(a.types, b.types, 'the projection must be identical');
+  assert.strictEqual(a.types_total, b.types_total, 'the type count must be identical');
+  assert.strictEqual(a.types_truncated, b.types_truncated);
+  assert.strictEqual(a.count, b.count, 'the item count must be identical');
+  assert.strictEqual(a.magnitude, b.magnitude, 'the magnitude must be identical');
+
+  assert.notStrictEqual(a.digest, b.digest,
+    'only the FULL type set can tell these two states apart');
+});
+
 test('the digest carries types_total, so a changed type COUNT is detected', () => {
   // `types_total` is in the pre-image as well as the full set. This
   // asserts the field is load-bearing on its own: two states whose

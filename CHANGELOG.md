@@ -2,6 +2,27 @@
 
 All notable changes to AWARE Evolution are documented here.
 
+## [Unreleased] — README crypto-identity claim corrected to match the source
+
+**Kanban:** t_37e0df01
+
+### Fixed
+
+- **"Every agent gets a cryptographic identity it can't fake" was false.** The README claimed an unforgeable per-agent identity; the shipped code signs with `HS256` over a **single system-wide shared secret**. `HS256` is a symmetric MAC, so the signing key and the verification key are the same value: every verifier can also mint, and a leaked `secretKey` impersonates every agent rather than one. The `keyid` claim carries `String(agent.id)` — the agent's row id — which names the agent the token is about but is not backed by per-agent key material. A search of `src/` (excluding the vendored `src/ui/node_modules` bundle) for `generateKeyPair`, `createPublicKey`, `createPrivateKey`, `publicKey` and `*.pem` returns **zero** hits: AWARE has no asymmetric key material and no code path that could hold any. Signing and verification sites: `src/agents/identity-provider-v2.js:179-181` / `:211`, `src/agents/identity-provider.js:89-90` / `:111`, `src/api/middleware/auth.js:41`. The README now states positively what the code does — an HS256-signed token over a per-agent payload, verified against the system signing key — and states the gap in the same note.
+- **The same claim was published in the dashboard's constraint-tier table.** `src/ui/src/components/ConstraintEnforcementView.js` carried the identical "an identity it can't fake" wording for the T1 row. Corrected to match.
+- This is the same defect class as the `2.12.2` corrections (four false capability claims withdrawn from the published README), found by an independent audit of the identity path, and it is the one that touches the project's headline security property.
+
+### Added
+
+- **ADR-087 — Per-agent asymmetric identity.** Proposes the Phase 1 design (per-agent keypairs, private key held by the agent, public key published and resolved through `keyid`) and records the trigger conditions for a post-quantum path while they are still cheap to write down. It also corrects a premise this card was briefed with: `jsonwebtoken@9.0.3`'s `SUPPORTED_ALGS` is a closed enum (`node_modules/jsonwebtoken/sign.js:14-18`) with **no `EdDSA`** — so Ed25519 is not reachable through this library, which ADR-081 §5 assumes — and **no ML-DSA**. The post-quantum path is blocked in the *library*, not in Node: measured on this host (`node v26.13.0`, OpenSSL 4.1.0), `crypto.generateKeyPairSync('ml-dsa-44')` succeeds and `crypto.sign`/`crypto.verify` produce and check a 2420-byte ML-DSA signature, with a tampered message correctly rejected. Node has the primitives; `jsonwebtoken` does not expose them.
+- **A prior per-agent asymmetric implementation exists in `backend/`, and is not part of the product.** `backend/src/constraints/t0/crypto-id.ts` implements per-agent RSA-2048 keypairs with `createSign('RSA-SHA256')` against the agent's private key and `createVerify` against the public key — the design ADR-087 proposes. It is **not wired** (nothing in `src/` imports `backend/src/constraints`; the shipped tier enforcement is `src/policies/engine.js`), **not shipped** (`backend/` is absent from the `files` whitelist in `package.json` and from the `Dockerfile` runtime stage), and **not the shipped tier model** (it calls the constraint `T0-3` at tier `T0`, where the README places Crypto Identity at `T1`). The `docker-compose.yml` service named `aware-backend` runs the repo-root `npm start` (`src/api/index.js`), not `backend/`. Recorded in ADR-087 §1.1 so Phase 1 does not mistake it for shipped code.
+
+### Notes
+
+- Documentation only. No runtime behaviour changed, no wire format changed, no figure or coverage number changed.
+- **Not changed, deliberately:** the attestation cache key is a SHA-256 content hash (`src/agents/attestation-service.js:196`) — unkeyed, used for lookup, not a signature. The 23 SHA-256 call sites across `src/` are content addressing and cache keys; swapping them for SHA-3/SHAKE would break every stored digest and every pinned hash and buys nothing.
+- Per-agent asymmetric identity is **not implemented by this change**. It is a design change with its own ADR and deserves its own card.
+
 ## [Unreleased] — POST /v2/mandates (RiskMandate acceptance)
 
 **Kanban:** t_ae57240e

@@ -27,6 +27,8 @@ const {
   ToolObservationProxy
 } = require('../../../src/policies/tool-observation-proxy');
 
+const { MAX_TYPES } = require('../../../src/policies/effect-verifier');
+
 function capturingAuditLogger() {
   const decisions = [];
   const observations = [];
@@ -56,6 +58,39 @@ function registryWith(toolId) {
   return {
     getTool: async (id) => (id === toolId ? { id, enabled: true } : null)
   };
+}
+
+/**
+ * A pool of names whose DIGESTS sort in a known order.
+ *
+ * The type set holds DIGESTS of the discriminator values, not the names,
+ * so the 64 names that survive the projection are the 64 smallest
+ * DIGESTS. A name that sorts late by NAME may sort early by digest, so
+ * a fixture that picks names by name order does not get the projection
+ * it thinks it gets. This picks them by digest order instead, so the
+ * projection of both sides is genuinely identical.
+ */
+function namesByDigestOrder(count) {
+  const names = [];
+  for (let i = 0; names.length < count; i += 1) {
+    names.push(`kind-${String(i).padStart(5, '0')}`);
+  }
+  return names.sort((a, b) => {
+    const da = discriminatorDigest(a);
+    const db = discriminatorDigest(b);
+    return da < db ? -1 : da > db ? 1 : 0;
+  });
+}
+
+/**
+ * The digest of a discriminator value, the way `describeType` computes
+ * it. Duplicated here deliberately: the test must not reach into the
+ * module's internals to build its own fixture.
+ */
+function discriminatorDigest(value) {
+  return require('node:crypto').createHash('sha256')
+    .update(`discriminator:${value}`)
+    .digest('hex');
 }
 
 function buildProxy(config = {}) {
@@ -192,6 +227,117 @@ test('the chain record carries the DIFFERENCE, not just the verdict', async () =
     'the direction must say the change was unexpected');
 });
 
+test('the chain record carries the TRUNCATION flags, so a reader can tell a bounded type set from a changed one', async () => {
+  // The card's second half. The flags were computed by the verifier and
+  // then dropped on the floor: the record carried `delta` and
+  // `direction` and nothing else, so a forensic reader of the chain
+  // could not tell "the type set was bounded" from "the type set
+  // changed" - which is what the PR's own card claimed the flags were
+  // for.
+  //
+  // The fixture is the same one the verifier's own test uses: the type
+  // set is built from the DIGEST order of the discriminator values,
+  // because the type set holds digests rather than names, so a name
+  // that sorts late by NAME may sort early by digest.
+  const ordered = namesByDigestOrder(100);
+  const base = ordered.slice(0, MAX_TYPES);
+  const extras = ordered.slice(MAX_TYPES);
+
+  const many = [...base, ...extras].map(kind => ({ kind }));
+  const few = [];
+  for (const kind of base) few.push({ kind });
+  while (few.length < many.length) few.push({ kind: base[base.length - 1] });
+
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return n === 1 ? many : few; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+
+  assert.ok(record.action.parameters.types_total,
+    'the record must carry types_total');
+  assert.ok(record.action.parameters.types_truncated,
+    'the record must carry types_truncated');
+
+  assert.strictEqual(record.action.parameters.types_total.before, 100,
+    'the record must report the before side type count');
+  assert.strictEqual(record.action.parameters.types_total.after, MAX_TYPES,
+    'the record must report the after side\'s full type count');
+  assert.strictEqual(record.action.parameters.types_truncated.before, true,
+    'the record must say the before side was truncated');
+  assert.strictEqual(record.action.parameters.types_truncated.after, false,
+    'the record must say the after side was not truncated');
+
+  // And the verdict must not be UNCHANGED - the whole point of the
+  // flags is that the truncation was deciding the verdict.
+  assert.notStrictEqual(record.action.target, 'UNCHANGED',
+    'a type set that shrank must not be reported as unchanged');
+});
+
+test('the chain record carries the DELTA\'s counts and flags, so a bounded name list is checkable', async () => {
+  // Card t_ce074410. The delta's type difference is computed over the
+  // FULL type sets and the TRUTH is then projected for the record - so
+  // the named difference is bounded, and the record must say by how
+  // much.
+  //
+  // A reader who sees three named types and no count cannot tell
+  // whether those three are the whole difference or the 64 smallest of
+  // a larger one. A bounded name list that does not say it is bounded
+  // is a claim the reader cannot check - and this is a TAMPER-EVIDENT
+  // CHAIN, where a reader is told a specific structural fact.
+  //
+  // The fixture is built in DIGEST order, because the type set holds
+  // digests of the discriminator values rather than the names.
+  const ordered = namesByDigestOrder(300);
+  const base = ordered.slice(0, 40);
+  // 120 types beyond the base: the difference is larger than the
+  // 64-name projection of the difference itself.
+  const extras = ordered.slice(40, 160);
+
+  const before = base.map(kind => ({ kind }));
+  const after = [...before, ...extras.map(kind => ({ kind }))];
+
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return n === 1 ? before : after; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+
+  const delta = record.action.parameters.delta;
+  assert.strictEqual(delta.types_added_count, 120,
+    'the record must carry the TRUE count of the difference');
+  assert.strictEqual(delta.types_added.length, MAX_TYPES,
+    'the named difference is still bounded');
+  assert.strictEqual(delta.types_added_truncated, true,
+    'the record must say the named difference is a projection');
+  assert.strictEqual(delta.types_removed_count, 0);
+  assert.strictEqual(delta.types_removed_truncated, false);
+});
+
 test('the chain record reports the CALL outcome, not a constant', async () => {
   // outcome.success is read as a fact about the CALL by the CEF and
   // CSV exports. A tool that reports failure by RETURNING
@@ -219,10 +365,88 @@ test('the chain record reports the CALL outcome, not a constant', async () => {
     'the record must carry the call error');
 });
 
+test('the chain records the proxy own NO_EXECUTOR_CONFIGURED as a failure', async () => {
+  // The proxy's own defaultExecutor returns
+  // { error: 'NO_EXECUTOR_CONFIGURED', toolId } - the tool did not run
+  // AT ALL. The chain must not record that as a success.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ error: 'NO_EXECUTOR_CONFIGURED', toolId: 'write_report' })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+  assert.strictEqual(record.outcome.success, false,
+    'a call that never ran must not be recorded as a success');
+  assert.match(record.outcome.errorMessage, /NO_EXECUTOR_CONFIGURED/);
+});
+
+test('the chain records the coordinator own ok:false convention as a failure', async () => {
+  // src/coordinator/http-server.js returns
+  // { ok: false, error: { type, message } } on failure.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ ok: false, error: { type: 'upstream_error', message: 'the model API failed' } })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record);
+  assert.strictEqual(record.outcome.success, false,
+    "the coordinator's own failure convention must be detected");
+  assert.match(record.outcome.errorMessage, /the model API failed/);
+});
+
+test('an UNRECOGNISED result shape is unknown, not a success', async () => {
+  // The honest answer for a shape this repo does not define. The CEF
+  // and CSV exports read outcome.success as a fact about the call, so
+  // an unrecognised shape must not be reported as one.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ somethingElse: 42 })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record);
+  assert.strictEqual(record.outcome.outcome, 'unknown',
+    'an unrecognised shape must be unknown');
+  assert.notStrictEqual(record.outcome.success, true,
+    'an unrecognised shape must not assert success');
+});
+
 test('the verification is written as its own decision record', async () => {
   const { proxy, auditLogger } = buildProxy({
     toolRegistry: registryWith('write_report'),
-    toolExecutor: async () => 'ok'
+    toolExecutor: async () => ({ success: true })
   });
 
   let n = 0;

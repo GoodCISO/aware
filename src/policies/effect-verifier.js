@@ -86,22 +86,86 @@ const MAX_TYPES = 64;
  * The version of this module, recorded in every verification it
  * produces. A verifier that changes its meaning must change its
  * version, or old evidence becomes unreadable.
+ *
+ * 1.3.0 - the DELTA's type difference is now the difference of the FULL
+ * type sets, projected onto its own 64 smallest names, and it carries
+ * the difference's TRUE COUNTS (`types_added_count` /
+ * `types_removed_count`) and truncation flags alongside the projected
+ * names. Under 1.2.0 the difference was computed over the 64 smallest
+ * names of the UNION of the two type sets, so a real addition or
+ * removal beyond that union projection was not reported AT ALL: the
+ * delta said "a type changed" and named the wrong one, or named none.
+ * The DIGEST's meaning did not change in 1.3.0 - it still hashes the
+ * full type set and `types_total` - so digests ARE comparable across the
+ * 1.2.0 / 1.3.0 boundary, but the DELTA's are not: a reader comparing
+ * `types_added` across the boundary is comparing two different things.
+ *
+ * 1.2.0 - the digest's pre-image now carries the FULL type set and
+ * `types_total`, not the bounded 64-name projection. A digest written by
+ * 1.1.0 and one written by 1.2.0 are NOT comparable across the
+ * boundary: the same state hashes differently under the two. The
+ * version is the only thing in the record that says so.
+ *
+ * 1.1.0 - the type set holds digests of discriminator values, and the
+ * truncation is "the 64 lexicographically smallest names".
+ *
+ * 1.0.0 - the original meaning.
  */
-const VERIFIER_VERSION = '1.0.0';
+const VERIFIER_VERSION = '1.3.0';
 
 /**
  * The outcomes a verification can produce.
  *
  * `UNCHANGED` and `CHANGED_AS_EXPECTED` are the two that mean the
- * operation behaved. `CHANGED_UNEXPECTEDLY` is the finding. `NOT_APPLICABLE`
+ * operation behaved. `CHANGED_UNEXPECTEDLY` and
+ * `EXPECTED_CHANGE_DID_NOT_HAPPEN` are the findings. `NOT_APPLICABLE`
  * is the honest answer when there was nothing to compare.
  */
 const VerificationOutcome = {
   UNCHANGED: 'UNCHANGED',
   CHANGED_AS_EXPECTED: 'CHANGED_AS_EXPECTED',
   CHANGED_UNEXPECTEDLY: 'CHANGED_UNEXPECTEDLY',
+  // The caller expected a change and the state did not change. This is
+  // DISTINCT from CHANGED_UNEXPECTEDLY: nothing changed, so reporting
+  // "changed" would contradict the delta that travels in the same
+  // record. It is the freecad-mcp "wrong boolean" shape - a tool that
+  // reported success and did not do the thing.
+  EXPECTED_CHANGE_DID_NOT_HAPPEN: 'EXPECTED_CHANGE_DID_NOT_HAPPEN',
   NOT_APPLICABLE: 'NOT_APPLICABLE'
 };
+
+/**
+ * Which outcomes are findings.
+ *
+ * Every outcome in `VerificationOutcome` is classified here EXPLICITLY.
+ * A classification table, rather than a comparison against one
+ * hard-coded outcome, because the one-outcome comparison is exactly
+ * what lost an alert: when `EXPECTED_CHANGE_DID_NOT_HAPPEN` was added,
+ * `isFinding` kept testing for `CHANGED_UNEXPECTEDLY` alone, and the
+ * "the tool reported success and did not do the thing" case produced
+ * no finding at all.
+ *
+ * An outcome that is NOT in this table - one this version of the module
+ * does not know - is treated as a FINDING. A record whose meaning has
+ * changed underneath the reader is worth looking at, and a silently
+ * LOST alert is worse than an eager one.
+ */
+const FINDING_OUTCOMES = new Map([
+  // The state did not change and nobody asked it to. The operation
+  // behaved.
+  [VerificationOutcome.UNCHANGED, false],
+  // The state changed the way the caller wanted it to. The operation
+  // behaved.
+  [VerificationOutcome.CHANGED_AS_EXPECTED, false],
+  // The state changed and nobody expected it to. The finding.
+  [VerificationOutcome.CHANGED_UNEXPECTEDLY, true],
+  // The caller expected a change and nothing changed - the tool
+  // reported success and did not do the thing. The finding.
+  [VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN, true],
+  // Nothing was compared, so nothing was found. NOT a finding: an
+  // absent observation is not an observation of a defect.
+  [VerificationOutcome.NOT_APPLICABLE, false]
+]);
 
 /**
  * The direction a change moved in, relative to what the caller expected.
@@ -137,6 +201,31 @@ const ChangeDirection = {
  * @returns {Object} A bounded, comparable summary.
  */
 function fingerprint(state) {
+  return fingerprintWithTypes(state).summary;
+}
+
+/**
+ * The fingerprint, and the FULL sorted type set it was built from.
+ *
+ * The full set is returned alongside the summary rather than being
+ * carried on the summary itself, for two reasons.
+ *
+ * First, the summary is BOUNDED - it is what travels in the audit
+ * record, and it must not grow with the state. The full type set can
+ * hold one name per distinct type, so it belongs beside the summary,
+ * not inside it.
+ *
+ * Second, the DELTA needs it. The delta is a COMPARISON of two type
+ * sets, and a comparison computed over a projection is not the
+ * comparison of the true sets - see `diffTypeSets`. Carrying the full
+ * set out-of-band is what lets the difference be computed over the
+ * truth while the record stays bounded.
+ *
+ * @param {*} state - The state to summarise.
+ * @returns {Object} `{ summary, allTypes }` - the bounded summary and
+ *   the full sorted type set.
+ */
+function fingerprintWithTypes(state) {
   const items = Array.isArray(state) ? state : (state === null || state === undefined ? [] : [state]);
 
   let magnitude = 0;
@@ -161,15 +250,104 @@ function fingerprint(state) {
     magnitude += numericMagnitude(item);
   }
 
+  // The FULL sorted type set, and the bounded projection of it.
+  //
+  // Both are carried because they answer different questions. The
+  // projection is what the RECORD carries, so the written evidence does
+  // not grow with the state. The full set is what the DIGEST is
+  // computed over, because a digest computed over the projection lets
+  // the truncation decide what "unchanged" means - two states whose
+  // 64-name projections are identical but whose type sets differ would
+  // hash the same and be reported as UNCHANGED.
+  //
+  // The full set is ALSO what the DELTA's type-set difference is
+  // computed over. Differencing two independently truncated projections
+  // is not the difference of the true sets - each side would keep its
+  // own MAX_TYPES smallest names, so a type still present in the after
+  // state could be dropped from the after projection and reported as
+  // REMOVED. Differencing a SHARED projection of the two sides' union
+  // has the mirror defect: a real addition or removal beyond that
+  // union's 64 names is not reported at all. `diffTypeSets` is the
+  // shape that has neither defect.
+  const allTypes = Array.from(types).sort();
   const summary = {
     count: items.length,
     magnitude: round(magnitude),
     // Sorted, THEN truncated - so the cap is deterministic.
-    types: Array.from(types).sort().slice(0, MAX_TYPES)
+    types: allTypes.slice(0, MAX_TYPES),
+    // The full set's size, and whether the projection dropped anything.
+    // A reader of the record can tell "the type set is bounded" from
+    // "the type set changed".
+    types_total: allTypes.length,
+    types_truncated: allTypes.length > MAX_TYPES
   };
 
-  summary.digest = digestOf(summary);
-  return summary;
+  summary.digest = digestOf(summary, allTypes);
+  return { summary, allTypes };
+}
+
+/**
+ * The type names present in `a` and not in `b`, over the FULL sets.
+ *
+ * `a` and `b` are the COMPLETE sorted type sets of the two states -
+ * not their 64-name projections.
+ *
+ * WHY THE FULL SETS, AND NOT A PROJECTION OF THE UNION
+ *
+ * The delta is what travels in the chain record, so a reader of a
+ * tamper-evident chain is told a SPECIFIC structural fact about it.
+ * That fact has to be true.
+ *
+ * Differencing the two sides' own projections is wrong in the way
+ * `t_12eabdad` measured: each side kept its own 64 smallest names, so
+ * a type still present in the after state could be dropped from the
+ * after projection and reported as REMOVED - a removal that did not
+ * happen.
+ *
+ * Differencing a SHARED projection - the 64 smallest names of the
+ * UNION of the two sets - fixes that, and introduces the mirror
+ * defect: a type whose name sorts beyond the union's 64 names is
+ * absent from the projection, so it can NEVER appear in the
+ * difference. Measured at the 1.2.0 head: a real addition at digest
+ * rank 201 was reported as NOTHING AT ALL (`types_added` empty), and a
+ * real removal at the same rank was likewise absent. The delta said
+ * "a type changed" and named the wrong one, or named none.
+ *
+ * A projection can only ever hide a difference that falls outside it,
+ * so the projection cannot be applied to the DIFFERENCE'S INPUTS. The
+ * difference is computed over the truth, and the TRUTH is then
+ * projected for the record.
+ *
+ * WHAT THE RECORD CARRIES
+ *
+ * The difference is projected onto ITS OWN 64 smallest names - the
+ * same "64 lexicographically smallest" rule the fingerprint's
+ * projection uses - so the record stays bounded. Because `a` and `b`
+ * are sorted, the projected difference is a PREFIX of the true sorted
+ * difference: a reader can tell exactly which names were dropped.
+ *
+ * The projection is not allowed to be SILENT. The true COUNTS of the
+ * difference travel beside the names
+ * (`types_added_count` / `types_removed_count`), and the truncation
+ * flags travel with them, so a reader knows whether the named
+ * difference is the whole difference or a projection of it. A bounded
+ * name list that does not say it is bounded is a claim the reader
+ * cannot check.
+ *
+ * @param {string[]} a - The full sorted type set of the first state.
+ * @param {string[]} b - The full sorted type set of the second state.
+ * @returns {Object} `{ names, count, truncated }` - the projected
+ *   names, the TRUE count of the difference, and whether the names are
+ *   a projection.
+ */
+function diffTypeSets(a, b) {
+  const inB = new Set(b);
+  const difference = a.filter(t => !inB.has(t));
+  return {
+    names: difference.slice(0, MAX_TYPES),
+    count: difference.length,
+    truncated: difference.length > MAX_TYPES
+  };
 }
 
 /**
@@ -284,12 +462,54 @@ function digestValue(value) {
 
 /**
  * A digest over a fingerprint's comparable fields.
+ *
+ * The pre-image carries the FULL sorted type set, not the bounded
+ * projection.
+ *
+ * This is load-bearing, not a detail. If the digest were computed over
+ * the projection, the projection would decide what "unchanged" means: two
+ * states whose 64-name projections are identical but whose type sets
+ * differ - one holding 100 distinct types, the other 64 - would hash
+ * identically, and `verifyEffect` would report UNCHANGED for a state
+ * whose type set measurably changed. The truncation would be the
+ * detector, and a bounded projection silently stands in for the thing it
+ * projects.
+ *
+ * `types_total` is in the pre-image as well. It is REDUNDANT with the
+ * full set - the count of distinct types is determined by the set - and
+ * the mutation test says so: removing it from the pre-image changes no
+ * digest and fails no test. It is kept anyway, for two reasons that are
+ * about the record rather than about collision-resistance.
+ *
+ * First, it is the field a reader checks by eye. A pre-image that
+ * carries `types_total` says what it is over without arithmetic.
+ *
+ * Second, and more importantly, it is the field the RECORD's meaning
+ * rests on: `types_truncated` is derived from it, and the record's
+ * claim "this type set was bounded" is only meaningful if the count
+ * that bounds it is part of what is hashed. A future reader comparing
+ * a `types_total` in one record against a digest computed from another
+ * is comparing like with like because the count is in the pre-image.
+ *
+ * The load-bearing field is the full set. `types_total` on its own
+ * would NOT have fixed the defect: a mutation that keeps `types_total`
+ * in the pre-image but restores the projection still collides, and the
+ * covering test catches it.
+ *
+ * The digest is still a fixed-size hash, so the RECORD stays bounded:
+ * `allTypes` is the full set, but it never reaches the record - only the
+ * digest of it does.
+ *
+ * @param {Object} summary - The fingerprint summary.
+ * @param {string[]} [allTypes] - The full sorted type set.
+ * @returns {string} The SHA-256 hex digest.
  */
-function digestOf(summary) {
+function digestOf(summary, allTypes) {
   const canonical = JSON.stringify({
     count: summary.count,
     magnitude: summary.magnitude,
-    types: summary.types
+    types: allTypes || summary.types,
+    types_total: summary.types_total
   });
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
@@ -353,7 +573,15 @@ function verifyEffect(options) {
         count: 0,
         magnitude: 0,
         types_added: [],
-        types_removed: []
+        types_removed: [],
+        // The counts and flags are present even when nothing was
+        // compared, so the delta's SHAPE does not depend on whether a
+        // comparison happened. A reader (and a consumer) must not have
+        // to know which case it is in to read the record.
+        types_added_count: 0,
+        types_removed_count: 0,
+        types_added_truncated: false,
+        types_removed_truncated: false
       },
       toolId: toolId || null,
       agentId: agentId || null,
@@ -361,8 +589,12 @@ function verifyEffect(options) {
     };
   }
 
-  const beforeFp = fingerprint(before);
-  const afterFp = fingerprint(after);
+  // The FULL type sets are kept beside the summaries, because the
+  // delta's type difference is computed over them - see `diffTypeSets`.
+  const beforeFull = fingerprintWithTypes(before);
+  const afterFull = fingerprintWithTypes(after);
+  const beforeFp = beforeFull.summary;
+  const afterFp = afterFull.summary;
 
   const unchanged = beforeFp.digest === afterFp.digest;
 
@@ -388,9 +620,14 @@ function verifyEffect(options) {
       // and did not do the thing. It must be a finding, not an
       // UNCHANGED - which is indistinguishable from a correctly
       // idempotent call.
+      //
+      // The outcome says "the expected change did not happen", NOT
+      // "changed unexpectedly". Nothing changed, and the delta that
+      // travels in the same record says so; reporting "changed" would
+      // contradict it.
       outcome = matched
         ? VerificationOutcome.UNCHANGED
-        : VerificationOutcome.CHANGED_UNEXPECTEDLY;
+        : VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN;
       direction = matched ? ChangeDirection.NONE : ChangeDirection.UNEXPECTED;
     } else {
       outcome = matched
@@ -404,6 +641,10 @@ function verifyEffect(options) {
     direction = ChangeDirection.UNEXPECTED;
   }
 
+  // The type-set difference, computed over the FULL type sets.
+  const added = diffTypeSets(afterFull.allTypes, beforeFull.allTypes);
+  const removed = diffTypeSets(beforeFull.allTypes, afterFull.allTypes);
+
   return {
     verifier_version: VERIFIER_VERSION,
     outcome,
@@ -414,8 +655,44 @@ function verifyEffect(options) {
     delta: {
       count: afterFp.count - beforeFp.count,
       magnitude: round(afterFp.magnitude - beforeFp.magnitude),
-      types_added: afterFp.types.filter(t => !beforeFp.types.includes(t)),
-      types_removed: beforeFp.types.filter(t => !afterFp.types.includes(t))
+      // The set difference is computed over the FULL type sets - the
+      // difference of the true sets, not of two projections of them.
+      //
+      // Differencing two INDEPENDENTLY truncated projections is not the
+      // difference of the true sets. Each side kept its own 64 smallest
+      // names, so a type still present in the after state could be
+      // dropped from the after projection and reported as REMOVED -
+      // and the record asserted a removal that did not happen.
+      //
+      // Differencing a SHARED projection - the 64 smallest names of the
+      // UNION - fixed that and introduced the mirror defect: a real
+      // addition or removal beyond that union's 64 names was absent
+      // from the projection, so it was not reported AT ALL. The delta
+      // said "a type changed" and named the wrong one, or named none.
+      // A projection can only hide a difference that falls outside it,
+      // so it cannot be applied to the difference's INPUTS.
+      //
+      // A chain that asserts a false removal, or that names the wrong
+      // type, is stronger evidence of a falsehood, not less - and the
+      // delta travels in the record.
+      //
+      // The NAMES are bounded - the difference is projected onto its own
+      // 64 smallest names - and the projection is NOT allowed to be
+      // silent. The TRUE COUNT of the difference and whether the names
+      // are truncated travel beside them, so a reader can tell "these
+      // are all the types that changed" from "these are the 64 smallest
+      // of the types that changed".
+      types_added: added.names,
+      types_removed: removed.names,
+      // The TRUE counts of the differences, over the full type sets.
+      // These are the fields that make the bounded name lists
+      // checkable: a reader who sees `types_added_count: 201` and three
+      // names knows the names are a projection.
+      types_added_count: added.count,
+      types_removed_count: removed.count,
+      // Whether each named difference is a projection of a larger one.
+      types_added_truncated: added.truncated,
+      types_removed_truncated: removed.truncated
     },
     toolId: toolId || null,
     agentId: agentId || null,
@@ -432,10 +709,33 @@ function verifyEffect(options) {
  * A caller that wants to alert on this should use this predicate, not
  * compare the outcome string directly, so that a future outcome does
  * not silently stop being alerted on.
+ *
+ * The classification lives in `FINDING_OUTCOMES`, where every outcome
+ * is listed EXPLICITLY. Comparing against one hard-coded outcome is
+ * what lost this alert the first time: the
+ * `EXPECTED_CHANGE_DID_NOT_HAPPEN` outcome was added, the outcome
+ * changed, and the predicate kept answering "not a finding" for the
+ * one case that most needed an alert.
+ *
+ * An outcome this module does not know is treated as a FINDING. A
+ * silently lost alert is worse than an eager one.
+ *
+ * @param {Object} [verification] - A verification record.
+ * @returns {boolean} Whether the verification is a finding.
  */
 function isFinding(verification) {
   if (!verification) return false;
-  return verification.outcome === VerificationOutcome.CHANGED_UNEXPECTEDLY;
+  // A record with no outcome at all carries no finding: there is
+  // nothing to classify, and "nothing was observed" is not an
+  // observation of a defect.
+  if (!verification.outcome) return false;
+  const classified = FINDING_OUTCOMES.get(verification.outcome);
+  if (classified === undefined) {
+    // An outcome this version of the module does not know. Treat it as
+    // a finding rather than losing the alert.
+    return true;
+  }
+  return classified;
 }
 
 module.exports = {
@@ -444,6 +744,7 @@ module.exports = {
   VERIFIER_VERSION,
   VerificationOutcome,
   ChangeDirection,
+  FINDING_OUTCOMES,
   fingerprint,
   verifyEffect,
   isFinding

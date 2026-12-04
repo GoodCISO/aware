@@ -353,12 +353,20 @@ test('the verifier version was bumped when its meaning changed', () => {
   // truncation semantics changed. A verifier that changes its meaning
   // must change its version, or old evidence becomes unreadable.
   //
-  // 1.2.0 is the SECOND meaning change: the digest's pre-image now
-  // carries the FULL type set and `types_total`, not the bounded
-  // 64-name projection. A digest written by 1.1.0 and one written by
-  // 1.2.0 are not comparable across the boundary, and the version is
-  // the only thing in the record that says so.
-  assert.strictEqual(verifier.VERIFIER_VERSION, '1.2.0',
+  // 1.3.0 is the THIRD meaning change: the DELTA's type difference is
+  // now the difference of the FULL type sets, projected onto its own
+  // 64 smallest names, with the difference's true counts and
+  // truncation flags beside them. Under 1.2.0 the difference was
+  // computed over the 64 smallest names of the UNION of the two sets,
+  // so a real addition or removal beyond that union projection was not
+  // reported at all.
+  //
+  // The DIGEST's meaning did NOT change in 1.3.0 - it still hashes the
+  // full type set and `types_total` - so digests ARE comparable across
+  // the 1.2.0 / 1.3.0 boundary. The DELTA's are not: a reader
+  // comparing `types_added` across the boundary is comparing two
+  // different things.
+  assert.strictEqual(verifier.VERIFIER_VERSION, '1.3.0',
     'the verifier version must record the change in meaning');
 });
 
@@ -757,3 +765,251 @@ test('isFinding of nothing is false', () => {
   assert.strictEqual(isFinding({}), false,
     'a record with no outcome carries no finding');
 });
+
+// ---------------------------------------------------------------------------
+// The delta must report WHICH type changed, not merely THAT one did
+//
+// The defect (card t_ce074410): the delta's type difference was computed
+// over the 64 smallest names of the UNION of the two type sets. A type
+// whose name sorts beyond that union projection was ABSENT from the
+// projection, so it could never appear in the difference. Measured at
+// the 1.2.0 head:
+//
+//   a real ADDITION at digest rank 201 -> types_added was EMPTY
+//   a real REMOVAL at digest rank 201 -> types_removed was EMPTY
+//
+// The verdict (CHANGED_UNEXPECTEDLY) was right; the CONTENT of the
+// delta was wrong, and the delta is what travels in the chain record.
+// A forensic reader of a tamper-evident chain was told a specific
+// structural fact, and it was false.
+//
+// The fix: the difference is computed over the FULL type sets, and the
+// TRUTH is then projected for the record - with the true count and a
+// truncation flag beside the names, so the projection is not silent.
+//
+// FIXTURE DISCIPLINE (learned the hard way on t_755cec24): the type
+// set holds DIGESTS of the discriminator values, not the names. The 64
+// names that survive a projection are the 64 smallest DIGESTS. A
+// fixture that picks names by NAME order does not get the projection it
+// thinks it gets. Every fixture below is built in DIGEST order, and
+// each asserts the projection-equality it depends on INSIDE the test,
+// so the test cannot silently stop testing what it claims to.
+// ---------------------------------------------------------------------------
+
+/**
+ * The type name the module records for a discriminator value: `t:` plus
+ * the digest. Duplicated deliberately - the test must not reach into
+ * the module's internals to build its own expectation.
+ */
+function recordedTypeName(kind) {
+  return `t:${discriminatorDigest(kind)}`;
+}
+
+/**
+ * A base state of `count` distinct types, chosen by DIGEST order, plus
+ * the type at digest rank `rank`.
+ *
+ * The base is the `count` SMALLEST digests, so the base is exactly
+ * what the 64-name projection keeps - and the extra type at a higher
+ * rank is exactly what it drops.
+ *
+ * `count` must be MAX_TYPES for the "beyond" type to be outside the
+ * projection. With fewer base types the projection is not yet full,
+ * so the extra type still fits inside it and the fixture does not
+ * exercise the defect. The tests assert that property inside
+ * themselves rather than trusting the count.
+ */
+function baseAndBeyond(count, rank, poolSize = 300) {
+  const ordered = namesByDigestOrder(poolSize);
+  const base = ordered.slice(0, count);
+  const beyond = ordered[rank];
+  return { base, beyond, ordered };
+}
+
+test('a real ADDITION beyond the projection IS reported', () => {
+  // THE COVERING TEST for the addition half of the defect.
+  //
+  // The extra type sits at digest rank 201 - far outside the 64-name
+  // projection of the union - so under the shared-union projection it
+  // could not appear in the difference at all.
+  const { base, beyond } = baseAndBeyond(MAX_TYPES, 200);
+  const before = base.map(kind => ({ kind }));
+  const after = [...before, { kind: beyond }];
+
+  // The fixture must really be outside the projection, or the test is
+  // not testing what it claims to.
+  const projected = fingerprint(after).types;
+  assert.strictEqual(projected.length, MAX_TYPES,
+    'the after side\'s projection must be full');
+  assert.ok(!projected.includes(recordedTypeName(beyond)),
+    'the added type must be OUTSIDE the projection - otherwise this fixture is not the defect');
+
+  const v = verifyEffect({ before, after });
+
+  assert.strictEqual(v.outcome, VerificationOutcome.CHANGED_UNEXPECTEDLY);
+  assert.ok(v.delta.types_added.includes(recordedTypeName(beyond)),
+    'a real addition beyond the projection MUST be reported');
+  assert.strictEqual(v.delta.types_removed.length, 0,
+    'no type may be reported as removed while it is still present');
+  assert.strictEqual(v.delta.types_added_count, 1,
+    'the true count of the difference must be 1');
+});
+
+test('a real REMOVAL beyond the projection IS reported', () => {
+  // The mirror half of the covering test. Under the shared-union
+  // projection the removed type was outside the projection, so the
+  // removal was reported as NOTHING - and the delta said "a type
+  // changed" without saying which, or said nothing at all.
+  const { base, beyond } = baseAndBeyond(MAX_TYPES, 200);
+  const before = [...base, beyond].map(kind => ({ kind }));
+  const after = base.map(kind => ({ kind }));
+
+  const projected = fingerprint(before).types;
+  assert.ok(!projected.includes(recordedTypeName(beyond)),
+    'the removed type must be OUTSIDE the projection - otherwise this fixture is not the defect');
+
+  const v = verifyEffect({ before, after });
+
+  assert.strictEqual(v.outcome, VerificationOutcome.CHANGED_UNEXPECTEDLY);
+  assert.ok(v.delta.types_removed.includes(recordedTypeName(beyond)),
+    'a real removal beyond the projection MUST be reported');
+  assert.strictEqual(v.delta.types_added.length, 0,
+    'no type may be reported as added that was always present');
+  assert.strictEqual(v.delta.types_removed_count, 1,
+    'the true count of the difference must be 1');
+});
+
+test('the difference is computed over the FULL type sets, not a projection', () => {
+  // The STRUCTURAL property, asserted directly rather than through one
+  // fixture: the difference must be the difference of the true sets.
+  //
+  // Sweeping the extra type across a range of digest ranks and
+  // asserting the difference at EVERY rank is what distinguishes this
+  // from a test that passes by luck at one rank. Measured at the 1.2.0
+  // head, the addition was missed at every rank from 64 upward.
+  const { ordered } = baseAndBeyond(60, 200);
+  const base = ordered.slice(0, MAX_TYPES).map(kind => ({ kind }));
+
+  for (let rank = MAX_TYPES; rank < 140; rank += 1) {
+    const beyond = ordered[rank];
+    const after = [...base, { kind: beyond }];
+
+    const v = verifyEffect({ before: base, after });
+    assert.ok(v.delta.types_added.includes(recordedTypeName(beyond)),
+      `the addition at digest rank ${rank} must be reported`);
+    assert.strictEqual(v.delta.types_removed.length, 0,
+      `no false removal at digest rank ${rank}`);
+  }
+});
+
+test('the delta carries the TRUE count of the difference, not the projected length', () => {
+  // The count is what makes the bounded name list CHECKABLE. A reader
+  // who sees 64 names and a count of 200 knows the names are a
+  // projection; a reader who sees 64 names and no count cannot tell.
+  const ordered = namesByDigestOrder(300);
+  const base = ordered.slice(0, 40).map(kind => ({ kind }));
+  // 120 new types, all beyond the 64-name projection of the difference.
+  const extras = ordered.slice(40, 160);
+  const after = [...base, ...extras.map(kind => ({ kind }))];
+
+  const v = verifyEffect({ before: base, after });
+
+  assert.strictEqual(v.delta.types_added_count, 120,
+    'the true count of the additions must be reported');
+  assert.strictEqual(v.delta.types_added.length, MAX_TYPES,
+    'the NAMES are still bounded');
+  assert.strictEqual(v.delta.types_added_truncated, true,
+    'a projection of a larger difference must SAY it is a projection');
+  // And the projected names are the smallest of the true difference -
+  // the same "64 lexicographically smallest" rule the fingerprint uses.
+  const expected = extras
+    .map(kind => recordedTypeName(kind))
+    .sort()
+    .slice(0, MAX_TYPES);
+  assert.deepStrictEqual(v.delta.types_added, expected,
+    'the projected difference must be the 64 smallest names of the true difference');
+});
+
+test('a difference that fits entirely within the bound is not flagged as truncated', () => {
+  // The NEGATIVE half of the flag's contract: a difference of 3 is not
+  // a projection of a larger one, and must not be reported as one. A
+  // flag that is always `true` is as useless as no flag.
+  const v = verifyEffect({
+    before: [{ kind: 'solid' }, { kind: 'shell' }],
+    after: [{ kind: 'solid' }, { kind: 'shell' }, { kind: 'plate' }]
+  });
+
+  assert.strictEqual(v.delta.types_added_count, 1);
+  assert.strictEqual(v.delta.types_added.length, 1);
+  assert.strictEqual(v.delta.types_added_truncated, false);
+  assert.strictEqual(v.delta.types_removed_count, 0);
+  assert.strictEqual(v.delta.types_removed_truncated, false);
+});
+
+test('the counts and flags are present even when nothing was compared', () => {
+  // The delta's SHAPE must not depend on whether a comparison happened.
+  // A consumer (or a reader) must not have to know which case it is in
+  // to read the record.
+  const v = verifyEffect({ before: undefined, after: undefined });
+  assert.strictEqual(v.outcome, VerificationOutcome.NOT_APPLICABLE);
+  assert.strictEqual(v.delta.types_added_count, 0);
+  assert.strictEqual(v.delta.types_removed_count, 0);
+  assert.strictEqual(v.delta.types_added_truncated, false);
+  assert.strictEqual(v.delta.types_removed_truncated, false);
+});
+
+test('the delta still reports NO removal for a type that is still present', () => {
+  // The control the fix must not break - the t_12eabdad class. A type
+  // still present in the after state must never be reported as
+  // REMOVED, however the difference is computed.
+  const { base, beyond } = baseAndBeyond(60, 200);
+  const before = base.map(kind => ({ kind }));
+  const after = [...before, { kind: beyond }];
+
+  const v = verifyEffect({ before, after });
+  const stillPresent = before.map(o => recordedTypeName(o.kind));
+  const falseRemovals = v.delta.types_removed.filter(t => stillPresent.includes(t));
+  assert.deepStrictEqual(falseRemovals, [],
+    'a type that is still present must never be reported as removed');
+});
+
+test('the delta still reports a removal that really happened', () => {
+  // The other control: the fix must not suppress genuine removals.
+  const v = verifyEffect({
+    before: [{ kind: 'solid' }, { kind: 'shell' }],
+    after: [{ kind: 'solid' }]
+  });
+  assert.strictEqual(v.delta.types_removed.length, 1,
+    'a type that really is gone must be reported as removed');
+  assert.strictEqual(v.delta.types_removed_count, 1);
+  assert.ok(v.delta.types_removed.includes(recordedTypeName('shell')));
+});
+
+test('the difference names are digests, not discriminator values', () => {
+  // The no-content property must survive the fix: the delta names a
+  // type by its DIGEST, so it still carries no content into the audit
+  // trail.
+  const secret = 'CUSTOMER-SECRET-VALUE-12345';
+  const v = verifyEffect({
+    before: [{ kind: 'solid' }],
+    after: [{ kind: 'solid' }, { type: secret }]
+  });
+  assert.ok(v.delta.types_added.length > 0,
+    'the addition must be reported');
+  assert.ok(!JSON.stringify(v.delta).includes(secret),
+    'the delta must not carry the discriminator value');
+});
+
+test('the digest is UNCHANGED by the delta fix', () => {
+  // The delta's meaning changed in 1.3.0; the DIGEST's did not. The
+  // digest still hashes the full type set and `types_total`, so a
+  // digest written under 1.2.0 and one written under 1.3.0 ARE
+  // comparable. This asserts the fix did not accidentally change what
+  // the digest means - which would have made the version bump
+  // dishonest in the other direction.
+  const state = [{ kind: 'solid', volume: 12.5 }, { kind: 'shell', volume: 3.25 }];
+  assert.strictEqual(fingerprint(state).digest,
+    'b78cc26145f31723cd127d6f43ea9fcf6c39fd624aad9fafdf9c791919138b4a',
+    'the digest of a given state must be the same as it was at 1.2.0');
+});
+

@@ -87,6 +87,19 @@ const MAX_TYPES = 64;
  * produces. A verifier that changes its meaning must change its
  * version, or old evidence becomes unreadable.
  *
+ * 1.3.0 - the DELTA's type difference is now the difference of the FULL
+ * type sets, projected onto its own 64 smallest names, and it carries
+ * the difference's TRUE COUNTS (`types_added_count` /
+ * `types_removed_count`) and truncation flags alongside the projected
+ * names. Under 1.2.0 the difference was computed over the 64 smallest
+ * names of the UNION of the two type sets, so a real addition or
+ * removal beyond that union projection was not reported AT ALL: the
+ * delta said "a type changed" and named the wrong one, or named none.
+ * The DIGEST's meaning did not change in 1.3.0 - it still hashes the
+ * full type set and `types_total` - so digests ARE comparable across the
+ * 1.2.0 / 1.3.0 boundary, but the DELTA's are not: a reader comparing
+ * `types_added` across the boundary is comparing two different things.
+ *
  * 1.2.0 - the digest's pre-image now carries the FULL type set and
  * `types_total`, not the bounded 64-name projection. A digest written by
  * 1.1.0 and one written by 1.2.0 are NOT comparable across the
@@ -98,7 +111,7 @@ const MAX_TYPES = 64;
  *
  * 1.0.0 - the original meaning.
  */
-const VERIFIER_VERSION = '1.2.0';
+const VERIFIER_VERSION = '1.3.0';
 
 /**
  * The outcomes a verification can produce.
@@ -188,6 +201,31 @@ const ChangeDirection = {
  * @returns {Object} A bounded, comparable summary.
  */
 function fingerprint(state) {
+  return fingerprintWithTypes(state).summary;
+}
+
+/**
+ * The fingerprint, and the FULL sorted type set it was built from.
+ *
+ * The full set is returned alongside the summary rather than being
+ * carried on the summary itself, for two reasons.
+ *
+ * First, the summary is BOUNDED - it is what travels in the audit
+ * record, and it must not grow with the state. The full type set can
+ * hold one name per distinct type, so it belongs beside the summary,
+ * not inside it.
+ *
+ * Second, the DELTA needs it. The delta is a COMPARISON of two type
+ * sets, and a comparison computed over a projection is not the
+ * comparison of the true sets - see `diffTypeSets`. Carrying the full
+ * set out-of-band is what lets the difference be computed over the
+ * truth while the record stays bounded.
+ *
+ * @param {*} state - The state to summarise.
+ * @returns {Object} `{ summary, allTypes }` - the bounded summary and
+ *   the full sorted type set.
+ */
+function fingerprintWithTypes(state) {
   const items = Array.isArray(state) ? state : (state === null || state === undefined ? [] : [state]);
 
   let magnitude = 0;
@@ -223,14 +261,14 @@ function fingerprint(state) {
   // hash the same and be reported as UNCHANGED.
   //
   // The full set is ALSO what the DELTA's type-set difference is
-  // computed over, because differencing two independently truncated
-  // projections is not the difference of the true sets - each side
-  // would keep its own MAX_TYPES smallest names, so a type still
-  // present in the after state could be dropped from the after
-  // projection and reported as REMOVED.
-  //
-  // The two are reconciled at the point of comparison, over a SHARED
-  // projection: the MAX_TYPES smallest names of the union.
+  // computed over. Differencing two independently truncated projections
+  // is not the difference of the true sets - each side would keep its
+  // own MAX_TYPES smallest names, so a type still present in the after
+  // state could be dropped from the after projection and reported as
+  // REMOVED. Differencing a SHARED projection of the two sides' union
+  // has the mirror defect: a real addition or removal beyond that
+  // union's 64 names is not reported at all. `diffTypeSets` is the
+  // shape that has neither defect.
   const allTypes = Array.from(types).sort();
   const summary = {
     count: items.length,
@@ -245,20 +283,71 @@ function fingerprint(state) {
   };
 
   summary.digest = digestOf(summary, allTypes);
-  return summary;
+  return { summary, allTypes };
 }
 
 /**
- * The type names present in `a` and not in `b`.
+ * The type names present in `a` and not in `b`, over the FULL sets.
  *
- * Both sides are projected onto the SAME set - the MAX_TYPES smallest
- * names of the union - so the result is a real difference rather than
- * an artefact of two different truncations.
+ * `a` and `b` are the COMPLETE sorted type sets of the two states -
+ * not their 64-name projections.
+ *
+ * WHY THE FULL SETS, AND NOT A PROJECTION OF THE UNION
+ *
+ * The delta is what travels in the chain record, so a reader of a
+ * tamper-evident chain is told a SPECIFIC structural fact about it.
+ * That fact has to be true.
+ *
+ * Differencing the two sides' own projections is wrong in the way
+ * `t_12eabdad` measured: each side kept its own 64 smallest names, so
+ * a type still present in the after state could be dropped from the
+ * after projection and reported as REMOVED - a removal that did not
+ * happen.
+ *
+ * Differencing a SHARED projection - the 64 smallest names of the
+ * UNION of the two sets - fixes that, and introduces the mirror
+ * defect: a type whose name sorts beyond the union's 64 names is
+ * absent from the projection, so it can NEVER appear in the
+ * difference. Measured at the 1.2.0 head: a real addition at digest
+ * rank 201 was reported as NOTHING AT ALL (`types_added` empty), and a
+ * real removal at the same rank was likewise absent. The delta said
+ * "a type changed" and named the wrong one, or named none.
+ *
+ * A projection can only ever hide a difference that falls outside it,
+ * so the projection cannot be applied to the DIFFERENCE'S INPUTS. The
+ * difference is computed over the truth, and the TRUTH is then
+ * projected for the record.
+ *
+ * WHAT THE RECORD CARRIES
+ *
+ * The difference is projected onto ITS OWN 64 smallest names - the
+ * same "64 lexicographically smallest" rule the fingerprint's
+ * projection uses - so the record stays bounded. Because `a` and `b`
+ * are sorted, the projected difference is a PREFIX of the true sorted
+ * difference: a reader can tell exactly which names were dropped.
+ *
+ * The projection is not allowed to be SILENT. The true COUNTS of the
+ * difference travel beside the names
+ * (`types_added_count` / `types_removed_count`), and the truncation
+ * flags travel with them, so a reader knows whether the named
+ * difference is the whole difference or a projection of it. A bounded
+ * name list that does not say it is bounded is a claim the reader
+ * cannot check.
+ *
+ * @param {string[]} a - The full sorted type set of the first state.
+ * @param {string[]} b - The full sorted type set of the second state.
+ * @returns {Object} `{ names, count, truncated }` - the projected
+ *   names, the TRUE count of the difference, and whether the names are
+ *   a projection.
  */
-function diffTypes(a, b) {
-  const union = Array.from(new Set([...a, ...b])).sort().slice(0, MAX_TYPES);
+function diffTypeSets(a, b) {
   const inB = new Set(b);
-  return union.filter(t => a.includes(t) && !inB.has(t));
+  const difference = a.filter(t => !inB.has(t));
+  return {
+    names: difference.slice(0, MAX_TYPES),
+    count: difference.length,
+    truncated: difference.length > MAX_TYPES
+  };
 }
 
 /**
@@ -484,7 +573,15 @@ function verifyEffect(options) {
         count: 0,
         magnitude: 0,
         types_added: [],
-        types_removed: []
+        types_removed: [],
+        // The counts and flags are present even when nothing was
+        // compared, so the delta's SHAPE does not depend on whether a
+        // comparison happened. A reader (and a consumer) must not have
+        // to know which case it is in to read the record.
+        types_added_count: 0,
+        types_removed_count: 0,
+        types_added_truncated: false,
+        types_removed_truncated: false
       },
       toolId: toolId || null,
       agentId: agentId || null,
@@ -492,8 +589,12 @@ function verifyEffect(options) {
     };
   }
 
-  const beforeFp = fingerprint(before);
-  const afterFp = fingerprint(after);
+  // The FULL type sets are kept beside the summaries, because the
+  // delta's type difference is computed over them - see `diffTypeSets`.
+  const beforeFull = fingerprintWithTypes(before);
+  const afterFull = fingerprintWithTypes(after);
+  const beforeFp = beforeFull.summary;
+  const afterFp = afterFull.summary;
 
   const unchanged = beforeFp.digest === afterFp.digest;
 
@@ -540,6 +641,10 @@ function verifyEffect(options) {
     direction = ChangeDirection.UNEXPECTED;
   }
 
+  // The type-set difference, computed over the FULL type sets.
+  const added = diffTypeSets(afterFull.allTypes, beforeFull.allTypes);
+  const removed = diffTypeSets(beforeFull.allTypes, afterFull.allTypes);
+
   return {
     verifier_version: VERIFIER_VERSION,
     outcome,
@@ -550,9 +655,8 @@ function verifyEffect(options) {
     delta: {
       count: afterFp.count - beforeFp.count,
       magnitude: round(afterFp.magnitude - beforeFp.magnitude),
-      // The set difference is computed over a SHARED projection: the
-      // MAX_TYPES lexicographically smallest names of the UNION of the
-      // two type sets.
+      // The set difference is computed over the FULL type sets - the
+      // difference of the true sets, not of two projections of them.
       //
       // Differencing two INDEPENDENTLY truncated projections is not the
       // difference of the true sets. Each side kept its own 64 smallest
@@ -560,14 +664,35 @@ function verifyEffect(options) {
       // dropped from the after projection and reported as REMOVED -
       // and the record asserted a removal that did not happen.
       //
-      // A chain that asserts a false removal is stronger evidence of a
-      // falsehood, not less, and the delta now travels in the record.
+      // Differencing a SHARED projection - the 64 smallest names of the
+      // UNION - fixed that and introduced the mirror defect: a real
+      // addition or removal beyond that union's 64 names was absent
+      // from the projection, so it was not reported AT ALL. The delta
+      // said "a type changed" and named the wrong one, or named none.
+      // A projection can only hide a difference that falls outside it,
+      // so it cannot be applied to the difference's INPUTS.
       //
-      // The union is truncated, so both sides are comparable, and
-      // `types_truncated` says so rather than letting the truncation
-      // masquerade as a difference.
-      types_added: diffTypes(afterFp.types, beforeFp.types),
-      types_removed: diffTypes(beforeFp.types, afterFp.types)
+      // A chain that asserts a false removal, or that names the wrong
+      // type, is stronger evidence of a falsehood, not less - and the
+      // delta travels in the record.
+      //
+      // The NAMES are bounded - the difference is projected onto its own
+      // 64 smallest names - and the projection is NOT allowed to be
+      // silent. The TRUE COUNT of the difference and whether the names
+      // are truncated travel beside them, so a reader can tell "these
+      // are all the types that changed" from "these are the 64 smallest
+      // of the types that changed".
+      types_added: added.names,
+      types_removed: removed.names,
+      // The TRUE counts of the differences, over the full type sets.
+      // These are the fields that make the bounded name lists
+      // checkable: a reader who sees `types_added_count: 201` and three
+      // names knows the names are a projection.
+      types_added_count: added.count,
+      types_removed_count: removed.count,
+      // Whether each named difference is a projection of a larger one.
+      types_added_truncated: added.truncated,
+      types_removed_truncated: removed.truncated
     },
     toolId: toolId || null,
     agentId: agentId || null,

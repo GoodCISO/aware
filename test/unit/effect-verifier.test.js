@@ -580,6 +580,71 @@ test('the digest carries types_total, so a changed type COUNT is detected', () =
   assert.notStrictEqual(three.digest, two.digest);
 });
 
+test('removing types_total from the pre-image changes the digest VALUE', () => {
+  // The NEGATIVE CONTROL for the `digestOf` comment, which used to say
+  // that removing `types_total` from the pre-image "changes no digest
+  // and fails no test". The first half of that was false: the mutation
+  // re-hashes every state, so a digest written under one pre-image is
+  // not reproducible under the other.
+  //
+  // The comment now claims two separate things, and this test is the
+  // one that can FAIL if the first claim is ever untrue:
+  //
+  //   1. the digest VALUE changes (this test), and
+  //   2. the digest's ability to tell two states apart does not (the
+  //      collision-covering tests above, plus the second half of this
+  //      test).
+  //
+  // The pre-image is reconstructed here rather than read out of the
+  // module, so the test does not reach into the module's internals.
+  // The fixture uses a state of fewer than MAX_TYPES distinct types, so
+  // the summary's `types` IS the full sorted type set - which is what
+  // the pre-image carries.
+  const crypto = require('node:crypto');
+  const state = [{ kind: 'a' }, { kind: 'b' }];
+  const fp = fingerprint(state);
+
+  assert.ok(fp.types.length <= MAX_TYPES,
+    'the fixture must hold fewer types than the projection bound, so the ' +
+    'summary carries the FULL type set');
+
+  const preImage = (withTotal) => JSON.stringify({
+    count: fp.count,
+    magnitude: fp.magnitude,
+    types: fp.types,
+    ...(withTotal ? { types_total: fp.types_total } : {})
+  });
+  const hash = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+  // The reconstruction must be FAITHFUL: the module's own digest has to
+  // be the hash of the pre-image WITH types_total. If the pre-image's
+  // shape ever changes, this fails here rather than silently passing a
+  // comparison between two reconstructions that are both wrong.
+  assert.strictEqual(hash(preImage(true)), fp.digest,
+    'the digest must be the hash of the pre-image that carries types_total');
+
+  // THE CLAIM. Removing `types_total` from the pre-image changes the
+  // digest's VALUE.
+  assert.notStrictEqual(hash(preImage(false)), fp.digest,
+    'removing types_total from the pre-image must change the digest value - ' +
+    'if this ever passes, the digest is not carrying the count');
+
+  // And the SECOND half of the comment's claim, which is the one that
+  // makes the field REDUNDANT: without the count, two states with
+  // DIFFERENT type sets still do not collide. The full set is what
+  // discriminates, not the count.
+  const other = fingerprint([{ kind: 'a' }, { kind: 'c' }]);
+  assert.notStrictEqual(
+    hash(preImage(false)),
+    hash(JSON.stringify({
+      count: other.count,
+      magnitude: other.magnitude,
+      types: other.types
+    })),
+    'without the count, a different type set must still hash differently - ' +
+    'the full set is the load-bearing field');
+});
+
 test('the fingerprint says whether the type set was truncated', () => {
   const many = Array.from({ length: 100 }, (_, i) => ({ kind: `kind-${i}` }));
   const fp = fingerprint(many);

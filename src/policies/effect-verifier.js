@@ -477,19 +477,32 @@ function digestValue(value) {
  *
  * `types_total` is in the pre-image as well. It is REDUNDANT with the
  * full set - the count of distinct types is determined by the set - and
- * the mutation test says so: removing it from the pre-image changes no
- * digest and fails no test. It is kept anyway, for two reasons that are
- * about the record rather than about collision-resistance.
+ * the mutation test says so: removing it from the pre-image does not
+ * change the digest's ability to tell two states apart, so no
+ * collision-covering test fails.
+ *
+ * What the mutation DOES change is the digest's VALUE. Removing
+ * `types_total` re-hashes every state, so a digest written by this
+ * version is not reproducible by a version without it - which makes the
+ * field a VERSION BOUNDARY, not a cosmetic extra. The two claims are
+ * different, and "no test fails" was read as "the digest is unchanged".
+ * It is not: at 94f0b6ef, when this note was written, the mutation
+ * failed no test at all, and the suite has since grown a test that pins
+ * a digest value, so the mutation is caught there now.
+ *
+ * It is kept anyway, for two reasons that are about the record rather
+ * than about collision-resistance.
  *
  * First, it is the field a reader checks by eye. A pre-image that
  * carries `types_total` says what it is over without arithmetic.
  *
- * Second, and more importantly, it is the field the RECORD's meaning
- * rests on: `types_truncated` is derived from it, and the record's
- * claim "this type set was bounded" is only meaningful if the count
- * that bounds it is part of what is hashed. A future reader comparing
- * a `types_total` in one record against a digest computed from another
- * is comparing like with like because the count is in the pre-image.
+ * Second, it puts the count in the same pre-image as the set it
+ * describes, so anyone recomputing a digest by hand does not have to
+ * count the set themselves. The RECORD already carries the count and
+ * the truncation flag per side, so the count's visibility to a reader
+ * never depended on the pre-image - the pre-image's copy is a
+ * convenience for recomputation, and the version boundary above is why
+ * it cannot simply be dropped.
  *
  * The load-bearing field is the full set. `types_total` on its own
  * would NOT have fixed the defect: a mutation that keeps `types_total`

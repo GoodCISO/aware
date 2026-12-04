@@ -6,7 +6,7 @@ import { resolveTierBorder } from '../styles/tierBorder';
 
 export const CONSTRAINT_LEVELS = [
   { id: 'T0', name: 'Audit Trail',     desc: "Every action is logged — foundational, always on", color: 'info' },
-  { id: 'T1', name: 'Crypto Identity', desc: "Every agent gets a non-human identity it can't fake — foundational, always on", color: 'info' },
+  { id: 'T1', name: 'Crypto Identity', desc: "Every agent gets a non-human identity: an HS256-signed token over a per-agent payload, verified against the system signing key — foundational, always on", color: 'info' },
   { id: 'T2', name: 'Guardrailed',     desc: 'Operational policies constrain what the agent can do', color: 'warning' },
   { id: 'T3', name: 'Policy-Driven',   desc: 'Advanced governance — rate limits, decision routing', color: 'constraintT3' },
   { id: 'T4', name: 'Autonomous',      desc: 'Full self-operation under declared constraints', color: 'success' },

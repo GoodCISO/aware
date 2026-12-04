@@ -20,7 +20,7 @@ Autonomous AI agents operate across organisational boundaries, spawn child agent
 
 AWARE is different. It's infrastructure that makes compliance happen on its own:
 
-- Every agent gets a **cryptographic identity** it can't fake
+- Every agent gets a **cryptographic identity** — an HS256-signed token over a per-agent payload, verified against the system signing key
 - Every action is **evaluated against policy before it executes**
 - **Revocation invalidates credentials** — the agent's state flips, its credentials stop verifying, and the decision is written to the audit trail. (Revocation applies to the named agent; cascade to derived agents is specified but not yet implemented.)
 - **Full audit trails build themselves** — every decision, every context access, every escalation
@@ -31,10 +31,12 @@ AWARE implements **T0–T4 constraint levels** — five enforcement tiers every 
 > ⚠️ **`src/server.js` is a demo fixture, not the product.** It injects `mockAgents` ("Add mock agents to make the demo richer") and hardcodes the tier table with `enforced: true` literals. It is not the `npm start` entrypoint and nothing requires it. **Do not use it to verify the T0–T4 claim** — read `src/policies/engine.js`.
 
 - **T0 — Audit Trail.** Every action is logged. Foundational, always on.
-- **T1 — Crypto Identity.** Every agent gets a non-human identity it can't fake. Foundational, always on.
+- **T1 — Crypto Identity.** Every agent gets a non-human identity: an HS256-signed token over a per-agent payload, verified against the system signing key. Foundational, always on.
 - **T2 — Guardrailed.** Operational policies constrain what the agent can do.
 - **T3 — Policy-Driven.** Advanced governance — full policy enforcement, including rate limits and decision routing.
 - **T4 — Autonomous.** Full self-operation under declared constraints.
+
+*The T1 identity claim is scoped to what the code does. Each agent's identity is a JWT signed with `HS256` over a per-agent payload (`src/agents/identity-provider-v2.js:179-181`, `src/agents/identity-provider.js:89-90`) and verified with the same shared system key (`src/agents/identity-provider-v2.js:211`, `src/agents/identity-provider.js:111`, `src/api/middleware/auth.js:41`). `HS256` is a symmetric MAC, so the token binds a payload to the key that signed it, and every verifier holds that key. The `keyid` claim names the agent's row id; it is a label on the token, not a per-agent key. Per-agent asymmetric keys are the intended design and are not yet implemented — see ADR-087.*
 
 **Core thesis:** Bio-inspired coordination algorithms are the right primitive for autonomous agent orchestration and compliance. Pheromone-trail scoring and distributed consensus translate directly to agent governance. The pheromone trail is implemented — revoking an agent applies a blast-radius penalty to its trail; the pheromone router that would steer work by trail strength is built but not yet wired into a runtime path.
 

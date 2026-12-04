@@ -386,11 +386,26 @@ function digestValue(value) {
  * detector, and a bounded projection silently stands in for the thing it
  * projects.
  *
- * `types_total` is in the pre-image as well, so the count of distinct
- * types is part of the digest even when the SETS agree. The two are
- * redundant against each other in the general case and deliberately so:
- * `types_total` is the cheap, obvious field, and a pre-image that
- * carries it is one a reader can check by eye.
+ * `types_total` is in the pre-image as well. It is REDUNDANT with the
+ * full set - the count of distinct types is determined by the set - and
+ * the mutation test says so: removing it from the pre-image changes no
+ * digest and fails no test. It is kept anyway, for two reasons that are
+ * about the record rather than about collision-resistance.
+ *
+ * First, it is the field a reader checks by eye. A pre-image that
+ * carries `types_total` says what it is over without arithmetic.
+ *
+ * Second, and more importantly, it is the field the RECORD's meaning
+ * rests on: `types_truncated` is derived from it, and the record's
+ * claim "this type set was bounded" is only meaningful if the count
+ * that bounds it is part of what is hashed. A future reader comparing
+ * a `types_total` in one record against a digest computed from another
+ * is comparing like with like because the count is in the pre-image.
+ *
+ * The load-bearing field is the full set. `types_total` on its own
+ * would NOT have fixed the defect: a mutation that keeps `types_total`
+ * in the pre-image but restores the projection still collides, and the
+ * covering test catches it.
  *
  * The digest is still a fixed-size hash, so the RECORD stays bounded:
  * `allTypes` is the full set, but it never reaches the record - only the

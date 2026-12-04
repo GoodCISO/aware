@@ -26,6 +26,7 @@ const {
   isFinding,
   VerificationOutcome,
   ChangeDirection,
+  FINDING_OUTCOMES,
   MAX_ITEMS,
   MAX_TYPES
 } = verifier;
@@ -264,6 +265,14 @@ test('an unmet expectation on an UNCHANGED state is a finding', () => {
   assert.strictEqual(r.outcome, VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN,
     'an unmet expectation must be a finding even when nothing changed');
   assert.strictEqual(r.direction, ChangeDirection.UNEXPECTED);
+  // AND the predicate must agree. The outcome was renamed to stop
+  // contradicting the delta, but `isFinding` kept comparing against
+  // `CHANGED_UNEXPECTEDLY` alone - so the alert was SILENTLY LOST for
+  // the one case that most needed it. A caller that alerts on
+  // `isFinding` would never hear about a tool that reported success
+  // and did not do the thing.
+  assert.strictEqual(isFinding(r), true,
+    'the unmet-expectation outcome must still be a finding');
 });
 
 test('a MET expectation on an UNCHANGED state is not a finding', () => {
@@ -406,4 +415,129 @@ test('a fingerprint of a large state stays cheap', () => {
   fingerprint(big);
   const elapsed = Date.now() - started;
   assert.ok(elapsed < 2000, `fingerprinting 200k items took ${elapsed}ms`);
+});
+
+// ---------------------------------------------------------------------------
+// isFinding - the predicate that decides whether an alert is raised
+// ---------------------------------------------------------------------------
+//
+// The defect this section covers: the outcome was RENAMED to
+// `EXPECTED_CHANGE_DID_NOT_HAPPEN` so it would stop contradicting the
+// delta travelling in the same record, and `isFinding` was left
+// comparing against `CHANGED_UNEXPECTEDLY` alone. The rename was
+// correct; the predicate was not updated to match. The alert was
+// silently lost.
+//
+// The tests below are written so that they FAIL against the defective
+// predicate, and so that they FAIL against an over-correction that
+// makes the predicate answer "true" for everything.
+
+test('isFinding is true for EVERY outcome that is a finding', () => {
+  // The positive side of the predicate, one case per finding outcome.
+  assert.strictEqual(isFinding({ outcome: VerificationOutcome.CHANGED_UNEXPECTEDLY }), true,
+    'an unexplained change is a finding');
+  assert.strictEqual(isFinding({ outcome: VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN }), true,
+    'an expected change that did not happen is a finding');
+});
+
+test('isFinding is false for EVERY outcome that is not a finding', () => {
+  // The NEGATIVE CONTROL. The predicate must not be "widened" to
+  // "always true" - a predicate that fires on a correctly idempotent
+  // call and on a change the caller asked for is not an alert, it is
+  // noise, and it would be switched off.
+  assert.strictEqual(isFinding({ outcome: VerificationOutcome.UNCHANGED }), false,
+    'an unchanged state with no expectation is not a finding');
+  assert.strictEqual(isFinding({ outcome: VerificationOutcome.CHANGED_AS_EXPECTED }), false,
+    'a change the caller expected is not a finding');
+  assert.strictEqual(isFinding({ outcome: VerificationOutcome.NOT_APPLICABLE }), false,
+    'nothing was compared, so nothing was found');
+});
+
+test('isFinding agrees with the outcome the verifier actually produced', () => {
+  // The end-to-end shape: every outcome `verifyEffect` can produce is
+  // classified the way the classification table says, and the two
+  // never disagree. If the verifier starts producing a new outcome and
+  // the table is not updated, this FAILS rather than silently losing
+  // the alert.
+  const cases = [
+    // no expectation, nothing changed
+    { before: [{ a: 1 }], after: [{ a: 1 }] },
+    // no expectation, something changed
+    { before: [{ a: 1 }], after: [{ a: 2 }] },
+    // expectation, change happened and matched
+    {
+      before: [{ volume: 1 }],
+      after: [{ volume: 2 }],
+      expected: (b, a) => a.magnitude === b.magnitude + 1
+    },
+    // expectation, change happened and did NOT match
+    {
+      before: [{ volume: 1 }],
+      after: [{ volume: 99 }],
+      expected: (b, a) => a.magnitude === b.magnitude + 1
+    },
+    // expectation, nothing changed and the expectation was met
+    {
+      before: [{ volume: 1 }],
+      after: [{ volume: 1 }],
+      expected: (b, a) => a.magnitude === b.magnitude
+    },
+    // expectation, nothing changed and the expectation was NOT met
+    {
+      before: [{ volume: 1 }],
+      after: [{ volume: 1 }],
+      expected: (b, a) => a.magnitude === b.magnitude + 1
+    },
+    // nothing to compare
+    { before: undefined, after: undefined }
+  ];
+
+  const expectedClassification = new Map([
+    [VerificationOutcome.UNCHANGED, false],
+    [VerificationOutcome.CHANGED_AS_EXPECTED, false],
+    [VerificationOutcome.CHANGED_UNEXPECTEDLY, true],
+    [VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN, true],
+    [VerificationOutcome.NOT_APPLICABLE, false]
+  ]);
+
+  const seen = new Set();
+  for (const options of cases) {
+    const v = verifyEffect(options);
+    seen.add(v.outcome);
+    assert.strictEqual(isFinding(v), expectedClassification.get(v.outcome),
+      `isFinding must classify ${v.outcome} the way the table does`);
+  }
+
+  // Every outcome the verifier can produce must have been exercised
+  // here. If the verifier grows an outcome, this test fails until the
+  // classification and this list are updated - which is the point.
+  assert.deepStrictEqual([...seen].sort(), [...expectedClassification.keys()].sort(),
+    'every outcome the verifier can produce must be covered here');
+});
+
+test('every outcome is EXPLICITLY classified', () => {
+  // The robust shape: a classification table, not a comparison against
+  // one outcome. The next outcome added must be consciously classified
+  // rather than silently defaulting to "not a finding".
+  for (const outcome of Object.values(VerificationOutcome)) {
+    assert.ok(FINDING_OUTCOMES.has(outcome),
+      `${outcome} must be explicitly classified as a finding or not`);
+  }
+  assert.strictEqual(FINDING_OUTCOMES.size, Object.keys(VerificationOutcome).length,
+    'the classification table must cover every outcome exactly once');
+});
+
+test('an outcome this module does not know is treated as a finding', () => {
+  // The backstop. If a newer producer emits an outcome this module has
+  // never heard of, the alert must still fire: a silently lost alert
+  // is worse than an eager one.
+  assert.strictEqual(isFinding({ outcome: 'SOME_FUTURE_OUTCOME' }), true,
+    'an unknown outcome must not silently lose the alert');
+});
+
+test('isFinding of nothing is false', () => {
+  assert.strictEqual(isFinding(null), false);
+  assert.strictEqual(isFinding(undefined), false);
+  assert.strictEqual(isFinding({}), false,
+    'a record with no outcome carries no finding');
 });

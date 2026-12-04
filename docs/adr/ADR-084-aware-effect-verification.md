@@ -93,6 +93,27 @@ When the caller DOES supply an expectation and the state did not change, the out
 
 When the caller does supply an expectation and it **throws**, the change is reported as unexpected. A broken expectation must not be read as a satisfied one.
 
+### 2.6 What counts as a finding, and how it is decided
+
+`isFinding(verification)` is the predicate a caller uses to decide whether to raise an alert. It answers one question: *did this verification find something worth looking at?*
+
+The classification is a **table** (`FINDING_OUTCOMES` in `src/policies/effect-verifier.js`) in which every outcome is listed explicitly:
+
+| Outcome | Finding? | Why |
+|---|---|---|
+| `UNCHANGED` | no | Nothing changed and nothing was asked to. The operation behaved. |
+| `CHANGED_AS_EXPECTED` | no | The state changed the way the caller wanted. The operation behaved. |
+| `CHANGED_UNEXPECTEDLY` | **yes** | The state changed and nobody expected it to. |
+| `EXPECTED_CHANGE_DID_NOT_HAPPEN` | **yes** | The caller expected a change, nothing changed, and the tool reported success. This is the "wrong boolean" shape. |
+| `NOT_APPLICABLE` | no | Nothing was compared, so nothing was found. An absent observation is not an observation of a defect. |
+
+Two properties of the table are deliberate:
+
+- **A table, not a comparison against one outcome.** The comparison `outcome === CHANGED_UNEXPECTEDLY` is exactly what lost an alert: `EXPECTED_CHANGE_DID_NOT_HAPPEN` was added in §2.5 so the outcome would stop contradicting the delta travelling in the same record, and the predicate was left comparing against the old value — so the one case that most needed an alert produced **no finding at all**. A table makes the next outcome a conscious classification rather than a silent default.
+- **An outcome the module does not know is a finding.** If a newer producer emits an outcome this version has never heard of, the alert still fires. A silently lost alert is worse than an eager one.
+
+The negative half matters as much as the positive half: a predicate that answered "true" for every outcome would fire on correctly idempotent calls and on changes the caller asked for, and would be switched off. The tests assert both halves.
+
 ---
 
 ## 3. What this is NOT
@@ -188,6 +209,13 @@ The tool could report what it did. **Rejected.** That is the target attesting ab
 ## 7. Verification
 
 **`test/unit/effect-verifier.test.js`**. The fingerprint's stability, its boundedness, and that it carries no content; the five outcomes; that an expectation which throws is not treated as satisfied; that the verification is `diagnostic_only`; that it never throws whatever it is given.
+
+The `isFinding` predicate has its own section, because the predicate is what decides whether an alert is raised and it once failed silently. It is asserted in both directions — true for every finding outcome, false for every outcome that is not a finding — so the predicate cannot be "widened" to always-true either. Two further assertions carry the design:
+
+- every outcome in the enum is **explicitly** classified in `FINDING_OUTCOMES` (a new outcome added to the enum without a classification fails the suite), and
+- an outcome the module does not know is treated as a finding.
+
+The covering test for the defect itself is the unmet-expectation case: an unmet expectation on an unchanged state yields `EXPECTED_CHANGE_DID_NOT_HAPPEN` **and** `isFinding(v) === true`.
 
 **`test/unit/policies/effect-verification-wiring.test.js`**, covering what is easy to get wrong:
 

@@ -93,7 +93,8 @@ const VERIFIER_VERSION = '1.1.0';
  * The outcomes a verification can produce.
  *
  * `UNCHANGED` and `CHANGED_AS_EXPECTED` are the two that mean the
- * operation behaved. `CHANGED_UNEXPECTEDLY` is the finding. `NOT_APPLICABLE`
+ * operation behaved. `CHANGED_UNEXPECTEDLY` and
+ * `EXPECTED_CHANGE_DID_NOT_HAPPEN` are the findings. `NOT_APPLICABLE`
  * is the honest answer when there was nothing to compare.
  */
 const VerificationOutcome = {
@@ -108,6 +109,39 @@ const VerificationOutcome = {
   EXPECTED_CHANGE_DID_NOT_HAPPEN: 'EXPECTED_CHANGE_DID_NOT_HAPPEN',
   NOT_APPLICABLE: 'NOT_APPLICABLE'
 };
+
+/**
+ * Which outcomes are findings.
+ *
+ * Every outcome in `VerificationOutcome` is classified here EXPLICITLY.
+ * A classification table, rather than a comparison against one
+ * hard-coded outcome, because the one-outcome comparison is exactly
+ * what lost an alert: when `EXPECTED_CHANGE_DID_NOT_HAPPEN` was added,
+ * `isFinding` kept testing for `CHANGED_UNEXPECTEDLY` alone, and the
+ * "the tool reported success and did not do the thing" case produced
+ * no finding at all.
+ *
+ * An outcome that is NOT in this table - one this version of the module
+ * does not know - is treated as a FINDING. A record whose meaning has
+ * changed underneath the reader is worth looking at, and a silently
+ * LOST alert is worse than an eager one.
+ */
+const FINDING_OUTCOMES = new Map([
+  // The state did not change and nobody asked it to. The operation
+  // behaved.
+  [VerificationOutcome.UNCHANGED, false],
+  // The state changed the way the caller wanted it to. The operation
+  // behaved.
+  [VerificationOutcome.CHANGED_AS_EXPECTED, false],
+  // The state changed and nobody expected it to. The finding.
+  [VerificationOutcome.CHANGED_UNEXPECTEDLY, true],
+  // The caller expected a change and nothing changed - the tool
+  // reported success and did not do the thing. The finding.
+  [VerificationOutcome.EXPECTED_CHANGE_DID_NOT_HAPPEN, true],
+  // Nothing was compared, so nothing was found. NOT a finding: an
+  // absent observation is not an observation of a defect.
+  [VerificationOutcome.NOT_APPLICABLE, false]
+]);
 
 /**
  * The direction a change moved in, relative to what the caller expected.
@@ -491,10 +525,33 @@ function verifyEffect(options) {
  * A caller that wants to alert on this should use this predicate, not
  * compare the outcome string directly, so that a future outcome does
  * not silently stop being alerted on.
+ *
+ * The classification lives in `FINDING_OUTCOMES`, where every outcome
+ * is listed EXPLICITLY. Comparing against one hard-coded outcome is
+ * what lost this alert the first time: the
+ * `EXPECTED_CHANGE_DID_NOT_HAPPEN` outcome was added, the outcome
+ * changed, and the predicate kept answering "not a finding" for the
+ * one case that most needed an alert.
+ *
+ * An outcome this module does not know is treated as a FINDING. A
+ * silently lost alert is worse than an eager one.
+ *
+ * @param {Object} [verification] - A verification record.
+ * @returns {boolean} Whether the verification is a finding.
  */
 function isFinding(verification) {
   if (!verification) return false;
-  return verification.outcome === VerificationOutcome.CHANGED_UNEXPECTEDLY;
+  // A record with no outcome at all carries no finding: there is
+  // nothing to classify, and "nothing was observed" is not an
+  // observation of a defect.
+  if (!verification.outcome) return false;
+  const classified = FINDING_OUTCOMES.get(verification.outcome);
+  if (classified === undefined) {
+    // An outcome this version of the module does not know. Treat it as
+    // a finding rather than losing the alert.
+    return true;
+  }
+  return classified;
 }
 
 module.exports = {
@@ -503,6 +560,7 @@ module.exports = {
   VERIFIER_VERSION,
   VerificationOutcome,
   ChangeDirection,
+  FINDING_OUTCOMES,
   fingerprint,
   verifyEffect,
   isFinding

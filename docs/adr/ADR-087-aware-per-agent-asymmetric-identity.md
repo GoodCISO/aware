@@ -1,6 +1,6 @@
 # ADR-087 — Per-agent asymmetric identity: the T1 crypto identity must not rest on a system-wide shared secret
 
-**Status:** Proposed (2026-12-04)
+**Status:** Proposed (2026-12-04); **§4 amended 2026-12-05** (ADR-088 §13.2, card `t_9024512a`) — the operative trigger is now §4.1
 **Author:** Forge (Coder)
 **Reviewers:** required — Archimedes (architect), Critic (reviewer), Sentinel (auditor)
 **Supersedes:** nothing
@@ -125,6 +125,8 @@ The transition must be additive, not a flag day: a verifier that must accept bot
 
 Recorded now, while cheap, because the trigger is a **design decision**, not a code change.
 
+> **Amendment (2026-12-05, ADR-088 §13.2; card `t_9024512a`).** The trigger below is **rewritten**, because its *premise* — that the PQC path is blocked on tooling — is no longer true, and a trigger conditioned on tooling availability would now fire immediately and meanlessly. The original text is kept below for the record; the amendment note that follows it is operative. See ADR-088 §13.2 for the measurements.
+
 **The trigger:** a requirement, contract, or regulation states that agent identity tokens must be non-forgeable against a quantum adversary — i.e. a "harvest now, decrypt/mforge later" adversary is in scope, and the adversary's capability is assumed.
 
 **Why it is a design decision:** the decision to move to a post-quantum signature is a decision to fork or replace `jsonwebtoken`, or to hand-roll a JWS layer over `node:crypto`. That choice determines the token format, the `alg` registry, the key storage format and the verifier's key-resolution interface. Making it at the moment the requirement lands means doing it under time pressure, with a token format already frozen and published.
@@ -135,6 +137,26 @@ Recorded now, while cheap, because the trigger is a **design decision**, not a c
 - `jsonwebtoken@9.0.3` provides no ML-DSA path, and its `SUPPORTED_ALGS` enum is closed. **Measured — see §2.1.**
 
 **Therefore, at trigger time the decision is:** fork `jsonwebtoken`, replace it, or bypass it with a JWS layer over `node:crypto` primitives. That decision is cheap to make now and expensive to make later.
+
+### 4.1 The operative trigger (amended 2026-12-05)
+
+**Trigger.** AWARE shall migrate agent identity signing to a post-quantum signature when **either**:
+
+- **(a) a requirement, contract, or regulation** states that agent identity tokens must be non-forgeable against a quantum adversary (a "harvest now, forge later" adversary is in scope and its capability is assumed); **or**
+- **(b) a cryptographically relevant quantum adversary is demonstrated** against RSA-2048 or ECDSA P-256 — i.e. an attacker with a cryptographically relevant quantum computer breaks RSA-2048 or ECDSA P-256 key recovery or signature forgery at a cost-feasible margin.
+
+**On either trigger**, the migration is to **ML-DSA-65** (FIPS 204, final), delivered as a **hybrid** during the transition: both the classical signature and the ML-DSA signature must be present and valid, and a verifier that cannot verify both rejects the token. Hybrid is the NIST-recommended transition posture and degrades safely — a flaw in either scheme alone does not yield forgery.
+
+**Availability note — the primitives are not the blocker, and neither is the library.** Measured on this host (Node v26.13.0 / OpenSSL 4.1.0, `jose@6.2.19`):
+
+- `node:crypto` provides ML-DSA-44/65/87 and ML-KEM-512/768 (measured: `generateKeyPairSync('ml-dsa-65')` OK; `crypto.sign(null, msg, priv)` → 3309-byte signature; verify true; signature mutations rejected).
+- `jose@6.2.19` exposes **ML-DSA-44/65/87 as JWS algorithms** and works end-to-end (measured: sign → verify → wrong-key rejected → tampered payload rejected). It also supports `PS256` and `EdDSA`, and `require('jose')` works from CommonJS on Node 26.13.0.
+
+**The migration path is therefore a dependency swap, not a fork and not a hand-rolled JWS layer.** The earlier framing — "fork `jsonwebtoken` / replace it / hand-roll a JWS layer" — is no longer the honest option list. The honest list is: **stay on `jsonwebtoken` + `PS256` until the trigger fires, then swap the token layer to `jose` + ML-DSA-65** — with the migration shape (token format, `kid` resolution, key storage) already designed to be algorithm-agnostic, so the swap is not a rewrite. (`jose` is not yet a dependency of the AWARE repo; verified `npm ls jose` → empty. This ADR does not add it.)
+
+**Caveat to carry into the migration:** `jose` also **accepts** a high-S (malleable) `ES256` signature — reproduced independently for this amendment, and the same flip is accepted by `jsonwebtoken`. Switching libraries does not change ADR-088's `ES256` rejection.
+
+**Precondition (unchanged, and load-bearing).** The token format, the `alg` registry, the key storage format and the verifier's key-resolution interface must not be frozen in a way that forecloses the migration. Concretely: `keyid` must resolve through an explicit **algorithm-agnostic** resolution step, and the custody model must be algorithm-agnostic (an ML-DSA private key has a different encoding and ciphertext size, but the same custody requirement). ADR-088's Phase 1 design satisfies this, and the ADR-088 amendment of 2026-12-05 strengthens it rather than narrowing it (KEK-versioned key storage, §5.2.2).
 
 ## 5. Phase 1 (proposed, not implemented here)
 

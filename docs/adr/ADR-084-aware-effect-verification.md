@@ -335,8 +335,10 @@ Three boundaries exist in the v1 line. The `1.0.0` → `1.1.0` and the `1.1.0` �
 |---|---|---|
 | `1.0.0` | over `count`, `magnitude`, and the type names (untruncated-at-collect semantics, first 64 encountered) | — |
 | `1.1.0` | over `count`, `magnitude`, and the type names, where the names are **digests** of the discriminator values and the truncation is "the 64 lexicographically smallest" | `669434a9` (PR #38) |
-| `1.2.0` | over `count`, `magnitude`, the **full** type set, and `types_total` | PR #41 |
-| `1.3.0` | **unchanged** from `1.2.0` — over `count`, `magnitude`, the **full** type set, and `types_total` | this change |
+| `1.2.0` | over `count`, `magnitude`, the **full sampled** type set (the types of the first `MAX_ITEMS` = 512 items), and `types_total` | PR #41 |
+| `1.3.0` | **unchanged** from `1.2.0` — over `count`, `magnitude`, the **full sampled** type set (the types of the first `MAX_ITEMS` = 512 items), and `types_total` | this change |
+
+**In both rows, "the full type set" means the full type set OF THE ≤512-ITEM SAMPLE — not the full type set of the state.** The sample window is a separate, documented boundary (it is §2.2's `types_total` row, and it is `t_ddae3fc0`'s to remove under fingerprint v2); it is not part of what the digest *means*. Two states whose type sets differ only beyond item 512 have the same sampled type set and therefore the same digest, so the table's "over the full type set" never asserts an unbounded claim. `types_truncated: false` does **not** mean the state's whole type set was captured: it reports the 64-name projection's bound only.
 
 The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is PR #41: the digest's pre-image moved from the 64-name projection to the full type set.
 
@@ -364,7 +366,7 @@ So, stated as the rule a reader can actually apply: **on `main`, digests are com
 
 This is the honest consequence of the label having moved three commits after the meaning did: the boundary was real, it shipped, and the record cannot say so. `1.0.0` is the one label that shipped under two different meanings, and it is forbidden from ever being reused — `test/unit/effect-verifier.test.js` asserts that, so a future meaning change cannot reintroduce the defect this card was filed for.
 
-**The `1.2.0` → `1.3.0` boundary is a DELTA boundary, not a DIGEST boundary.** The digest's meaning did not change: it still hashes the full type set and `types_total`, so **digests ARE comparable across it**, and a digest written under `1.2.0` and one written under `1.3.0` mean the same thing. What changed is the **delta**: under `1.2.0` the type difference was computed over the 64 smallest names of the *union* of the two type sets, and under `1.3.0` it is computed over the full sets (§2.2.3).
+**The `1.2.0` → `1.3.0` boundary is a DELTA boundary, not a DIGEST boundary.** The digest's meaning did not change: it still hashes the full **sampled** type set (the full type set of the ≤512-item sample, per the table above) and `types_total`, so **digests ARE comparable across it**, and a digest written under `1.2.0` and one written under `1.3.0` mean the same thing. What changed is the **delta**: under `1.2.0` the type difference was computed over the 64 smallest names of the *union* of the two type sets, and under `1.3.0` it is computed over the full sets (§2.2.3).
 
 This distinction matters, and it is the reason the version is stamped at all. A reader comparing two records' `context.policyVersion` sees the boundary; but what the boundary MEANS is not uniform across the fields of the record:
 

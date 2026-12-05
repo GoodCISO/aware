@@ -110,6 +110,18 @@ const MAX_TYPES = 64;
  * truncation is "the 64 lexicographically smallest names".
  *
  * 1.0.0 - the original meaning.
+ *
+ * `1.0.0` MUST NOT BE REUSED. It is the one label that shipped under
+ * TWO different meanings: PR #38 changed the type set from names to
+ * digests of names at `57f6986c` without moving this label, and the
+ * label only moved at `8151e09d`, inside PR #41. A record written
+ * before that change and a record written after it therefore both
+ * claimed `policyVersion: "1.0.0"` while carrying digests that are not
+ * comparable, and nothing in the record said so. The version is what
+ * makes old evidence readable, so a label that means two things makes
+ * it unreadable. `test/unit/effect-verifier.test.js` forbids reusing
+ * it; ADR-084 §7.1 records which boundary a `main` record actually
+ * sits on.
  */
 const VERIFIER_VERSION = '1.3.0';
 

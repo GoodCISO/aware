@@ -27,7 +27,10 @@ const {
   ToolObservationProxy
 } = require('../../../src/policies/tool-observation-proxy');
 
-const { MAX_TYPES } = require('../../../src/policies/effect-verifier');
+const {
+  MAX_TYPES,
+  VERIFIER_VERSION
+} = require('../../../src/policies/effect-verifier');
 
 function capturingAuditLogger() {
   const decisions = [];
@@ -584,4 +587,57 @@ test('the effect verification can be turned off', async () => {
     d => d.action && d.action.type === 'effect_verification'
   );
   assert.equal(verification, undefined);
+});
+
+// ============================================================================
+// (7) The VERSION reaches the chain record
+// ============================================================================
+
+test('the chain record carries the verifier VERSION, so a reader can tell which meaning a digest has', async () => {
+  // The version is stamped into `context.policyVersion` so that a digest
+  // is READABLE: a reader comparing two records must be able to see
+  // whether they are comparing across a meaning boundary. But the stamp
+  // only works if the constant actually REACHES the record - and for a
+  // long time nothing tested that. The proxy read
+  // `effectVerification.verifier_version`, and the wiring test suite
+  // would have stayed green if that line had been hardcoded to any
+  // literal, because no test in this file mentioned `policyVersion` at
+  // all.
+  //
+  // This is the test that closes that gap. It asserts the value the
+  // record carries is the SAME OBJECT the module exports, and that it
+  // is a version that is not `1.0.0` - the version that meant two
+  // different things before the boundary was made explicit.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => 'ok'
+  });
+
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => [{ volume: 3 }]
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+  assert.ok(record.context, 'the record must carry a context');
+  assert.strictEqual(record.context.policyId, 'effect-verifier',
+    'the record must name the verifier as the policy');
+
+  // The version that REACHES the record is the module's own constant -
+  // not a literal repeated here, which would drift the moment the
+  // version moves.
+  assert.strictEqual(record.context.policyVersion, VERIFIER_VERSION,
+    'the record must carry the verifier\'s own version');
+
+  // And it must not be the version whose meaning was ambiguous. The
+  // literal is asserted, not "it is a string": `1.0.0` is the exact
+  // label that two different meanings shipped under, so a record
+  // carrying it is a record nobody can interpret.
+  assert.notStrictEqual(record.context.policyVersion, '1.0.0',
+    'the record must not carry the ambiguous 1.0.0 label');
 });

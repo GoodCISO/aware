@@ -6,6 +6,7 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const { Agent, AgentState } = require('../api/models/Agent');
+const { verifyAgentTokenSignature } = require('./agent-token-verifier');
 
 // Default session TTL: 15 minutes (production) / 30 minutes (staging)
 const DEFAULT_SESSION_TTL_MS = 15 * 60 * 1000;
@@ -199,6 +200,33 @@ class IdentityProviderV2 {
       return capabilities;
     }
     return {};
+  }
+
+  /**
+   * Verify the SIGNATURE of an agent token and return its claims.
+   *
+   * This is the single place where the agent token's authenticity is
+   * decided. It exists so that every verification path (the attestation
+   * service included) can delegate the cryptographic check to the identity
+   * provider instead of re-implementing it — which is what let the
+   * attestation service accept forged tokens for years (see
+   * src/agents/attestation-service.js).
+   *
+   * The algorithm allowlist below is deliberately narrow. ADR-088 §4.3
+   * requires the agent path to accept `PS256` only; when that lands, the
+   * allowlist changes HERE and every caller follows automatically.
+   *
+   * Expiry is NOT enforced here: the attestation service runs its own
+   * temporal checks against the `expiresAt` / `notBefore` claims and must
+   * be able to distinguish "expired" from "forged". `ignoreExpiration`
+   * only suppresses jsonwebtoken's own `exp` check so the caller can
+   * report the more precise error.
+   *
+   * @param {string} token - The JWT to verify
+   * @returns {object} { valid, payload } or { valid: false, error, message }
+   */
+  verifyTokenSignature(token) {
+    return verifyAgentTokenSignature(token, this.secretKey);
   }
 
   /**

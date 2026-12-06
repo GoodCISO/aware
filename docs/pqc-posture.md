@@ -16,7 +16,7 @@ being done, and by when — so that a reader can check each claim rather than ta
 
 Two things changed recently and are the reason this document exists:
 
-- **EO 14412** (90 days' work; 91 FR 38483, signed 22 June 2026) and **OMB Memorandum M-26-15**
+- **EO 14412** (signed 22 June 2026; 91 FR 38483; §4(b)(iii) requires PQC for digital signatures by **31 December 2031**) and **OMB Memorandum M-26-15**
   ("Execution of the Migration to Post-Quantum Cryptography", 24 June 2026) set the US federal
   government's post-quantum migration schedule. M-26-15 §4 makes it a question for **vendors**:
   agencies "should ensure that any requirements for products used by the agency in those categories
@@ -110,7 +110,7 @@ Measured on this host:
 | `node:crypto` ML-DSA-65 | `generateKeyPairSync('ml-dsa-65')` → `crypto.sign(null, buf, key)` → **3,309-byte** signature; `crypto.verify` → `true` |
 | `jose` ML-DSA-65 as a JOSE algorithm | `generateKeyPair('ML-DSA-65')` → `SignJWT` `alg: 'ML-DSA-65'` → verified by `jwtVerify`; compact JWS **4,487 bytes** |
 | Wrong public key / tampered payload / mutated signature | **all rejected** |
-| `jose` footprint | MIT, **416 KB**, **zero transitive dependencies** (`jose@6.3.0` has no `dependencies` field) |
+| `jose` footprint | MIT, **221 KB unpacked** (226,024 bytes, 80 files; **416 KB on disk**), **zero transitive dependencies** (`jose@6.3.0` has no `dependencies` field) |
 
 **`jsonwebtoken@9.0.3` has a closed algorithm enum with no ML-DSA and no EdDSA.** That was the
 constraint that made ADR-088 choose `PS256`, and it is why AWARE now depends on `jose` alongside

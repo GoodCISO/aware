@@ -3,6 +3,13 @@
 // ADR (internal): Compliance Mapping & Reporting
 
 const { getFrameworkMapper } = require('./framework-mapper');
+const {
+  ADVISORY_CAVEAT,
+  ADVISORY_STATUS_TERM,
+  AWARE_MINTED_PROVENANCE,
+  isAdvisoryFramework,
+  advisoryTermForControl
+} = require('./advisory-gate');
 
 /**
  * Compliance Status
@@ -158,6 +165,17 @@ class PostureCalculator {
       return { error: 'FRAMEWORK_NOT_FOUND' };
     }
 
+    // ADR-089 §D1 (Tier D) / §D4: an advisory regulatory framework gets
+    // NO compliance score and NO regulatory status. A number computed
+    // from "COMPLIANT" assessments on FCA themes would read as a
+    // regulatory outcome, which is exactly what the FCA's own status
+    // sentence denies. What the advisory path returns is the AWARE-side
+    // coverage class per theme — a description of AWARE's surface, not
+    // the firm's regulatory posture.
+    if (isAdvisoryFramework(framework)) {
+      return this.calculateAdvisoryPosture(framework);
+    }
+
     const controls = this.frameworkMapper.getFrameworkControls(frameworkId);
     let totalWeight = 0;
     let achievedWeight = 0;
@@ -198,6 +216,62 @@ class PostureCalculator {
       compliantControls: this.getCompliantCount(frameworkId),
       nonCompliantControls: this.getNonCompliantCount(frameworkId),
       openGaps: this.getOpenGapCount(frameworkId)
+    };
+  }
+
+  /**
+   * Calculate the ADVISORY (Tier D) posture for a framework.
+   *
+   * ADR-089 §D1 / §D4. Deliberately NOT a compliance score:
+   *
+   *   - `status` is 'advisory expectation' — the only status-shaped term
+   *     the Tier D vocabulary permits (R-D1.1). It is not COMPLIANT,
+   *     PARTIAL or NON_COMPLIANT, because none of those is a regulatory
+   *     outcome the FCA's material supports.
+   *   - `coverage` is the AWARE-internal awareness class per theme
+   *     (mapped | partial | gap). It describes AWARE's surface.
+   *   - `provenance` is 'AWARE-minted' (R-D1.3).
+   *   - `caveat` is the standing R-D1.4 caveat.
+   *
+   * @param {Object} framework
+   * @returns {Object}
+   */
+  calculateAdvisoryPosture(framework) {
+    const controls = this.frameworkMapper.getFrameworkControls(framework.id);
+
+    const coverage = { mapped: 0, partial: 0, gap: 0, total: controls.length };
+    const themes = controls.map((control) => {
+      const awareness = control.awareness || null;
+      if (awareness === 'mapped') coverage.mapped += 1;
+      else if (awareness === 'partial') coverage.partial += 1;
+      else if (awareness === 'gap') coverage.gap += 1;
+
+      const assessment = this.assessments.get(`${framework.id}:${control.id}`);
+      return {
+        id: control.id,
+        name: control.name,
+        description: control.description,
+        advisoryTerm: advisoryTermForControl(control),
+        status: ADVISORY_STATUS_TERM,
+        coverage: awareness,
+        polarity: control.polarity || null,
+        provenance: AWARE_MINTED_PROVENANCE,
+        evidence: assessment && Array.isArray(assessment.evidence) ? assessment.evidence : []
+      };
+    });
+
+    return {
+      frameworkId: framework.id,
+      frameworkName: framework.name,
+      // No `score`, no `percentage`, no `status` in the compliance sense.
+      // `status` is the advisory term, and it is what the caller sees.
+      status: ADVISORY_STATUS_TERM,
+      advisory: true,
+      binding: 'advisory',
+      coverage,
+      themes,
+      provenance: AWARE_MINTED_PROVENANCE,
+      caveat: ADVISORY_CAVEAT
     };
   }
 
@@ -301,6 +375,13 @@ class PostureCalculator {
     for (const frameworkId of frameworks) {
       const posture = this.calculateFrameworkPosture(frameworkId);
       if (posture.error) continue;
+
+      // ADR-089 §D4: an advisory (Tier D) framework contributes NO score
+      // to the overall compliance posture. Its posture object carries no
+      // `score` field by design — summing it would poison the aggregate
+      // with NaN and, worse, would let advisory themes move a number an
+      // operator reads as a compliance percentage.
+      if (posture.advisory) continue;
 
       postures.push(posture);
 

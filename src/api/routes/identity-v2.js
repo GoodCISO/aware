@@ -43,11 +43,17 @@ function resolveIdentityV2SecretKey(configSecretKey, envSecretKey) {
  * Initialize services with configuration
  */
 function initializeServices(config = {}) {
+  // Resolved ONCE, and used by BOTH the issuer and the verifier.
+  //
+  // The identity provider SIGNS agent tokens with this key; the
+  // attestation service VERIFIES them with it. If the two ever disagreed,
+  // every attestation would fail — so they must come from one resolution.
+  const secretKey = resolveIdentityV2SecretKey(
+    config.secretKey,
+    process.env.SECRET_KEY,
+  );
+
   if (!identityProvider) {
-    const secretKey = resolveIdentityV2SecretKey(
-      config.secretKey,
-      process.env.SECRET_KEY,
-    );
     identityProvider = new IdentityProviderV2({
       secretKey,
       issuer: config.issuer || 'aware-ca',
@@ -67,7 +73,21 @@ function initializeServices(config = {}) {
   
   if (!attestationService) {
     attestationService = new AttestationService({
-      trustDomain: config.trustDomain || process.env.AWARE_TRUST_DOMAIN || 'aware-prod'
+      trustDomain: config.trustDomain || process.env.AWARE_TRUST_DOMAIN || 'aware-prod',
+      // The attestation service VERIFIES the token signature. It must hold
+      // the same key the identity provider signs with, otherwise the two
+      // disagree and every attestation fails.
+      //
+      // Before this fix the service was constructed with no key at all and
+      // never checked any signature — a forged token was accepted with
+      // `verified: true` (card t_db96777e).
+      secretKey,
+      // The identity provider owns the agent-token verification rules, so
+      // the attestation service delegates the cryptographic decision to it
+      // rather than keeping its own copy of the algorithm allowlist. When
+      // ADR-088 changes the signing algorithm, this path follows without a
+      // second change.
+      verifier: (token) => identityProvider.verifyTokenSignature(token)
     });
   }
   
@@ -281,20 +301,51 @@ router.post('/verify', async (req, res) => {
 
 /**
  * POST /api/identity/verify-batch
- * Verify multiple attestation tokens
+ * Verify multiple attestation tokens.
+ *
+ * REQUEST SHAPE (pinned by test/unit/api/identity-v2-attestation-signature.test.js):
+ *   { "attestations": ["<jwt>", "<jwt>"], "targetTrustDomain": "aware-prod" }
+ *   { "attestations": [{ "token": "<jwt>", "targetTrustDomain": "..." }] }
+ *
+ * The string form is the documented shape and the one this route's own
+ * validation describes. Before this fix the route passed that array to a
+ * service that read `att.token`, so `att.token` was `undefined`,
+ * `_hashToken(undefined)` threw `ERR_INVALID_ARG_TYPE`, and the route
+ * answered HTTP 500 for every request that used its own documented input.
+ *
+ * `targetTrustDomain` at the BODY level applies to every token that does
+ * not carry its own — the batch equivalent of the single-token route's
+ * `targetTrustDomain`.
+ *
+ * RESPONSE: one result per input, in input order. Each result carries its
+ * own `verified` flag and, when it did not verify, its `error`.
  */
 router.post('/verify-batch', async (req, res) => {
   try {
-    const { attestations } = req.body;
-    
+    const { attestations, targetTrustDomain } = req.body;
+
     if (!Array.isArray(attestations)) {
       return res.status(400).json({ error: 'attestations must be an array' });
     }
-    
+
     const { attestationService } = getServices();
-    
-    const results = await attestationService.verifyBatch(attestations);
-    
+
+    // The body-level `targetTrustDomain` applies to every token that does
+    // not carry its own.
+    const results = await attestationService.verifyBatch(
+      attestations.map((att) => {
+        if (typeof att === 'string') {
+          return targetTrustDomain
+            ? { token: att, targetTrustDomain }
+            : att;
+        }
+        if (att && typeof att === 'object' && !att.targetTrustDomain && targetTrustDomain) {
+          return { ...att, targetTrustDomain };
+        }
+        return att;
+      })
+    );
+
     res.json({
       success: true,
       results: results.map((result, index) => ({
@@ -302,7 +353,7 @@ router.post('/verify-batch', async (req, res) => {
         ...result
       }))
     });
-    
+
   } catch (error) {
     console.error('Batch attestation error:', error);
     res.status(500).json({ error: error.message });

@@ -2,6 +2,42 @@
 
 All notable changes to AWARE Evolution are documented here.
 
+## [Unreleased] — Post-quantum cryptographic posture
+
+**Kanban:** t_74f5b5d8
+**Document:** `docs/pqc-posture.md`
+
+### Added
+
+- **`docs/pqc-posture.md`** — a public, dated statement of AWARE's post-quantum
+  cryptographic position: the primitives actually in use (with `file:line`
+  citations), the quantum-threat assessment, the migration path and its
+  calendar against EO 14412 / OMB M-26-15 / the NCSC timelines, and — in a
+  section of its own — **what AWARE does not do and does not claim**.
+
+  Every primitive, path, line number and measurement in it was read from, or
+  run against, the code at the commits named in the document's header. All
+  nine cited paths and every `file:line` citation were verified against
+  `main` before this was proposed.
+
+  The document states plainly that **AWARE is not post-quantum today**, and
+  that the audit chain's SHA-256 digest is **not yet digest-agile**. A
+  posture document that only lists strengths is not useful.
+
+### Also
+
+- **`package.json`** — adds `jose` (`^6.3.0`) as a dependency, alongside
+  `jsonwebtoken` (which remains the signing library). MIT, 416 KB, and a leaf
+  with zero transitive dependencies. This makes the ML-DSA path reachable
+  rather than blocked: `jsonwebtoken@9.0.3` has a closed algorithm enum with
+  no ML-DSA and no EdDSA, which is why ADR-088 chose `PS256` and recorded
+  that it "is **not** post-quantum".
+- **`src/agents/pqc-capability.js`** — the single place where the platform's
+  post-quantum capability is **measured** rather than asserted. `postQuantumReady`
+  is derived from the probe, never hardcoded.
+- **`docs/adr/ADR-085-aware-jose-pqc-adoption.md`** — the decision, the
+  measurements, and what the decision does not buy.
+
 ## [Unreleased] — Post-quantum capability probe and the `jose` adoption
 
 **Kanban:** t_19f532ac

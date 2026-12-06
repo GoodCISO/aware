@@ -6,10 +6,65 @@ const { AICM_V1_DOMAINS, AICM_V1_CONTROL_IDS } = require('./aicm-v1-catalog');
 const { MCP_TOP_10_CONTROLS, MCP_TOP_10_CONTROL_IDS } = require('./mcp-top10-catalog');
 const { ISO_42001_CONTROLS, ISO_42001_CONTROL_IDS } = require('./iso42001-catalog');
 
+// ADR-089 §D6: the FCA catalogue is a separate deliverable (the catalogue
+// card). It is required TOLERANTLY here for the same reason
+// src/api/routes/compliance.js tolerates mcp-top10-classifier: a
+// top-level require of a missing module throws at load time and takes
+// the whole compliance surface down. The guard (this card) must be
+// landable BEFORE the catalogue exists — that is the ADR's explicit
+// sequencing instruction.
+let FCA_AI_AGENTS_CONTROLS = {};
+let FCA_AI_AGENTS_CONTROL_IDS = [];
+let fcaAiAgentsCatalogLoadError = null;
+try {
+  ({
+    FCA_AI_AGENTS_CONTROLS,
+    FCA_AI_AGENTS_CONTROL_IDS
+  } = require('./fca-ai-agents-catalog'));
+} catch (err) {
+  fcaAiAgentsCatalogLoadError = err.message;
+}
+
 /**
  * Compliance Framework Definitions
  */
 const FRAMEWORKS = {
+  // ADR-089 §D1 — FCA_AI_AGENTS is Tier D: advisory regulatory guidance.
+  // This entry is the GUARD card's surface (the `binding` flag the gate
+  // reads, the scope note, the ID scheme and its provenance). The control
+  // list itself is the CATALOGUE card's deliverable
+  // (src/compliance/fca-ai-agents-catalog.js) and is wired here only if
+  // that module is present — the guard must be landable BEFORE the
+  // catalogue exists, per ADR-089 §"Successor work" item 2.
+  //
+  // `binding: 'advisory'` is load-bearing (R-D1.2). The Tier D vocabulary
+  // gate (src/compliance/advisory-gate.js) reads this flag, not the
+  // framework id, so the next advisory framework is guarded by the same
+  // mechanism.
+  FCA_AI_AGENTS: {
+    id: 'FCA_AI_AGENTS',
+    name: 'FCA AI Agents — good practice and areas for improvement',
+    version: '2026-12-05',
+    source: 'https://www.fca.org.uk/publications/good-and-poor-practice/personal-ai-agents',
+    catalogRef: './fca-ai-agents-catalog',
+    // R-D1.2: the Tier D marker. Gates the renderer's vocabulary and
+    // refuses the Tier A/B render path.
+    binding: 'advisory',
+    // R-D1.2: reproduces the D2 §1 status sentence. It is a DISCLAIMER,
+    // not a requirement statement — which is why it necessarily names
+    // "requirements" and "obligations" in order to deny them.
+    scopeNote:
+      "The FCA's good-practice examples are illustrative and non-exhaustive; " +
+      "they do not create new requirements, prescribe a single model, or " +
+      "replace firms' responsibility to meet their legal and regulatory obligations.",
+    // R-D1.3: AWARE mints the IDs; the FCA publishes none.
+    controlIdScheme: 'FCA-AG-<family><nn>',
+    controlIdProvenance:
+      'AWARE-minted; the FCA publishes no control identifiers',
+    // Controls are supplied by the catalogue card's module when present.
+    controls: FCA_AI_AGENTS_CONTROLS,
+    controlIds: FCA_AI_AGENTS_CONTROL_IDS,
+  },
   CSA_AI_CM: {
     id: 'CSA_AI_CM',
     name: 'CSA AI Controls Matrix',
@@ -674,6 +729,25 @@ class FrameworkMapper {
           crosswalkConfidence: ctrl.crosswalkConfidence || null,
           ismsRef: ctrl.ismsRef || null,
           clause: ctrl.clause || null
+        });
+      }
+    }
+
+    // ADR-089 §D8: FCA_AI_AGENTS exposes the catalogue's controls with
+    // their `polarity` and `awareness` (three-class: mapped | partial |
+    // gap). The list is empty until the catalogue card lands — the guard
+    // card deliberately does not invent controls.
+    if (frameworkId === 'FCA_AI_AGENTS') {
+      for (const [ctrlId, ctrl] of Object.entries(framework.controls || {})) {
+        controls.push({
+          id: ctrlId,
+          category: ctrlId,
+          categoryName: ctrl.name,
+          description: ctrl.description,
+          polarity: ctrl.polarity || null,
+          awareness: ctrl.awareness || null,
+          relatedObligations: ctrl.relatedObligations || [],
+          regulatoryContext: ctrl.regulatoryContext || null
         });
       }
     }

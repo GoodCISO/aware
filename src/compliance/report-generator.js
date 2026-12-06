@@ -5,6 +5,17 @@
 const { getFrameworkMapper } = require('./framework-mapper');
 const { getPostureCalculator } = require('./posture-calculator');
 const { getGapTracker } = require('./gap-tracker');
+const {
+  ADVISORY_CAVEAT,
+  AWARE_MINTED_PROVENANCE,
+  isAdvisoryFramework,
+  renderAdvisoryFramework,
+  renderTierABControl,
+  assertAdvisoryRenderingSafe,
+  assertProvenanceOnEmittedIds,
+  assertReportCarriesCaveat,
+  AdvisoryGateError
+} = require('./advisory-gate');
 
 /**
  * Report Types
@@ -64,6 +75,20 @@ class ReportGenerator {
       nextReviewDate: this.getNextReviewDate()
     };
 
+    // ADR-089 R-D1.4: the executive summary cites every framework, so it
+    // cites the advisory one too — and must therefore carry the caveat.
+    // The advisory framework contributes no score to the aggregate, so it
+    // is cited explicitly here rather than inherited from
+    // overallPosture.frameworks.
+    const advisoryFrameworks = this.getAdvisoryFrameworks();
+    if (advisoryFrameworks.length > 0) {
+      report.advisoryFrameworks = advisoryFrameworks.map((f) => f.id);
+      report.caveat = ADVISORY_CAVEAT;
+      for (const f of advisoryFrameworks) {
+        assertReportCarriesCaveat(report, f.id);
+      }
+    }
+
     this.storeReport(report);
 
     return report;
@@ -86,6 +111,16 @@ class ReportGenerator {
 
     for (const framework of frameworks) {
       if (!framework) continue;
+
+      // ADR-089 §D1 / R-D1.2: an advisory framework may NOT be rendered by
+      // the Tier A/B path. It gets its own Tier D branch below. The
+      // refusal is structural — renderTierABControl throws — so a future
+      // call site that forgets this branch fails loudly instead of
+      // silently rendering an advisory theme as a compliance row.
+      if (isAdvisoryFramework(framework)) {
+        frameworkReports.push(this.renderAdvisoryFrameworkReport(framework));
+        continue;
+      }
 
       const posture = this.postureCalculator.calculateFrameworkPosture(framework.id);
       const controls = this.frameworkMapper.getFrameworkControls(framework.id);
@@ -113,7 +148,94 @@ class ReportGenerator {
       gapSummary: this.gapTracker.getStats()
     };
 
+    // ADR-089 R-D1.4: EVERY compliance report that cites an advisory
+    // framework carries the standing caveat — including the all-
+    // frameworks report, which cites it implicitly. The caveat is
+    // attached at the report level so a reader of the executive view
+    // cannot see an FCA theme without also seeing that it is advisory.
+    this.attachAdvisoryCaveats(report, frameworkReports);
+
     this.storeReport(report);
+
+    return report;
+  }
+
+  /**
+   * Get every advisory (Tier D) framework the mapper knows about.
+   *
+   * @returns {Array<Object>}
+   */
+  getAdvisoryFrameworks() {
+    return Object.values(this.frameworkMapper.getFrameworks()).filter(isAdvisoryFramework);
+  }
+
+  /**
+   * Attach the R-D1.4 standing caveat to any report that cites an
+   * advisory framework, and assert it is present afterwards.
+   *
+   * @param {Object} report
+   * @param {Array<Object>} frameworkReports
+   * @returns {boolean} true when a caveat was attached
+   */
+  attachAdvisoryCaveats(report, frameworkReports) {
+    const cited = (frameworkReports || []).filter((f) => f && f.advisory);
+    if (cited.length === 0) return false;
+
+    report.advisoryFrameworks = cited.map((f) => f.frameworkId);
+    report.caveat = ADVISORY_CAVEAT;
+
+    // Structural, not documentary: assert rather than trust.
+    for (const f of cited) {
+      assertReportCarriesCaveat(report, f.frameworkId);
+    }
+    return true;
+  }
+
+  /**
+   * Render an advisory (Tier D) framework for an operator-facing report.
+   *
+   * ADR-089 §D1 / §D4 / R-D1.1 / R-D1.3 / R-D1.4.
+   *
+   * The shape deliberately has NO `posture` key carrying a score, NO
+   * `gaps` array keyed to regulatory severity, and NO status in the
+   * compliance sense. What it carries is the AWARE-side coverage class
+   * per theme, the AWARE-minted provenance on every emitted ID, and the
+   * standing caveat.
+   *
+   * @param {Object} framework
+   * @returns {Object}
+   */
+  renderAdvisoryFrameworkReport(framework) {
+    const controls = this.frameworkMapper.getFrameworkControls(framework.id);
+    const assessments = {};
+    for (const c of controls) {
+      const a = this.postureCalculator.assessments.get(`${framework.id}:${c.id}`);
+      if (a) assessments[c.id] = a;
+    }
+
+    const rendered = renderAdvisoryFramework(framework, controls, { assessments });
+
+    // R-D1.3: every emitted AWARE-minted ID carries its provenance.
+    assertProvenanceOnEmittedIds(rendered.controls, framework.id);
+
+    const report = {
+      frameworkId: framework.id,
+      frameworkName: framework.name,
+      advisory: true,
+      binding: 'advisory',
+      advisoryTerm: rendered.advisoryTerm,
+      coverageBreakdown: rendered.coverageBreakdown,
+      controls: rendered.controls,
+      provenance: AWARE_MINTED_PROVENANCE,
+      controlIdScheme: rendered.controlIdScheme,
+      // R-D1.4: the standing caveat travels on the report itself, not
+      // only on the framework's own page.
+      caveat: ADVISORY_CAVEAT
+    };
+
+    // Structural, not documentary (ADR-089 §D6): the rendered report is
+    // checked for binding-requirement language before it is stored.
+    assertAdvisoryRenderingSafe(report, `${framework.id} report`);
 
     return report;
   }

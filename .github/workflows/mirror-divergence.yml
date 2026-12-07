@@ -1,0 +1,94 @@
+# Mirror-divergence check (scheduled).
+#
+# WHY THIS IS SEPARATE FROM ci.yml
+# --------------------------------
+# The dev mirror (`origin` = the internal gitea instance) is a LOCALHOST
+# service. A GitHub-hosted runner cannot reach it. So the end-to-end
+# assertion — "every commit on the dev mirror is published on the shipping
+# remote" — cannot live in the GitHub-hosted CI workflow. It runs HERE,
+# on a runner that can reach the mirror.
+#
+# This is the check that would have caught the 2026-12-06 wildcard-CORS
+# incident automatically instead of by human audit: the fix commit sat on
+# the mirror, the shipping remote kept the vulnerability, and nothing
+# noticed for a day.
+#
+# HOW TO ENABLE IT
+# -----------------
+# This workflow requires a SELF-HOSTED runner that can reach the mirror.
+# On a repository with no such runner the workflow will queue forever and
+# report "Waiting for a runner to pick up the job" — that is the expected
+# state until a runner is attached. It is deliberately NOT wired to a
+# `pull_request`/`push` trigger: those would block merges on a resource
+# the project does not yet have.
+#
+# The same check can be run by hand at any time:
+#
+#   git fetch origin main && git fetch github main
+#   scripts/ci/check-mirror-divergence.sh \
+#       --mirror-ref origin/main --publish-ref github/main
+#
+# To attach a runner to this repo:
+#   Settings → Actions → Runners → New self-hosted runner, then set the
+#   runner's label to `self-hosted,aware-mirror`.
+
+name: mirror-divergence
+
+on:
+  schedule:
+    # 06:17 UTC daily. Off the hour on purpose: the fleet's other jobs fire
+    # on :00 and this one must not queue behind them.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      allow_divergence:
+        description: 'Comma-separated commit SHAs to exempt (published deliberately).'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-divergence
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: dev mirror is published on the shipping remote
+    # A self-hosted runner with the label `aware-mirror`. See the header.
+    runs-on: [self-hosted, aware-mirror]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch both remotes
+        run: |
+          git remote set-url origin "${AWARE_MIRROR_URL}"
+          git fetch origin main
+          git fetch github main
+
+      - name: Mirror-divergence guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALLOW: ${{ inputs.allow_divergence }}
+        run: |
+          set -euo pipefail
+          EXTRA=()
+          if [[ -n "${ALLOW:-}" ]]; then
+            IFS=',' read -r -a _parts <<< "$ALLOW"
+            JOINED=""
+            for p in "${_parts[@]}"; do
+              p="$(echo "$p" | tr -d '[:space:]')"
+              [[ -z "$p" ]] && continue
+              JOINED="${JOINED:+$JOINED:}$p"
+            done
+            [[ -n "$JOINED" ]] && EXTRA=(--allow-divergence "$JOINED")
+          fi
+          scripts/ci/check-mirror-divergence.sh \
+            --mirror-ref origin/main \
+            --publish-ref github/main \
+            --label "scheduled mirror-divergence check" \
+            "${EXTRA[@]+"${EXTRA[@]}"}"

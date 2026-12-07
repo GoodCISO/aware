@@ -1,11 +1,41 @@
-# ADR-085 — Effect verification: the capability-register claim, the fingerprint's order-independence, and the discriminator-value policy
+# ADR-093 — Effect verification: the capability-register claim, the fingerprint's order-independence, and the discriminator-value policy
 
 **Status:** Proposed (2026-12-01). **Re-measured** against PR #38 head `6a658dc2` on 2026-12-01; five claims of an earlier draft of this file were corrected — see §10.
 **Author:** Archimedes (Architect)
 **Amends:** ADR-084 (`docs/adr/ADR-084-aware-effect-verification.md`, Proposed, 2026-11-29, Pixel with Coder)
 **Reviewers:** required — Critic (reviewer), Sentinel (auditor), Pixel (designer), Forge (coder)
 **Supersedes:** nothing. ADR-084 is **not** superseded; this addendum fixes three decisions it left open and corrects two citations it got wrong.
-**Note on numbering:** this file is numbered ADR-085 rather than `ADR-084-A1` because `scripts/pre-commit-check.sh:137-155` enforces filename-level uniqueness of the `ADR-NNN` prefix, and an addendum suffix trips that check. The relationship to ADR-084 is stated in the header and in section 1.
+**Note on numbering:** this file is numbered ADR-093 rather than `ADR-084-A1` because `scripts/pre-commit-check.sh:137-155` enforces filename-level uniqueness of the `ADR-NNN` prefix, and an addendum suffix trips that check. The relationship to ADR-084 is stated in the header and in section 1.
+
+**Renumber history.** This document was written as **ADR-085** and was renumbered to
+**ADR-093** on 2026-12-07. It was `ADR-084-A1` before that (hence the note
+above), and `ADR-085` before it. An ADR number is a *citation key*: this repo
+cites decisions at section granularity (`§D1`, `§3`), so two documents sharing
+a number make every reference ambiguous, and the second to merge silently wins
+the key.
+
+`ADR-085` was claimed by two distinct documents:
+
+| Claim | Document | State at the renumber |
+|---|---|---|
+| A | `ADR-085-aware-jose-pqc-adoption.md` | **merged to `main`** — 16 refs |
+| B | `ADR-085-effect-verification-claim-and-fingerprint-semantics.md` (this one) | this branch, never merged |
+
+Claim A is on `main` (shipped with PR #47) and is cited by the post-quantum
+posture document, so it does not move. Claim B had never merged and was carried
+by exactly one ref, so it was the cheaper side to move. **ADR-093** was chosen
+because it was free in the *whole* population — absent from every one of the
+repository's refs (including the `refs/original`, `refs/pull` and `refs/tmp`
+namespaces), absent from the working tree, and absent from
+`docs/adr/ADR-NUMBER-RESERVATIONS.md`.
+
+The evidence probe moved with it: `docs/adr/evidence/adr-085/` is now
+`docs/adr/evidence/adr-093/`, and the path in §12 below was updated to match.
+
+A number is free only if it is free in the working tree **and** in every ref
+**and** no open decision names it as a target. See
+`docs/adr/ADR-NUMBER-RESERVATIONS.md`.
+
 **Related:** ADR-080 (`decisionChainDepth` — the same "no runtime producer" defect, measured), ADR-083 (compose credential store as single source of truth), kanban `t_4b77cf45` (this card), `t_afe5ce4b` (the critical delta finding), `t_b0deb6eb` (the outcome.success / UNCHANGED / citation findings)
 **Context:** `src/policies/effect-verifier.js`, `src/policies/tool-observation-proxy.js`, `test/unit/effect-verifier.test.js`, `test/unit/policies/effect-verification-wiring.test.js`, `GoodCISO/goodciso-web/docs/capability-register.md` §1.7.8
 **Measured on:** PR #38 head `6a658dc2`, base `09336260`. Every number below is a probe output, not an estimate; §8.12 names the probe behind each one.
@@ -448,7 +478,7 @@ Every measured claim in this addendum is reproducible from the PR #38 head (`6a6
 **The probe is committed with this ADR, next to the text it supports:**
 
 ```
-node docs/adr/evidence/adr-085/probe-all.js
+node docs/adr/evidence/adr-093/probe-all.js
 ```
 
 It must be run from a tree that has `src/policies/effect-verifier.js` (the PR #38 head, or later). It prints every measured value, so a reviewer re-derives rather than trusts.

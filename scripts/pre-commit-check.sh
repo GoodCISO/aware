@@ -104,6 +104,12 @@ if [[ -d docs/adr ]]; then
     RETIRED_EXEMPT_FILES=(
         "scripts/pre-commit-check.sh"
         "docs/adr/AWARE-FIX-2026-07-13.md"
+        # The reservation registry is the canonical place where a RETIRED
+        # number is recorded, so it must be able to name one. Without this
+        # exemption the registry cannot be added to a tree at all: the
+        # rule's own grep pattern is the retired number. Same exemption as
+        # the sibling card t_76448ad3 (7a84f063).
+        "docs/adr/ADR-NUMBER-RESERVATIONS.md"
     )
     # Build the grep alternation for the retired numbers
     RETIRED_GREP_ALT=""

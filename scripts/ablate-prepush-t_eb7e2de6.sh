@@ -9,11 +9,28 @@
 # diagnostic regression), runs the suite, and asserts that the
 # corresponding test FAILS.
 #
+# TWO FAILURE MODES THIS HARNESS IS BUILT AGAINST.
+#
+# 1. A MUTATION THAT BREAKS THE HOOK'S SYNTAX. The first version of
+#    ablation 1 spliced a per-file loop in place of the whole-mirror scan
+#    and left an extra `fi` behind. `bash -n` failed, the hook died before
+#    it ran, the test failed — and the harness reported "OK: it is a real
+#    control". That is a FALSE GREEN: the test failed because the hook was
+#    BROKEN, not because the DEFECT was detected. Every mutation is
+#    therefore checked with `bash -n` FIRST, and a mutation that does not
+#    parse is a HARNESS BUG, not a passing ablation.
+#
+# 2. A MUTATION THAT FAILS FOR THE WRONG REASON. The test must fail on
+#    its DEFECT-SPECIFIC assertion, not on some earlier assertion that
+#    trips for an unrelated reason. Each ablation therefore declares the
+#    assertion text its test is expected to fail on, and the harness checks
+#    that the failure message actually contains it.
+#
 # THE ORDER OF ABLATIONS MATTERS. Each ablation MUTATES the hook in the
-# working tree and then RESTORES it from git. If two ablations were run
-# against one mutated tree, the second would be tested against a hook that
-# was already broken in a different way — which is how a control ends up
-# passing for the wrong reason. So: mutate, test, restore, verify clean.
+# working tree and then RESTORES it from git. If two ablations ran against
+# one mutated tree, the second would be tested against a hook already
+# broken in a different way. So: mutate, syntax-check, test, restore,
+# verify clean.
 #
 # NOTE ON WHAT IS ABLATED: the hook is mutated, NOT the test. A test that
 # fails because the test itself was broken proves nothing.
@@ -24,7 +41,6 @@ cd "$REPO_ROOT"
 
 TEST_FILE="test/unit/scripts/pre-push-filter.test.js"
 HOOK="scripts/hooks/pre-push"
-HOOK_GIT="$HOOK"
 
 WORK="$(mktemp -d)"
 cleanup() { rm -rf "$WORK"; }
@@ -37,8 +53,8 @@ note() { printf '%s\n' "$*"; }
 
 # Restore the hook from HEAD and prove the tree is clean afterwards.
 restore() {
-  git checkout -- "$HOOK_GIT"
-  if ! git diff --quiet -- "$HOOK_GIT"; then
+  git checkout -- "$HOOK"
+  if ! git diff --quiet -- "$HOOK"; then
     note "FATAL: the hook was not restored cleanly"
     exit 2
   fi
@@ -56,39 +72,64 @@ run_named() {
   # the NAMED test failed.
   if [[ $rc -ne 0 ]]; then
     note "    --- failing output:"
-    grep -E '^(not ok|  AssertionError|  expected|  actual|  \* )' "$out" | head -20 | sed 's/^/    /'
+    grep -E 'AssertionError' "$out" | head -5 | sed 's/^/    /'
   fi
   return $rc
 }
 
-# ablation <name> <test-name-pattern> <mutation-commands...>
+# ablation <name> <test-name-pattern> <expected-assertion-fragment> <mutation>
 #
-# The mutation commands receive the hook file as $1 and edit it in place.
+# The mutation is a shell snippet; it receives the hook path as $1.
 ablation() {
   local name="$1"; shift
   local pattern="$1"; shift
+  local expect="$1"; shift
   note ""
   note "── ABLATION: $name"
   note "   test: $pattern"
+  note "   must fail on: \"$expect\""
 
   # Apply the mutation.
   # `bash -c SCRIPT NAME ARG1` → $0=NAME, $1=ARG1. The mutation scripts
   # read the hook path from $1, so NAME must be a placeholder.
   bash -c "$*" _ "$HOOK"
 
-  if git diff --quiet -- "$HOOK_GIT"; then
+  if git diff --quiet -- "$HOOK"; then
     note "   FAIL: the mutation changed nothing — the ablation is a no-op"
     FAIL=$((FAIL + 1))
     restore
     return
   fi
 
+  # GUARD 1: the mutation must leave the hook PARSEABLE. A syntax error
+  # kills the hook before it can exhibit the defect, so the test would fail
+  # for a reason that has nothing to do with the defect.
+  if ! bash -n "$HOOK" 2>"$WORK/syntax.txt"; then
+    note "   FAIL: the mutation broke the hook's SYNTAX — the test would fail"
+    note "         because the hook is broken, not because the defect was detected."
+    note "         This is a HARNESS BUG, not a passing ablation."
+    sed 's/^/         /' "$WORK/syntax.txt" | head -5
+    FAIL=$((FAIL + 1))
+    restore
+    return
+  fi
+
+  local out="$WORK/out.txt"
   if run_named "$pattern"; then
     note "   FAIL: the test still PASSED with the defect re-introduced — it is VACUOUS"
     FAIL=$((FAIL + 1))
   else
-    note "   OK: the test FAILED with the defect re-introduced — it is a real control"
-    PASS=$((PASS + 1))
+    # GUARD 2: the failure must be on the DEFECT-SPECIFIC assertion.
+    if grep -qF "$expect" "$out"; then
+      note "   OK: the test FAILED on the defect-specific assertion — it is a real control"
+      PASS=$((PASS + 1))
+    else
+      note "   FAIL: the test failed, but NOT on the expected assertion:"
+      note "         expected a failure mentioning: $expect"
+      note "         actual failures:"
+      grep -E 'AssertionError' "$out" | head -5 | sed 's/^/         /'
+      FAIL=$((FAIL + 1))
+    fi
   fi
 
   restore
@@ -117,18 +158,22 @@ fi
 # PR #39's first fix. Re-introduce the loop that spawned one gitleaks
 # process per changed file.
 #
-# The mutation is applied to the CURRENT hook's single-scan block: replace
-# the whole-mirror scan with the per-file loop.
+# The mutation replaces the whole-mirror scan AND the diagnostic block with
+# the per-file loop, and closes the `if` it opens — so the hook still
+# parses, and the ONLY behavioural difference is the per-file loop.
 ablation "per-file gitleaks loop (PR #39 fix 1)" \
   "ONE gitleaks scan" \
+  "the hook must run exactly ONE gitleaks scan over the mirror" \
   '
 f="$1"
 python3 - "$f" <<"PYEOF"
-import sys, re
+import sys
 p = sys.argv[1]
 s = open(p).read()
 start = s.index("        GITLEAKS_REPORT=")
-end = s.index("    fi\n", s.index("FAILED=1", start)) + len("    fi\n")
+# The block to replace ends at the `fi` that closes the `if command -v gitleaks`
+# — which is the `    fi` at the end of the gitleaks section.
+tail_anchor = s.index("    # ── Content rules (mirrors the A1 CI lint jobs) ────────────────────", start)
 loop = """        PER_FILE_FAILED=0
         while IFS= read -r f; do
             [[ -z "$f" ]] && continue
@@ -148,8 +193,9 @@ loop = """        PER_FILE_FAILED=0
             FAILED=1
         fi
     fi
+
 """
-s = s[:start] + loop + s[end:]
+s = s[:start] + loop + s[tail_anchor:]
 open(p, "w").write(s)
 PYEOF
 '
@@ -159,6 +205,7 @@ PYEOF
 # public-boundary checker is handed the deleted path again.
 ablation "deleted-file guard removed (PR #39 fix 2)" \
   "DELETED scripts/ file" \
+  "a push that DELETES a scripts/ file must be accepted" \
   '
 f="$1"
 python3 - "$f" <<"PYEOF"
@@ -182,6 +229,7 @@ PYEOF
 # cannot be what makes it fail — the SCOPE assertion must.
 ablation "empty-tree range narrowed to HEAD..SHA (PR #39 fix 3)" \
   "empty-tree range.s SCOPE" \
+  "the hook must report its scan scope" \
   '
 f="$1"
 python3 - "$f" <<"PYEOF"
@@ -201,6 +249,7 @@ PYEOF
 # back to naming only the ref.
 ablation "offending-file diagnostic removed (card item 4)" \
   "gitleaks block message NAMES" \
+  "the block message must name the offending file leak_one.js" \
   '
 f="$1"
 python3 - "$f" <<"PYEOF"

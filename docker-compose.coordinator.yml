@@ -36,7 +36,7 @@
 #   curl -sS http://127.0.0.1:18081/version # coordinator identity
 #
 # [date-redacted]: Ollama sidecar REMOVED. The coordinator's mode is an
-# OPERATOR setting, read from the credential store (ADR-084) - it is no
+# OPERATOR setting, read from the credential store (ADR-091) - it is no
 # longer pinned to `online` by this file. On this host the store carries
 # `AWARE_MODE=hybrid`, which keeps the host's Ollama daemon reachable at
 # OLLAMA_URL as a fallback tier. See docs/adr/ADR (internal) amendment at
@@ -80,7 +80,7 @@ volumes:
     name: aware-2-audit-data
   # aware-2-ollama-models REMOVED [date-redacted]: Ollama sidecar deprecated.
   # The coordinator's mode is an operator setting read from the credential
-  # store (ADR-084). See ADR (internal)
+  # store (ADR-091). See ADR (internal)
   # amendment at the bottom of that file. The named volume can be
   # cleaned up with:
   #   docker volume rm aware-2-ollama-models
@@ -260,9 +260,9 @@ services:
       # network access only.
       - COORDINATOR_HOST=${COORDINATOR_HOST:-0.0.0.0}
       - COORDINATOR_PORT=8080
-      # ADR-084: AWARE_MODE is NOT declared here.
+      # ADR-091: AWARE_MODE is NOT declared here.
       #
-      # It was `AWARE_MODE=${AWARE_MODE:-online}` until ADR-084. The
+      # It was `AWARE_MODE=${AWARE_MODE:-online}` until ADR-091. The
       # `environment:` block WINS over `env_file:` on every key it names,
       # so that line did not merely default the mode - it OVERRODE the
       # operator's credential store, which is the one place AWARE_MODE
@@ -302,7 +302,7 @@ services:
       # default produced an `online` coordinator that crash-looped on
       # the guard.
       - AWARE_REQUEST_TIMEOUT_MS=${AWARE_REQUEST_TIMEOUT_MS:-120000}
-      # ADR-084: AWARE_REQUEST_COST_CAP_USD is NOT declared here either.
+      # ADR-091: AWARE_REQUEST_COST_CAP_USD is NOT declared here either.
       #
       # Same mechanism, same fix. It was
       # `AWARE_REQUEST_COST_CAP_USD=${AWARE_REQUEST_COST_CAP_USD:-1.0}`,
@@ -348,7 +348,7 @@ services:
       # already honours options.model; AWARE now passes it through, and
       # this env var selects it. MiniMax-M3.1-Flash is the default.
       #
-      # ADR-084: AWARE_PROVIDER_MODEL is NOT declared here either.
+      # ADR-091: AWARE_PROVIDER_MODEL is NOT declared here either.
       #
       # ADR-083 left it declared, on the reasoning that a non-secret
       # operator-tunable setting is different from a secret. That
@@ -457,7 +457,7 @@ services:
     # the old soft behaviour (offline / CI bring-up with no credentials)
     # sets AWARE_CREDENTIALS_REQUIRED=false; the default is loud.
     #
-    # PRECEDENCE (ADR-083, corrected by ADR-084): Compose merges
+    # PRECEDENCE (ADR-083, corrected by ADR-091): Compose merges
     # `environment:` and `env_file:` into one container environment, and
     # `environment:` WINS on every key it names. That is a SHADOWING
     # rule, not a "secrets versus tunables" rule: it applies to EVERY
@@ -470,7 +470,7 @@ services:
     # on the theory that a non-secret operator-tunable is different from
     # a secret. It is not different - the compose default shadowed the
     # store's value for all three, exactly as it shadowed the provider
-    # key. ADR-084 removed all three. The invariant is now uniform:
+    # key. ADR-091 removed all three. The invariant is now uniform:
     #
     #   A key the credential store owns is ABSENT from this service's
     #   `environment:` block.
@@ -513,7 +513,7 @@ services:
         condition: service_healthy
       # [date-redacted]: ollama-sidecar dependency REMOVED. Ollama sidecar
       # no longer exists as a container. The coordinator's mode is an
-      # operator setting (ADR-084) - in `hybrid` it reaches the host's
+      # operator setting (ADR-091) - in `hybrid` it reaches the host's
       # Ollama daemon over the network rather than a sidecar container, so
       # there is still no second-tier container to wait for here.
       # ollama-sidecar:
@@ -530,7 +530,7 @@ services:
 
   # ─── 3. Ollama sidecar ───────────────────────────────────────
   # REMOVED [date-redacted]. The coordinator's mode is an operator setting
-  # read from the credential store (ADR-084); there is no sidecar container
+  # read from the credential store (ADR-091); there is no sidecar container
   # either way. See ADR (internal) amendment for the rationale.
   # Previous block (kept here commented for archaeology):
   #
@@ -577,7 +577,7 @@ services:
   # 3. Restore the `coordinator.depends_on.ollama-sidecar` block.
   # 4. Restore the `coordinator.environment.OLLAMA_URL` line.
   # 5. Set `AWARE_MODE=offline` (or hybrid) in the CREDENTIAL STORE - the
-  #    store owns the mode since ADR-084, and the compose file no longer
+  #    store owns the mode since ADR-091, and the compose file no longer
   #    declares AWARE_MODE at all.
   # 6. Set `AWARE_LORA_RELOADER_ENABLED=true` if you want live LoRA swap.
 

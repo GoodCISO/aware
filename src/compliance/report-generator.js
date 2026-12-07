@@ -11,6 +11,7 @@ const {
   isAdvisoryFramework,
   renderAdvisoryFramework,
   renderTierABControl,
+  assertTierABAllowed,
   assertAdvisoryRenderingSafe,
   assertProvenanceOnEmittedIds,
   assertReportCarriesCaveat,
@@ -113,14 +114,25 @@ class ReportGenerator {
       if (!framework) continue;
 
       // ADR-089 §D1 / R-D1.2: an advisory framework may NOT be rendered by
-      // the Tier A/B path. It gets its own Tier D branch below. The
-      // refusal is structural — renderTierABControl throws — so a future
-      // call site that forgets this branch fails loudly instead of
-      // silently rendering an advisory theme as a compliance row.
+      // the Tier A/B path. It gets its own Tier D branch below.
+      //
+      // The branch is a FAST PATH; `assertTierABAllowed` below is the
+      // STRUCTURAL backstop. MEASURED DEFECT (t_4989fe9d): the refusal
+      // used to be this branch ALONE, and the comment here claimed
+      // "the refusal is structural — renderTierABControl throws — so a
+      // future call site that forgets this branch fails loudly". That
+      // was FALSE: the Tier A/B path never called renderTierABControl,
+      // so deleting this branch silently rendered an advisory theme as
+      // a compliance row. The backstop below is what makes the claim
+      // true.
       if (isAdvisoryFramework(framework)) {
         frameworkReports.push(this.renderAdvisoryFrameworkReport(framework));
         continue;
       }
+
+      // The structural refusal, at the point that stamps a Tier A/B
+      // status onto a control.
+      assertTierABAllowed(framework, 'generateDetailedComplianceReport');
 
       const posture = this.postureCalculator.calculateFrameworkPosture(framework.id);
       const controls = this.frameworkMapper.getFrameworkControls(framework.id);
@@ -228,6 +240,13 @@ class ReportGenerator {
       controls: rendered.controls,
       provenance: AWARE_MINTED_PROVENANCE,
       controlIdScheme: rendered.controlIdScheme,
+      // MEASURED DEFECT (t_4989fe9d, 2026-12-06): the catalogue's LOAD
+      // status was never surfaced, so a catalogue that FAILED TO LOAD
+      // rendered as `coverageBreakdown: {total: 0}` — indistinguishable
+      // from "this advisory framework has no coverage yet". A silent
+      // zero reads as a measured finding; a missing catalogue is an
+      // unmeasured one. The status says which it is.
+      catalogueStatus: this.frameworkMapper.getAdvisoryCatalogueStatus(),
       // R-D1.4: the standing caveat travels on the report itself, not
       // only on the framework's own page.
       caveat: ADVISORY_CAVEAT

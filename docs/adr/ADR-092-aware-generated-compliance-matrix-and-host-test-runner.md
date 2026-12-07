@@ -1,4 +1,4 @@
-# ADR-083 — Generated compliance matrix and a host-correct unit-test runner
+# ADR-092 — Generated compliance matrix and a host-correct unit-test runner
 
 **Status:** Proposed (2026-11-21)
 **Author:** Alfie (orchestrator)

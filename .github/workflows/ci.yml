@@ -313,23 +313,47 @@ jobs:
       # this step deliberately introduces a divergence and asserts the
       # guard CATCHES it. If this step fails, the guard is broken (or
       # inert) and the whole job is a false green.
+      #
+      # TWO THINGS THIS STEP GETS RIGHT THAT AN EARLIER DRAFT GOT WRONG:
+      #
+      # 1. The probe commit is EMPTY (`--allow-empty`) and the working tree
+      #    is NOT wiped. An earlier draft ran `git checkout --orphan` and
+      #    then `git rm -rf .` — which DELETED scripts/ci/check-mirror-
+      #    divergence.sh from the worktree, so the guard it was trying to
+      #    exercise no longer existed. The step then "caught a divergence"
+      #    that was really a missing-file error (exit 127) and failed at
+      #    the grep that was supposed to quote the evidence.
+      #
+      # 2. The assertion is on the guard's EXIT CODE, and specifically on
+      #    exit 1 (DIVERGENCE), not merely on "non-zero". The guard exits
+      #    2 for a usage/environment error — a ref it could not resolve.
+      #    Treating exit 2 as "the guard caught the divergence" would be a
+      #    FALSE GREEN: the control would pass on a guard that never
+      #    compared anything. The log is printed unconditionally so the
+      #    evidence is visible either way.
       - name: NON-VACUITY CONTROL — the guard must catch a deliberate divergence
         run: |
           set -euo pipefail
           echo "  (introducing a mirror-only commit to prove the guard can fail)"
           git checkout --orphan ci-mirror-only-probe
-          git rm -rf . >/dev/null 2>&1 || true
-          echo "probe" > .ci-mirror-probe
-          git add .ci-mirror-probe
           git -c user.name=ci -c user.email=ci@example.invalid \
-            commit -q -m "ci: deliberate mirror-only probe commit"
+            commit -q --allow-empty -m "ci: deliberate mirror-only probe commit"
           PROBE_SHA="$(git rev-parse HEAD)"
-          if scripts/ci/check-mirror-divergence.sh \
-               --mirror-ref "$PROBE_SHA" \
-               --publish-ref "refs/remotes/origin/main" \
-               --label "non-vacuity control" > /tmp/probe.log 2>&1; then
-            echo "✗ THE GUARD DID NOT CATCH THE DELIBERATE DIVERGENCE — it is inert."
-            cat /tmp/probe.log
+          set +e
+          scripts/ci/check-mirror-divergence.sh \
+            --mirror-ref "$PROBE_SHA" \
+            --publish-ref "refs/remotes/origin/main" \
+            --label "non-vacuity control" > /tmp/probe.log 2>&1
+          GUARD_EXIT=$?
+          set -e
+          cat /tmp/probe.log
+          if [[ "$GUARD_EXIT" -ne 1 ]]; then
+            echo "✗ THE GUARD DID NOT CATCH THE DELIBERATE DIVERGENCE (exit $GUARD_EXIT) — it is inert."
+            echo "    exit 1 = divergence detected; exit 2 = the guard could not resolve a ref."
+            exit 1
+          fi
+          if ! grep -q 'DIVERGENCE' /tmp/probe.log; then
+            echo "✗ the guard exited 1 but did not report DIVERGENCE — the evidence is missing."
             exit 1
           fi
           echo "  ✓ the guard caught the deliberate divergence:"

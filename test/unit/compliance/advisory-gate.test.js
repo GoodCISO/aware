@@ -37,6 +37,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const {
   ADVISORY_VOCABULARY,
@@ -61,7 +62,9 @@ const {
   isDisclaimerScopeNote,
   assertScopeNoteIsDisclaimer,
   assertProvenanceOnEmittedIds,
-  assertReportCarriesCaveat
+  assertReportCarriesCaveat,
+  sanitiseAdvisoryFrameworkEntry,
+  splitClauses
 } = require('../../../src/compliance/advisory-gate');
 
 const {
@@ -622,9 +625,17 @@ const CATALOGUE_PATH = path.join(
  * so no require-cache busting and no file is written. The previous value
  * is restored afterwards, so the real catalogue is never disturbed.
  *
+ * The callback may be ASYNC: the restore is deferred until the promise
+ * settles, so an async test sees the stub for its whole duration. (A
+ * synchronous restore around an async callback would restore the
+ * catalogue before the awaited work ran — the stub would be gone by the
+ * time the route read it, and the test would assert against the EMPTY
+ * catalogue.)
+ *
  * @param {Function} fn
+ * @param {Object} [controls]
  */
-function withStubCatalogue(fn, controls) {
+async function withStubCatalogue(fn, controls) {
   const entry = FRAMEWORKS.FCA_AI_AGENTS;
   const previous = entry.controls;
 
@@ -640,7 +651,7 @@ function withStubCatalogue(fn, controls) {
   };
 
   try {
-    fn();
+    await fn();
   } finally {
     entry.controls = previous;
   }
@@ -1186,4 +1197,621 @@ test('DEFECT 7: the advisory REPORT carries the catalogue status', () => {
   assert.doesNotThrow(() =>
     assertAdvisoryRenderingSafe(report, 'advisory report with catalogueStatus')
   );
+});
+
+// ---------------------------------------------------------------------------
+// RE-REVIEW FINDINGS (t_045878ac, 2026-12-07)
+// ---------------------------------------------------------------------------
+//
+// The re-review of `feat/fca-advisory-gate-t_4989fe9d` @ `48254bac`
+// found 1 critical, 3 major and 3 minor. Every test below exists because
+// a defect was MEASURED, not because a shape seemed worth covering.
+//
+// The rule this file follows: an assertion that passes both ways pins
+// nothing. Where the guard had a hole, the hole was reachable with one
+// extra clause, and the test suite was green while the hole was open.
+//
+// C1 is the one that matters most: a live regulatory misstatement on an
+// operator-facing surface, at HTTP 200, with no error and no caveat. Its
+// test asserts on the SERVED RESPONSE — not on the scanner's return
+// value — because the previous D6 test asserted on the rendering and the
+// route still leaked.
+//
+// ---------------------------------------------------------------------------
+
+const ROUTE_URL = pathToFileURL(
+  path.join(__dirname, '..', '..', '..', 'src', 'api', 'routes', 'compliance.js')
+).href;
+
+/**
+ * Drive the `GET /api/compliance/frameworks/:frameworkId` route handler
+ * with a minimal Express-shaped request/response pair.
+ *
+ * The route is exercised through its own handler, with NO server and NO
+ * supertest: the response is captured as a JSON payload, which is
+ * exactly what the HTTP layer would serialise. That is what makes the
+ * assertion "on the served response" rather than "on the scanner".
+ *
+ * @param {string} frameworkId
+ * @returns {{status: number, payload: Object}}
+ */
+async function callFrameworkRoute(frameworkId) {
+  delete require.cache[require.resolve('../../../src/api/routes/compliance.js')];
+  const mod = await import(ROUTE_URL + '?cb=' + Date.now());
+  const router = mod.default || mod;
+  const layer = router.stack.find(
+    (l) => l.route && l.route.path === '/frameworks/:frameworkId' && l.route.methods.get
+  );
+  assert.ok(layer, 'the GET /frameworks/:frameworkId route must be registered');
+
+  const responses = [];
+  let lastStatus = 200;
+  const res = {
+    status(code) { lastStatus = code; return res; },
+    json(payload) {
+      responses.push({ status: lastStatus, payload });
+      lastStatus = 200;
+      return res;
+    }
+  };
+
+  await layer.route.stack[0].handle({ params: { frameworkId } }, res, () => {});
+
+  assert.strictEqual(responses.length, 1, 'the route must respond exactly once');
+  return responses[0];
+}
+
+// ---------------------------------------------------------------------------
+// C1 (critical) — the route returned the RAW framework block, so the
+// UNSCANNED `regulatoryContext` reached the operator at HTTP 200.
+// ---------------------------------------------------------------------------
+
+test('C1: unscanned regulatoryContext does NOT reach the served HTTP response', async () => {
+  // THE PLANT. A catalogue whose ONE control carries a
+  // `regulatoryContext` that asserts a requirement:
+  //
+  //   'REQUIRED regulatory compliance obligation.'
+  //
+  // `regulatoryContext` was scanned by NO function in the guard before
+  // this fix, and the route returned the RAW framework block, whose
+  // `controls` IS the raw catalogue map. So this string reached the
+  // operator verbatim beside the scanned control list.
+  const POISON = 'REQUIRED regulatory compliance obligation.';
+
+  const poisonedControls = {
+    'FCA-AG-P02': {
+      id: 'FCA-AG-P02',
+      name: 'Consumer clarity and control over an AI agent',
+      description: 'Consumers can see what an AI agent does and can intervene.',
+      polarity: 'positive',
+      awareness: 'partial',
+      relatedObligations: ['Consumer Duty'],
+      regulatoryContext: POISON
+    }
+  };
+
+  let response;
+  await withStubCatalogue(async () => {
+    response = await callFrameworkRoute('FCA_AI_AGENTS');
+  }, poisonedControls);
+
+  // THE ASSERTION: on the SERVED RESPONSE, not on the scanner's return.
+  //
+  // Before this fix the response was HTTP 200 and the body carried
+  // `"regulatoryContext":"REQUIRED regulatory compliance obligation."`
+  // verbatim, beside the scanned control list, with no error and no
+  // caveat attached to that string.
+  const body = JSON.stringify(response.payload);
+
+  assert.ok(
+    !body.includes('REQUIRED'),
+    `the served response must not carry binding language: ${body}`
+  );
+  assert.ok(
+    !body.includes('REQUIRED regulatory compliance obligation'),
+    `the planted string must not reach the operator: ${body}`
+  );
+
+  // The guard is FAIL-CLOSED (ADR-089 §D6): a breach throws rather
+  // than degrading to a warning, and the route reports the breach with
+  // its own code rather than a generic INTERNAL_ERROR. Either way the
+  // operator gets NO binding language — but they get a machine-readable
+  // reason, and the offending TEXT is never echoed back.
+  assert.strictEqual(response.status, 500);
+  assert.strictEqual(response.payload.error, 'ADVISORY_VOCABULATION_BREACH');
+  assert.strictEqual(
+    response.payload.code,
+    ADVISORY_ERROR_CODES.VOCABULATION_BREACH
+  );
+  assert.ok(
+    !JSON.stringify(response.payload).includes('REQUIRED'),
+    'the error body must not echo the offending text'
+  );
+});
+
+test('C1: the served response carries NO raw catalogue prose', async () => {
+  // The load-bearing half of C1: the raw framework block defeats ANY
+  // per-field scan added later, because the scan and the leak sit on
+  // different fields of the SAME object. So the served response must
+  // carry the framework's METADATA and not the catalogue's objects.
+  const poisonedControls = {
+    'FCA-AG-P02': {
+      id: 'FCA-AG-P02',
+      name: 'Consumer clarity and control over an AI agent',
+      description: 'Consumers can see what an AI agent does and can intervene.',
+      polarity: 'positive',
+      awareness: 'partial',
+      relatedObligations: ['Consumer Duty'],
+      regulatoryContext: 'A context sentence that is fine.'
+    }
+  };
+
+  let response;
+  await withStubCatalogue(async () => {
+    response = await callFrameworkRoute('FCA_AI_AGENTS');
+  }, poisonedControls);
+
+  const framework = response.payload.framework;
+  assert.ok(framework, 'the response must carry the framework entry');
+  assert.strictEqual(framework.id, 'FCA_AI_AGENTS');
+  assert.strictEqual(framework.binding, 'advisory');
+
+  // The raw catalogue map must NOT be on the entry.
+  assert.strictEqual(
+    framework.controls,
+    undefined,
+    'the served framework entry must not carry the raw catalogue map'
+  );
+  assert.strictEqual(
+    framework.controlIds,
+    undefined,
+    'the served framework entry must not carry the raw control id list'
+  );
+});
+
+test('C1: the served framework entry is the SANITISED one, with the coverage count', async () => {
+  const poisonedControls = {
+    'FCA-AG-P02': {
+      id: 'FCA-AG-P02',
+      name: 'Consumer clarity and control over an AI agent',
+      description: 'Consumers can see what an AI agent does and can intervene.',
+      polarity: 'positive',
+      awareness: 'partial',
+      relatedObligations: ['Consumer Duty']
+    }
+  };
+
+  let response;
+  await withStubCatalogue(async () => {
+    response = await callFrameworkRoute('FCA_AI_AGENTS');
+  }, poisonedControls);
+
+  const framework = response.payload.framework;
+
+  // The count is a coverage FACT, not prose, and it is useful.
+  assert.strictEqual(framework.controlCount, 1);
+
+  // And the entry carries no binding language at all.
+  assert.deepStrictEqual(
+    scanRenderedBindingLanguage(framework),
+    [],
+    'the served framework entry must carry no binding language'
+  );
+});
+
+test('C1: regulatoryContext is scanned by the CATALOGUE scan', () => {
+  // The second half of the C1 fix: the field joins the scanned set in
+  // `assertCatalogueAdvisoryVocabulary`, so the catalogue itself is
+  // guarded, not only the renderer.
+  const poisoned = {
+    'FCA-AG-P02': {
+      ...FIXTURE_CATALOGUE['FCA-AG-P02'],
+      regulatoryContext: 'REQUIRED regulatory compliance obligation.'
+    }
+  };
+  assert.throws(
+    () => assertCatalogueAdvisoryVocabulary(poisoned, { label: 'poisoned catalogue' }),
+    (err) => err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
+      err.findings.some((f) => f.controlId === 'FCA-AG-P02' && f.field === 'regulatoryContext')
+  );
+});
+
+test('C1: regulatoryContext is scanned by the CONTROL RENDERER', () => {
+  // The renderer is the path the posture and the single-control view
+  // use, so the field must be scanned there too.
+  const poisoned = {
+    ...FIXTURE_CATALOGUE['FCA-AG-P02'],
+    regulatoryContext: 'REQUIRED regulatory compliance obligation.'
+  };
+  assert.throws(
+    () => renderAdvisoryControl(ADVISORY_FRAMEWORK, poisoned),
+    (err) => err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH
+  );
+});
+
+test('C1: a CLEAN regulatoryContext is emitted, not dropped', () => {
+  // The fix must not have over-blocked: a legitimate regulatory context
+  // must still reach the operator.
+  const clean = {
+    ...FIXTURE_CATALOGUE['FCA-AG-P02'],
+    regulatoryContext: 'Consumer-facing expectations sit inside the existing Consumer Duty outcomes.'
+  };
+  const rendered = renderAdvisoryControl(ADVISORY_FRAMEWORK, clean);
+  assert.strictEqual(
+    rendered.regulatoryContext,
+    clean.regulatoryContext,
+    'a clean regulatoryContext must survive the render'
+  );
+});
+
+// ---------------------------------------------------------------------------
+// M1 (major) — the per-segment exemption was bypassable by any
+// clause-joining punctuation that is not `.`/`!`/`?`/`;`/newline.
+// ---------------------------------------------------------------------------
+
+test('M1: EVERY measured clause-joining bypass is CAUGHT', () => {
+  // The five strings the reviewer measured as scanning CLEAN at
+  // `48254bac`. Each is a disclaimer clause joined to a requirement
+  // clause by a comma, a spaced hyphen, a colon or an open-paren.
+  const bypasses = [
+    'This does not create new requirements, and the firm must comply with SM&CR',
+    'This does not create new requirements, but the firm must comply',
+    'does not create new requirements - the firm must comply',
+    'Does not create new requirements: the firm must comply with the rules',
+    'Does not create new requirements (the firm must comply with SM&CR)'
+  ];
+
+  for (const bypass of bypasses) {
+    const findings = scanRenderedBindingLanguage({ description: bypass });
+    assert.ok(
+      findings.length > 0,
+      `the bypass must be CAUGHT: ${JSON.stringify(bypass)}`
+    );
+    assert.ok(
+      findings.some((f) => f.term.toLowerCase() === 'must'),
+      `the bypass must flag "must": ${JSON.stringify(bypass)}`
+    );
+
+    assert.strictEqual(
+      isDisclaimerScopeNote(bypass),
+      false,
+      `a string that asserts a requirement is not a disclaimer: ${JSON.stringify(bypass)}`
+    );
+  }
+});
+
+test('M1: the requirement clause FIRST and the disclaimer SECOND is caught', () => {
+  // Order must not matter. This is the more likely authoring mistake.
+  const poisoned = 'The firm must comply with SM&CR, and this does not create new requirements.';
+  const findings = scanRenderedBindingLanguage({ description: poisoned });
+  assert.ok(findings.length > 0, `the bypass must be CAUGHT: ${JSON.stringify(poisoned)}`);
+  assert.strictEqual(isDisclaimerScopeNote(poisoned), false);
+});
+
+test('M1: the fix did not over-block the REAL disclaimers', () => {
+  // A fix that catches the legitimate disclaimer is not a fix, it is a
+  // new outage. These are the exact strings the framework and the ADR
+  // ship, plus the standing caveat.
+  const real = [
+    FRAMEWORKS.FCA_AI_AGENTS.scopeNote,
+    ADVISORY_CAVEAT,
+    "These examples are illustrative and non-exhaustive. They do not create new requirements, prescribe a single model or replace firms' responsibility to meet their legal and regulatory obligations."
+  ];
+
+  for (const note of real) {
+    assert.deepStrictEqual(
+      scanRenderedBindingLanguage({ note }),
+      [],
+      `a real disclaimer must produce no findings: ${JSON.stringify(note)}`
+    );
+    assert.ok(
+      isDisclaimerScopeNote(note),
+      `a real disclaimer must remain a disclaimer: ${JSON.stringify(note)}`
+    );
+  }
+});
+
+test('M1: an em-dash and a hyphen are clause boundaries, an identifier hyphen is not', () => {
+  // The em-dash and the spaced hyphen separate clauses; the hyphen
+  // inside an identifier does not, and must not split a sentence into
+  // fragments that lose the disclaimer.
+  const emdash = 'This does not create new requirements — the firm must comply with SM&CR';
+  assert.ok(scanRenderedBindingLanguage({ x: emdash }).length > 0);
+
+  // `FCA-AG-F04` and `non-exhaustive` keep their hyphens.
+  const clauses = splitClauses('FCA-AG-F04 covers non-exhaustive themes');
+  assert.strictEqual(clauses.length, 1, 'an identifier hyphen is not a clause boundary');
+});
+
+test('M1: a disclaimer does NOT reach across a sentence boundary', () => {
+  const poisoned = 'This does not create new requirements. The firm must comply with SM&CR.';
+  const findings = scanRenderedBindingLanguage({ x: poisoned });
+  assert.ok(findings.length > 0, 'the disclaimer must not excuse the next sentence');
+});
+
+// ---------------------------------------------------------------------------
+// M2 (major) — the "structural backstop at every point that stamps a
+// Tier A/B status" claim was FALSE on the posture and matrix paths.
+// ---------------------------------------------------------------------------
+
+test('M2: the POSTURE stamp refuses an advisory framework (not just a branch)', () => {
+  // The posture used to be a BRANCH with nothing behind it: ablating
+  // only the `if` block gave the advisory framework
+  // `{"score":1,"percentage":100,"status":"EXCELLENT"}` and inserted it
+  // into `calculateOverallPosture().frameworks` as a SCORING framework.
+  //
+  // The backstop is now at the stamp site — `calculateTierABPosture`,
+  // a SEPARATE, NAMED method — so removing the branch makes the stamp
+  // THROW, and removing the BACKSTOP can be distinguished from
+  // removing the branch. (With both in one method, the assertion
+  // pinned neither, and the ablation proved it: removing the backstop
+  // left the suite GREEN.)
+  const mapper = getFrameworkMapper();
+  const framework = mapper.getFramework('FCA_AI_AGENTS');
+  assert.ok(isAdvisoryFramework(framework), 'the fixture must be advisory');
+
+  const calculator = new PostureCalculator();
+
+  // The STAMP refuses an advisory framework.
+  assert.throws(
+    () => calculator.calculateTierABPosture(framework),
+    (err) => err instanceof AdvisoryGateError &&
+      err.code === ADVISORY_ERROR_CODES.TIER_AB_REFUSED
+  );
+
+  // And the public entry point reaches the same refusal: with the
+  // advisory branch removed, the fallback is the stamp, and the stamp
+  // refuses. This is the END-TO-END consequence the reviewer measured.
+  const entry = FRAMEWORKS.FCA_AI_AGENTS;
+  const previousBinding = entry.binding;
+  entry.binding = 'advisory';
+  try {
+    // The advisory branch is taken because the framework IS advisory;
+    // to exercise the fallback we call the stamp directly, which is
+    // exactly what the branch-removal ablation reaches.
+    assert.throws(
+      () => calculator.calculateTierABPosture(entry),
+      (err) => err.code === ADVISORY_ERROR_CODES.TIER_AB_REFUSED
+    );
+  } finally {
+    entry.binding = previousBinding;
+  }
+});
+
+test('M2: the MATRIX stamp refuses an advisory framework (not just a branch)', () => {
+  // The matrix stamped `status: 'IMPLEMENTED'` with no refusal behind
+  // it. The backstop is now at the stamp site —
+  // `stampTierABMatrixRow`, a SEPARATE, NAMED method — so the
+  // assertion can distinguish "the advisory branch was removed" from
+  // "the backstop was removed".
+  const mapper = getFrameworkMapper();
+  const framework = mapper.getFramework('FCA_AI_AGENTS');
+  assert.ok(isAdvisoryFramework(framework), 'the fixture must be advisory');
+
+  assert.throws(
+    () => mapper.stampTierABMatrixRow(framework, ['FCA-AG-F02']),
+    (err) => err instanceof AdvisoryGateError &&
+      err.code === ADVISORY_ERROR_CODES.TIER_AB_REFUSED
+  );
+});
+
+test('M2: the MATRIX stamp still renders a BINDING framework', () => {
+  // The backstop must not have changed any existing framework's
+  // behaviour — the card's scope clause.
+  const mapper = getFrameworkMapper();
+  const binding = mapper.getFramework('ISO_42001');
+  const row = mapper.stampTierABMatrixRow(binding, ['A.9.4']);
+  assert.strictEqual(row.controls[0].status, 'IMPLEMENTED');
+});
+
+test('M2: a BINDING framework is still allowed at both stamp sites', () => {
+  // The backstops must not have changed any existing framework's
+  // behaviour — the card's scope clause.
+  const mapper = getFrameworkMapper();
+  const binding = mapper.getFramework('ISO_42001');
+  assert.doesNotThrow(() => assertTierABAllowed(binding, 'calculateFrameworkPosture'));
+  assert.doesNotThrow(() => assertTierABAllowed(binding, 'generateComplianceMatrix'));
+});
+
+test('M2: the advisory framework still does NOT move the overall compliance score', () => {
+  // The end-to-end consequence of the posture backstop: with the
+  // branch AND the backstop in place, the advisory framework contributes
+  // nothing to the aggregate.
+  const calculator = new PostureCalculator();
+  const overall = calculator.calculateOverallPosture();
+  const cited = overall.frameworks.find((f) => f.frameworkId === 'FCA_AI_AGENTS');
+  assert.strictEqual(
+    cited,
+    undefined,
+    'an advisory framework must not appear among the SCORING frameworks'
+  );
+});
+
+// ---------------------------------------------------------------------------
+// M3 (major) — `assertScopeNoteIsDisclaimer` was exported and never
+// called, so "the scope note is a disclaimer" was documentary.
+// ---------------------------------------------------------------------------
+
+test('M3: the scope note is asserted to be a disclaimer AT THE POINT OF EMISSION', () => {
+  // The sanitiser is the point of emission, so the assertion is
+  // structural there.
+  const mapper = getFrameworkMapper();
+  const framework = mapper.getFramework('FCA_AI_AGENTS');
+
+  assert.doesNotThrow(() => sanitiseAdvisoryFrameworkEntry(framework));
+
+  // And an EDITED scope note — one that asserts a requirement — fails
+  // loudly instead of being published.
+  const edited = {
+    ...framework,
+    scopeNote: 'The firm must comply with every theme in this framework.'
+  };
+  assert.throws(
+    () => sanitiseAdvisoryFrameworkEntry(edited),
+    (err) => err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
+      // The SUBJECT is what distinguishes the scope-note assertion from
+      // the generic render scan. Both throw the same error code, so the
+      // code alone pinned nothing — and the ablation proved it: removing
+      // the scope-note assertion left the suite GREEN because the
+      // generic render scan caught the same string and threw the same
+      // code.
+      err.subject === 'FCA_AI_AGENTS.scopeNote',
+    'the refusal must come from the SCOPE-NOTE assertion, not the generic render scan'
+  );
+});
+
+test('M3: an EDITED scope note fails loudly AT LOAD (the mapper constructor)', () => {
+  // The load-time assertion is what makes "the scope note is a
+  // disclaimer" structural rather than documentary. (reviewer major
+  // finding M3: the assertion existed and was called from NOTHING, so
+  // the claim was documentary.)
+  //
+  // The assertion runs in the FrameworkMapper CONSTRUCTOR, so the test
+  // builds a mapper over an edited framework entry and asserts the
+  // constructor throws.
+  const mapperModule = require('../../../src/compliance/framework-mapper');
+  const framework = mapperModule.FRAMEWORKS.FCA_AI_AGENTS;
+  const previous = framework.scopeNote;
+
+  framework.scopeNote = 'The firm must comply with every theme in this framework.';
+  try {
+    assert.throws(
+      () => new mapperModule.FrameworkMapper(),
+      (err) => err instanceof AdvisoryGateError &&
+        err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
+        err.subject === 'FCA_AI_AGENTS.scopeNote',
+      'an edited scope note must fail loudly when the mapper is built'
+    );
+  } finally {
+    framework.scopeNote = previous;
+  }
+});
+
+test('M3: the sanitiser refuses a non-advisory framework', () => {
+  assert.throws(
+    () => sanitiseAdvisoryFrameworkEntry(BINDING_FRAMEWORK),
+    (err) => err.code === ADVISORY_ERROR_CODES.TIER_AB_REFUSED
+  );
+});
+
+// ---------------------------------------------------------------------------
+// m1 (minor) — a compliance report that cites FCA_AI_AGENTS without the
+// standing caveat: the GAP report.
+// ---------------------------------------------------------------------------
+
+test('m1: the GAP report citing an advisory framework carries the caveat', () => {
+  // MEASURED: `generateGapStatusReport({frameworkId:'FCA_AI_AGENTS'})`
+  // returned NO caveat, while rendering a `severity:"CRITICAL"` gap row
+  // for an FCA theme — a regulatory defect with nothing saying the
+  // framework is advisory.
+  const generator = new ReportGenerator();
+  const report = generator.generateGapStatusReport({ frameworkId: 'FCA_AI_AGENTS' });
+
+  assert.strictEqual(report.caveat, ADVISORY_CAVEAT);
+  assert.ok(
+    report.advisoryFrameworks.includes('FCA_AI_AGENTS'),
+    'the gap report must name the advisory framework it cites'
+  );
+});
+
+test('m1: a gap report citing NO advisory framework carries NO caveat', () => {
+  // The fix must not have added a caveat to reports that do not cite
+  // an advisory framework.
+  const generator = new ReportGenerator();
+  const report = generator.generateGapStatusReport({ frameworkId: 'ISO_42001' });
+  assert.strictEqual(report.caveat, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// m2 (minor) — a missing `description` was treated as a clean field.
+// ---------------------------------------------------------------------------
+
+test('m2: a control with NO description is refused (the scan fails closed)', () => {
+  // The same reasoning as the name: "a missing field is not a clean
+  // field". The renderer rendered `description: undefined`.
+  const undescribed = {
+    id: 'FCA-AG-X01',
+    name: 'A clean name',
+    polarity: 'positive',
+    awareness: 'partial'
+  };
+  assert.throws(
+    () => renderAdvisoryControl(ADVISORY_FRAMEWORK, undescribed),
+    (err) => err instanceof AdvisoryGateError &&
+      err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH
+  );
+});
+
+test('m2: a BLANK description is refused too', () => {
+  const blank = {
+    id: 'FCA-AG-X01',
+    name: 'A clean name',
+    description: '   ',
+    polarity: 'positive',
+    awareness: 'partial'
+  };
+  assert.throws(
+    () => renderAdvisoryControl(ADVISORY_FRAMEWORK, blank),
+    (err) => err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH
+  );
+});
+
+test('m2: a MISSING regulatoryContext is ALLOWED (the field is optional)', () => {
+  // The reviewer asked for the asymmetry to be stated in the code: the
+  // name and the description are load-bearing and fail closed; the
+  // regulatory context is legitimately optional and is skipped when
+  // absent. A present one is scanned (see the C1 tests above).
+  const withoutContext = {
+    id: 'FCA-AG-X01',
+    name: 'A clean name',
+    description: 'A clean description.',
+    polarity: 'positive',
+    awareness: 'partial'
+  };
+  const rendered = renderAdvisoryControl(ADVISORY_FRAMEWORK, withoutContext);
+  assert.strictEqual(rendered.regulatoryContext, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// m3 (minor) — the advisory matrix branch is currently UNREACHABLE.
+//
+// The defect the matrix branch fixes is real and the branch is needed,
+// but no AWARE component maps to FCA_AI_AGENTS yet, so the live matrix
+// never enters the branch. The handoff claimed the route exercises it;
+// the route is reachable, the ROW is not. This test pins the fact, so
+// the next reader does not assume the matrix is exercised.
+// ---------------------------------------------------------------------------
+
+test('m3: the advisory matrix branch is UNREACHABLE on the live mapping today', () => {
+  const mapper = getFrameworkMapper();
+
+  // The live mapping as SHIPPED. The `AWARE_COMPONENT_MAPPINGS` table
+  // is the source of truth, and the earlier DEFECT 4 test MUTATES
+  // `mapper.mappings` in place to inject an advisory mapping — so
+  // `mapper.mappings` cannot be used here to answer "is the branch
+  // reachable on the live mapping?".
+  const shipped = require('../../../src/compliance/framework-mapper').AWARE_COMPONENT_MAPPINGS;
+  const liveCitations = [];
+  for (const [componentId, mapping] of Object.entries(shipped)) {
+    if (mapping && mapping.FCA_AI_AGENTS) {
+      liveCitations.push(componentId);
+    }
+  }
+  assert.deepStrictEqual(
+    liveCitations,
+    [],
+    'if a component now maps to FCA_AI_AGENTS, this reachability note ' +
+      'is stale and the branch IS exercised — update the note'
+  );
+
+  // And the branch is still correct when a mapping exists: the row
+  // carries the advisory vocabulary and NO compliance status.
+  mapper.mappings = {
+    ...mapper.mappings,
+    'reachability-probe-component': { FCA_AI_AGENTS: ['FCA-AG-F02'] }
+  };
+  const matrix = mapper.generateComplianceMatrix();
+  const row = matrix['reachability-probe-component'].FCA_AI_AGENTS;
+  assert.ok(row.advisory);
+  assert.ok(row.controls.every((c) => c.status === undefined));
 });

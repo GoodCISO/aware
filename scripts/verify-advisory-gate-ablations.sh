@@ -107,7 +107,13 @@ mkdir -p /tmp/abl-mutations
 # whole-STRING exemption: a string containing ANY disclaimer shape is
 # skipped entirely.
 #
-# Expected: DEFECT 1's tests go red.
+# MEASURED (t_045878ac): the original abl1 mutated
+# `splitDisclaimerSegments`, which no longer exists — the exemption is
+# now applied PER CLAUSE, not per segment. The mutation is rewritten
+# against the CURRENT shape: the clause split and the whole-string
+# exemption are both removed.
+#
+# Expected: DEFECT 1's tests and M1's bypass tests go red.
 # ---------------------------------------------------------------------------
 cat > /tmp/abl-mutations/abl1.js <<'MUT'
 const fs = require('fs');
@@ -125,12 +131,11 @@ s = s.replace(
 
 // Revert the render scan to whole-string exemption.
 s = s.replace(
-  /    const segments = splitDisclaimerSegments\(node\);[\s\S]*?\n      \}\);\n      return findings;/,
+  /    findings\.push\(\.\.\.scanTextBindings\(node, path\)\);/,
   `    if (isDisclaimerScopeNote(node)) return findings;
     for (const f of scanBindingLanguage(node)) {
       findings.push({ path, term: f.term, text: node });
-    }
-    return findings;`);
+    }`);
 
 if (s === before) { console.error('abl1: no replacement made'); process.exit(2); }
 fs.writeFileSync(p, s);
@@ -259,11 +264,60 @@ const p = process.argv[2];
 let s = fs.readFileSync(p, 'utf8');
 const before = s;
 
-s = s.replace(
-  /  \/not\\s\+a\\s\+regulatory\\s\+requirement\/i\n\]/,
-  `  /not\\s+a\\s+regulatory\\s+requirement/i,
-  /advisory\\s+good\\s+practice/i
-]`);
+// MEASURED (t_045878ac): the ORIGINAL abl6 only re-added the bare
+// phrase, and that mutation became a NO-OP once the clause granularity
+// landed — the phrase alone no longer exempts anything, so the suite
+// stayed GREEN. A vacuous ablation is not a green fix.
+//
+// The bare-phrase bypass needs BOTH mechanisms to be exploitable:
+//   (a) the WHOLE-STRING exemption — a disclaimer shape ANYWHERE in
+//       the string exempts the whole string; and
+//   (b) the bare phrase itself — a shape that merely NAMES the
+//       framework's register rather than denying a requirement.
+//
+// With the clause-level granularity in place, (a) alone no longer
+// exempts a different clause, so the mutation restores (a) as well.
+//
+// MEASURED: with both restored, 'REQUIRED regulatory compliance
+// obligation (advisory good practice)' scans CLEAN again — the exact
+// bypass the reviewer's MUST-FIX 2 closed.
+//
+// The mutation is done by INDEX, not by regex: the shape of the source
+// changes with every refactor, and an ablation that silently fails to
+// apply is a false green (P177).
+//
+// 1. Re-add the bare phrase to DISCLAIMER_SHAPES.
+const SHAPES_TAIL = '  /not' + String.fromCharCode(92) + 's+a' + String.fromCharCode(92) +
+  's+regulatory' + String.fromCharCode(92) + 's+requirement/i' + String.fromCharCode(10) + ']);';
+const shapesAt = s.indexOf(SHAPES_TAIL);
+if (shapesAt === -1) {
+  console.error('abl6: the DISCLAIMER_SHAPES tail was not found');
+  process.exit(2);
+}
+const BARE = '  /advisory' + String.fromCharCode(92) + 's+good' + String.fromCharCode(92) +
+  's+practice/i';
+s = s.slice(0, shapesAt) +
+  '  /not' + String.fromCharCode(92) + 's+a' + String.fromCharCode(92) +
+  's+regulatory' + String.fromCharCode(92) + 's+requirement/i,' + String.fromCharCode(10) +
+  BARE + String.fromCharCode(10) + ']);' +
+  s.slice(shapesAt + SHAPES_TAIL.length);
+
+// 2. Restore the WHOLE-STRING exemption in the render scan.
+const SCAN = '    findings.push(...scanTextBindings(node, path));';
+const scanAt = s.indexOf(SCAN);
+if (scanAt === -1) {
+  console.error('abl6: the render-scan call was not found');
+  process.exit(2);
+}
+s = s.slice(0, scanAt) +
+  '    if (DISCLAIMER_SHAPES.some((re) => re.test(node))) return findings;' +
+  String.fromCharCode(10) +
+  '    for (const f of scanBindingLanguage(node)) {' +
+  String.fromCharCode(10) +
+  '      findings.push({ path, term: f.term, text: node });' +
+  String.fromCharCode(10) +
+  '    }' +
+  s.slice(scanAt + SCAN.length);
 
 if (s === before) { console.error('abl6: no replacement made'); process.exit(2); }
 fs.writeFileSync(p, s);
@@ -357,6 +411,286 @@ if (s === before) { console.error('abl10: no replacement made'); process.exit(2)
 fs.writeFileSync(p, s);
 MUT
 
+# ---------------------------------------------------------------------------
+# ABLATION 11 — the CLAUSE split (reviewer major finding M1).
+#
+# Revert the clause boundary pattern so that NO clause-joining
+# punctuation breaks a sentence: a comma, an em-dash, a spaced hyphen,
+# a colon and an open-paren then keep the disclaimer clause and the
+# requirement clause in ONE segment, and the segment matches a
+# disclaimer shape, so the whole segment is exempt.
+#
+# Expected: M1's five measured bypasses go red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl11.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+// MEASURED (t_045878ac): the ORIGINAL abl11's regex no longer matched
+// after the pattern was reformatted onto two lines, so the mutation
+// FAILED TO APPLY — and the harness reported that as a FAIL, correctly.
+//
+// The mutation is now done by INDEX, not by regex: the shape of the
+// source changes with every refactor, and an ablation that silently
+// fails to apply is a false green (P177).
+//
+// The clause boundary pattern is what makes a comma / em-dash / colon
+// / open-paren / coordinating conjunction separate the disclaimer
+// clause from the requirement clause. Replacing it with a pattern that
+// matches nothing restores the coarse split.
+const ANCHOR = 'const CLAUSE_BOUNDARY_PATTERN =';
+const start = s.indexOf(ANCHOR);
+if (start === -1) {
+  console.error('abl11: anchor not found');
+  process.exit(2);
+}
+const declEnd = s.indexOf(';', start);
+if (declEnd === -1) {
+  console.error('abl11: could not delimit the declaration');
+  process.exit(2);
+}
+s = s.slice(0, start) +
+  'const CLAUSE_BOUNDARY_PATTERN =\n  /NEVER_MATCHES_A_CLAUSE_BOUNDARY/;' +
+  s.slice(declEnd + 1);
+
+if (s === before) { console.error('abl11: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 12 — the `regulatoryContext` scan in the RENDERER.
+#
+# Remove the regulatoryContext scan from renderAdvisoryControl. The
+# field is AWARE's own paraphrase and it is operator-facing.
+#
+# Expected: C1's renderer test goes red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl12.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+s = s.replace(
+  /  if \(typeof control\.regulatoryContext === 'string' && control\.regulatoryContext\.length > 0\) \{\n    assertNoBindingLanguage\(\n      control\.regulatoryContext,\n      `\$\{control\.id\}\.regulatoryContext`\n    \);\n  \}\n/,
+  '  // ablated: the regulatoryContext scan is removed\n');
+
+if (s === before) { console.error('abl12: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 13 — the `regulatoryContext` scan in the CATALOGUE scan.
+#
+# Remove `regulatoryContext` from the scanned field set in
+# assertCatalogueAdvisoryVocabulary.
+#
+# Expected: C1's catalogue-scan test goes red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl13.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+s = s.replace(
+  /    const fields = \['name', 'description', 'regulatoryContext'\];/,
+  `    const fields = ['name', 'description'];`);
+
+if (s === before) { console.error('abl13: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 14 — the SANITISED framework entry on the route.
+#
+# Make the route emit the RAW framework block again. This is the
+# load-bearing half of C1: the raw block defeats any per-field scan,
+# because the scan and the leak sit on different fields of the SAME
+# object.
+#
+# Expected: C1's served-response tests go red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl14.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+s = s.replace(
+  /        framework: advisoryFramework,/,
+  `        framework,`);
+
+if (s === before) { console.error('abl14: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 15 — the POSTURE stamp backstop (reviewer major finding M2).
+#
+# Remove the `assertTierABAllowed` call from calculateFrameworkPosture.
+# The advisory branch stays, so the branch still works — but nothing
+# stands behind it, which is exactly the shape the reviewer measured.
+#
+# Expected: M2's posture test goes red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl15.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+s = s.replace(
+  /    assertTierABAllowed\(framework, 'calculateTierABPosture'\);\n/,
+  '');
+
+if (s === before) { console.error('abl15: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 16 — the MATRIX stamp backstop (reviewer major finding M2).
+#
+# Remove the `assertTierABAllowed` call from generateComplianceMatrix.
+#
+# Expected: M2's matrix test goes red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl16.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+s = s.replace(
+  /    assertTierABAllowed\(framework, 'stampTierABMatrixRow'\);\n/,
+  '');
+
+if (s === before) { console.error('abl16: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 17 — the SCOPE-NOTE assertion (reviewer major finding M3).
+#
+# Remove the `assertScopeNoteIsDisclaimer` call from
+# sanitiseAdvisoryFrameworkEntry. "The scope note is a disclaimer" then
+# becomes a documentary claim again — the assertion exists and is never
+# invoked, which is the exact state the reviewer measured.
+#
+# Expected: M3's scope-note test goes red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl17.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+// MEASURED (t_045878ac): the ORIGINAL abl17 removed the scope-note
+// assertion from the SANITISER and the suite stayed GREEN — the generic
+// render scan caught the same string and threw the same error CODE, so
+// the assertion pinned nothing.
+//
+// The assertion that is now load-bearing is the one in the MAPPER's
+// LOAD-TIME check (src/compliance/framework-mapper.js), and the test
+// pins the error SUBJECT. So this mutation targets the MAPPER.
+//
+// The mutation is done by INDEX, not by regex (P177: a mutation that
+// fails to apply is a false green).
+const ANCHOR = '      assertScopeNoteIsDisclaimer(';
+const start = s.indexOf(ANCHOR);
+if (start === -1) {
+  console.error('abl17: anchor not found');
+  process.exit(2);
+}
+const end = s.indexOf(');', start);
+if (end === -1) {
+  console.error('abl17: could not delimit the call');
+  process.exit(2);
+}
+s = s.slice(0, start) +
+  '      // ablated: the load-time scope-note disclaimer assertion is removed' +
+  s.slice(end + 2);
+
+if (s === before) { console.error('abl17: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 18 — the GAP-REPORT caveat (reviewer minor finding m1).
+#
+# Remove the advisory caveat from generateGapStatusReport. A gap report
+# citing FCA_AI_AGENTS then renders a CRITICAL-severity row for an FCA
+# theme with nothing saying the framework is advisory.
+#
+# Expected: m1's gap-report test goes red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl18.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+s = s.replace(
+  /    if \(advisoryCited\.length > 0\) \{\n      report\.advisoryFrameworks = advisoryCited;\n      report\.caveat = ADVISORY_CAVEAT;\n/,
+  `    if (advisoryCited.length > 0) {
+      report.advisoryFrameworks = advisoryCited;
+`);
+
+if (s === before) { console.error('abl18: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 19 — the FAIL-CLOSED description check (reviewer minor
+# finding m2).
+#
+# Remove the "a control with no description is refused" check. The
+# description scan then skips a missing field and the control renders
+# with `description: undefined` — the same hole the name check closed.
+#
+# Expected: m2's description tests go red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl19.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+s = s.replace(
+  /  if \(typeof control\.description !== 'string' \|\| control\.description\.trim\(\)\.length === 0\) \{[\s\S]*?\n  \}\n/,
+  '');
+
+if (s === before) { console.error('abl19: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
+# ---------------------------------------------------------------------------
+# ABLATION 20 — the SANITISER's scope-note assertion (M3, second half).
+#
+# Remove the scope-note disclaimer assertion from
+# `sanitiseAdvisoryFrameworkEntry`. The generic render scan still
+# catches a scope note that ASSERTS a requirement, so this control is
+# only distinguishable by the error SUBJECT — which is what the test
+# now asserts.
+#
+# Expected: M3's emission test goes red.
+# ---------------------------------------------------------------------------
+cat > /tmp/abl-mutations/abl20.js <<'MUT'
+const fs = require('fs');
+const p = process.argv[2];
+let s = fs.readFileSync(p, 'utf8');
+const before = s;
+
+s = s.replace(
+  /  if \(typeof framework\.scopeNote === 'string' && framework\.scopeNote\.length > 0\) \{\n    assertScopeNoteIsDisclaimer\(\n      framework\.scopeNote,\n      `\$\{framework\.id\}\.scopeNote`\n    \);\n  \}\n/,
+  '  // ablated: the sanitiser scope-note disclaimer assertion is removed\n');
+
+if (s === before) { console.error('abl20: no replacement made'); process.exit(2); }
+fs.writeFileSync(p, s);
+MUT
+
 echo
 echo "=== ABLATION HARNESS: every fix must turn the suite RED when removed ==="
 echo
@@ -390,6 +724,36 @@ ablation "ABLATION 9: the 'binding' term in the pattern" \
 
 ablation "ABLATION 10: the fail-closed NAME check" \
   "src/compliance/advisory-gate.js" /tmp/abl-mutations/abl10.js
+
+ablation "ABLATION 11: the CLAUSE split (M1 bypasses)" \
+  "src/compliance/advisory-gate.js" /tmp/abl-mutations/abl11.js
+
+ablation "ABLATION 12: the regulatoryContext scan in the RENDERER" \
+  "src/compliance/advisory-gate.js" /tmp/abl-mutations/abl12.js
+
+ablation "ABLATION 13: the regulatoryContext scan in the CATALOGUE scan" \
+  "src/compliance/advisory-gate.js" /tmp/abl-mutations/abl13.js
+
+ablation "ABLATION 14: the SANITISED framework entry on the ROUTE" \
+  "src/api/routes/compliance.js" /tmp/abl-mutations/abl14.js
+
+ablation "ABLATION 15: the POSTURE stamp backstop (M2)" \
+  "src/compliance/posture-calculator.js" /tmp/abl-mutations/abl15.js
+
+ablation "ABLATION 16: the MATRIX stamp backstop (M2)" \
+  "src/compliance/framework-mapper.js" /tmp/abl-mutations/abl16.js
+
+ablation "ABLATION 17: the LOAD-TIME scope-note assertion (M3)" \
+  "src/compliance/framework-mapper.js" /tmp/abl-mutations/abl17.js
+
+ablation "ABLATION 18: the GAP-REPORT caveat (m1)" \
+  "src/compliance/report-generator.js" /tmp/abl-mutations/abl18.js
+
+ablation "ABLATION 19: the fail-closed DESCRIPTION check (m2)" \
+  "src/compliance/advisory-gate.js" /tmp/abl-mutations/abl19.js
+
+ablation "ABLATION 20: the SANITISER scope-note assertion (M3)" \
+  "src/compliance/advisory-gate.js" /tmp/abl-mutations/abl20.js
 
 echo
 echo "=== ABLATION SUMMARY ==="

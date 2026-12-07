@@ -65,7 +65,7 @@ function shipsInTarball(relPath) {
  * Strip inline code spans and fenced code blocks from a markdown body.
  *
  * A markdown link written inside a code span is NOT a link — it is an
- * example. ADR-083 contains a table whose cells quote the old dead links
+ * example. ADR-092 contains a table whose cells quote the old dead links
  * as `[text](target)` inside backticks, and those quoted forms must not be
  * treated as live links.
  *

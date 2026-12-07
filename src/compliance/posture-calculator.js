@@ -9,6 +9,7 @@ const {
   AWARE_MINTED_PROVENANCE,
   isAdvisoryFramework,
   advisoryTermForControl,
+  assertTierABAllowed,
   renderAdvisoryControl
 } = require('./advisory-gate');
 
@@ -173,9 +174,51 @@ class PostureCalculator {
     // sentence denies. What the advisory path returns is the AWARE-side
     // coverage class per theme — a description of AWARE's surface, not
     // the firm's regulatory posture.
+    //
+    // MEASURED DEFECT (reviewer major finding M2, t_045878ac): this
+    // was a BRANCH with nothing behind it. Ablating only this `if`
+    // block made the advisory framework fall through to the Tier A/B
+    // path, where it got `{"score":1,"percentage":100,"status":
+    // "EXCELLENT"}` and entered `calculateOverallPosture().frameworks`
+    // as a SCORING framework. The code's own comment claimed "a
+    // structural backstop at every point that stamps a Tier A/B
+    // status", and that claim was FALSE here.
+    //
+    // The backstop is now here, at the point that stamps the Tier A/B
+    // status: `assertTierABAllowed` refuses an advisory framework, so
+    // removing this branch makes the stamp THROW rather than silently
+    // render an advisory theme as a compliance row. The comment's
+    // claim is now true as written.
     if (isAdvisoryFramework(framework)) {
       return this.calculateAdvisoryPosture(framework);
     }
+
+    return this.calculateTierABPosture(framework);
+  }
+
+  /**
+   * Calculate the TIER A/B posture for a framework.
+   *
+   * This is the Tier A/B STAMP, and it is a SEPARATE, NAMED method so
+   * that the backstop inside it can be tested directly. (reviewer major
+   * finding M2, t_045878ac: the backstop used to sit in the same
+   * method as the advisory branch, so no test could distinguish "the
+   * branch was removed" from "the backstop was removed" — the
+   * assertion pinned neither.)
+   *
+   * `assertTierABAllowed` is the FIRST line: this method stamps a
+   * Tier A/B `status`, so an advisory framework is refused here rather
+   * than rendered with a compliance score.
+   *
+   * @param {Object} framework
+   * @returns {Object}
+   */
+  calculateTierABPosture(framework) {
+    const frameworkId = framework.id;
+
+    // The structural refusal, at the point that stamps a Tier A/B
+    // `status` onto this framework's controls.
+    assertTierABAllowed(framework, 'calculateTierABPosture');
 
     const controls = this.frameworkMapper.getFrameworkControls(frameworkId);
     let totalWeight = 0;

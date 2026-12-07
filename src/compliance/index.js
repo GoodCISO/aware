@@ -44,6 +44,7 @@ const {
   AWARE_MINTED_PROVENANCE,
   BINDING_LANGUAGE_PATTERN,
   ADVISORY_ERROR_CODES,
+  ADVISORY_FRAMEWORK_EMITTED_FIELDS,
   AdvisoryGateError,
   isAdvisoryFramework,
   scanBindingLanguage,
@@ -58,10 +59,14 @@ const {
   assertAdvisoryRenderingSafe,
   assertAdvisoryVocabularyTerm,
   isDisclaimerScopeNote,
-  splitDisclaimerSegments,
+  isDisclaimerClause,
+  splitSentences,
+  splitClauses,
+  scanTextBindings,
   assertScopeNoteIsDisclaimer,
   assertProvenanceOnEmittedIds,
-  assertReportCarriesCaveat
+  assertReportCarriesCaveat,
+  sanitiseAdvisoryFrameworkEntry
 } = require('./advisory-gate');
 
 const {
@@ -117,6 +122,7 @@ module.exports = {
   AWARE_MINTED_PROVENANCE,
   BINDING_LANGUAGE_PATTERN,
   ADVISORY_ERROR_CODES,
+  ADVISORY_FRAMEWORK_EMITTED_FIELDS,
   AdvisoryGateError,
   isAdvisoryFramework,
   scanBindingLanguage,
@@ -131,10 +137,14 @@ module.exports = {
   assertAdvisoryRenderingSafe,
   assertAdvisoryVocabularyTerm,
   isDisclaimerScopeNote,
-  splitDisclaimerSegments,
+  isDisclaimerClause,
+  splitSentences,
+  splitClauses,
+  scanTextBindings,
   assertScopeNoteIsDisclaimer,
   assertProvenanceOnEmittedIds,
   assertReportCarriesCaveat,
+  sanitiseAdvisoryFrameworkEntry,
 
   // Access Control
   COMPLIANCE_ROLES,

@@ -261,6 +261,21 @@ class ReportGenerator {
 
   /**
    * Generate gap status report
+   *
+   * MEASURED DEFECT (reviewer minor finding m1, t_045878ac): this
+   * report cites a framework by id and renders its gaps with a
+   * COMPLIANCE-SENSE severity — `severity: "CRITICAL"` — but it did
+   * NOT carry the R-D1.4 standing caveat, because the gap path was not
+   * in `attachAdvisoryCaveats`. Measured: `generateGapStatusReport(
+   * {frameworkId:'FCA_AI_AGENTS'})` returned a report with no caveat
+   * and a CRITICAL severity row for an FCA theme. So a reader of the
+   * gap report saw an FCA theme rendered as a regulatory defect with
+   * nothing saying the framework is advisory.
+   *
+   * The caveat is attached whenever the report cites an advisory
+   * framework — whether the citation is by filter or by the gaps
+   * themselves — and it is ASSERTED afterwards, not merely written.
+   *
    * @param {Object} options
    * @returns {Object}
    */
@@ -299,6 +314,31 @@ class ReportGenerator {
         REMEDIATED: gaps.filter(g => g.status === 'REMEDIATED').length
       }
     };
+
+    // ADR-089 R-D1.4: a gap report that cites an advisory framework
+    // carries the standing caveat. The citation can be explicit (the
+    // filter names the framework) or implicit (the gaps themselves
+    // belong to it), and BOTH count.
+    const citedFrameworkIds = new Set();
+    if (frameworkId) citedFrameworkIds.add(frameworkId);
+    for (const g of gaps) {
+      if (g && g.frameworkId) citedFrameworkIds.add(g.frameworkId);
+    }
+
+    const advisoryCited = Array.from(citedFrameworkIds).filter((id) => {
+      const f = this.frameworkMapper.getFramework(id);
+      return f && isAdvisoryFramework(f);
+    });
+
+    if (advisoryCited.length > 0) {
+      report.advisoryFrameworks = advisoryCited;
+      report.caveat = ADVISORY_CAVEAT;
+
+      // Structural, not documentary: assert rather than trust.
+      for (const id of advisoryCited) {
+        assertReportCarriesCaveat(report, id);
+      }
+    }
 
     this.storeReport(report);
 

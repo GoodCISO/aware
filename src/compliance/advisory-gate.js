@@ -204,13 +204,20 @@ function assertNoBindingLanguage(text, subject) {
 /**
  * Assert a whole catalogue is vocabulary-clean.
  *
- * Scans every control's `name`, `description` and `relatedObligations`.
- * `relatedObligations` are labels for OTHER regimes (Consumer Duty,
- * SM&CR, PRIN/COND/SYSC ...) which genuinely ARE binding on the firm —
- * but the label names the regime, it does not make the FCA item
- * binding, so the scan applies to the label text too and a catalogue
- * author must phrase them as regime references rather than obligations
- * on the FCA theme.
+ * Scans every control's `name`, `description`, `regulatoryContext` and
+ * `relatedObligations`. `relatedObligations` are labels for OTHER
+ * regimes (Consumer Duty, SM&CR, PRIN/COND/SYSC ...) which genuinely
+ * ARE binding on the firm — but the label names the regime, it does
+ * not make the FCA item binding, so the scan applies to the label text
+ * too and a catalogue author must phrase them as regime references
+ * rather than obligations on the FCA theme.
+ *
+ * MEASURED DEFECT (reviewer critical finding C1, t_045878ac,
+ * 2026-12-07): `regulatoryContext` was scanned by NO function in the
+ * guard. The catalogue carries a `regulatoryContext` string on every
+ * control, and it is AWARE's own paraphrase — so it carries the same
+ * risk as `description` and is now scanned. (ADR-089 §D5 treats it as
+ * a paraphrase surface.)
  *
  * @param {Object} controls - map of controlId -> control
  * @param {Object} [options]
@@ -234,7 +241,8 @@ function assertCatalogueAdvisoryVocabulary(controls, options = {}) {
   for (const [controlId, control] of Object.entries(controls)) {
     if (!idPattern.test(controlId)) continue;
 
-    const fields = ['name', 'description'];
+    // `regulatoryContext` joins the scanned set: see the C1 note above.
+    const fields = ['name', 'description', 'regulatoryContext'];
     for (const field of fields) {
       const value = control ? control[field] : undefined;
       if (typeof value !== 'string' || value.length === 0) continue;
@@ -268,6 +276,113 @@ function assertCatalogueAdvisoryVocabulary(controls, options = {}) {
       ').',
     { subject: label, findings }
   );
+}
+
+/**
+ * The fields of an advisory framework entry that may be emitted to an
+ * operator.
+ *
+ * MEASURED DEFECT (reviewer critical finding C1, t_045878ac,
+ * 2026-12-07). The route returned the RAW framework block, and
+ * `framework.controls` is the raw catalogue map — so the catalogue's
+ * own prose reached the operator beside the SCANNED `advisoryReport.
+ * controls`, at HTTP 200, with no error and no caveat attached to that
+ * string. `regulatoryContext` was scanned by NO function in the guard,
+ * so a `regulatoryContext` reading "REQUIRED regulatory compliance
+ * obligation." reached the operator unscanned.
+ *
+ * The raw block is the load-bearing half of that defect: it defeats any
+ * per-field scan added later, because the scan and the leak are on
+ * different fields of the SAME object. So the fix is BOTH:
+ *
+ *   1. the route emits a SANITISED advisory entry — a whitelist of the
+ *      framework's own metadata, with NO catalogue prose on it; and
+ *   2. `regulatoryContext` joins the scanned field set in the catalogue
+ *      scan and in the control renderer, so the field is guarded
+ *      wherever it is rendered from.
+ *
+ * @type {ReadonlyArray<string>}
+ */
+const ADVISORY_FRAMEWORK_EMITTED_FIELDS = Object.freeze([
+  'id',
+  'name',
+  'version',
+  'source',
+  'catalogRef',
+  'binding',
+  'scopeNote',
+  'controlIdScheme',
+  'controlIdProvenance',
+  'awarenessBreakdown',
+  'sourceCaveat',
+  'attribution',
+  'pinDate',
+  'sourceVerified'
+]);
+
+/**
+ * Build the sanitised framework entry for an advisory (Tier D) framework.
+ *
+ * The result carries the framework's own METADATA — its name, its
+ * version, its provenance, its scope note, its ID scheme — and nothing
+ * that came from the catalogue. The catalogue's prose reaches the
+ * operator through the SCANNED control list, never through this entry.
+ *
+ * The scope note is asserted to be a disclaimer HERE, at the point it is
+ * prepared for emission, so an edited scope note fails loudly rather
+ * than being published as a documentary claim (reviewer major finding
+ * M3).
+ *
+ * @param {Object} framework
+ * @returns {Object} the sanitised framework entry
+ * @throws {AdvisoryGateError}
+ */
+function sanitiseAdvisoryFrameworkEntry(framework) {
+  if (!isAdvisoryFramework(framework)) {
+    throw new AdvisoryGateError(
+      ADVISORY_ERROR_CODES.TIER_AB_REFUSED,
+      'sanitiseAdvisoryFrameworkEntry requires a framework with binding: "advisory"',
+      { subject: String((framework && framework.id) || 'unknown') }
+    );
+  }
+
+  // R-D1.2: the scope note is load-bearing, and "the scope note is a
+  // disclaimer" must be a STRUCTURAL fact, not a documentary one.
+  // (reviewer major finding M3: `assertScopeNoteIsDisclaimer` was
+  // exported and never called.)
+  if (typeof framework.scopeNote === 'string' && framework.scopeNote.length > 0) {
+    assertScopeNoteIsDisclaimer(
+      framework.scopeNote,
+      `${framework.id}.scopeNote`
+    );
+  }
+
+  const sanitised = {};
+  for (const field of ADVISORY_FRAMEWORK_EMITTED_FIELDS) {
+    if (framework[field] === undefined) continue;
+    sanitised[field] = framework[field];
+  }
+
+  // The catalogue's control COUNT is a coverage fact, not prose: it is
+  // safe to emit and it is useful. The control OBJECTS are not.
+  //
+  // The count is taken from the control OBJECTS when the id list is
+  // absent or empty — the catalogue card's module may not have landed
+  // (the guard must be landable before the catalogue), and a stub
+  // catalogue injected by a test replaces `controls` but not
+  // `controlIds`. Falling back to the objects keeps the count TRUE
+  // rather than reporting a clean zero.
+  const controlIds = framework.controlIds;
+  const idCount = Array.isArray(controlIds) ? controlIds.length : 0;
+  sanitised.controlCount = idCount > 0
+    ? idCount
+    : Object.keys(framework.controls || {}).length;
+
+  // Structural, not documentary: the sanitised entry must itself carry
+  // no binding language.
+  assertAdvisoryRenderingSafe(sanitised, `${framework.id} framework entry`);
+
+  return sanitised;
 }
 
 /**
@@ -343,7 +458,44 @@ function renderAdvisoryControl(framework, control, options = {}) {
     );
   }
   assertNoBindingLanguage(control.name, `${control.id}.name`);
+
+  // FAIL CLOSED on a missing description (MEASURED DEFECT, reviewer
+  // minor finding m2, t_045878ac). The same reasoning as the name: the
+  // scan skips a non-string, so a control with no `description` was
+  // scanned clean on that field and rendered as `description:
+  // undefined`. "A missing field is not a clean field" applies to the
+  // description exactly as it applied to the name, and the fix is the
+  // same: fail closed rather than render a hole.
+  if (typeof control.description !== 'string' || control.description.trim().length === 0) {
+    throw new AdvisoryGateError(
+      ADVISORY_ERROR_CODES.VOCABULATION_BREACH,
+      `advisory control "${control.id}" has no description; a rendered ` +
+        'advisory control must carry its theme description',
+      { subject: String(control.id) }
+    );
+  }
   assertNoBindingLanguage(control.description, `${control.id}.description`);
+
+  // `regulatoryContext` is AWARE's own paraphrase of the regulatory
+  // context of the theme (ADR-089 §D5). It is operator-facing and it
+  // carries the same risk as the description.
+  //
+  // MEASURED DEFECT (reviewer critical finding C1, t_045878ac): the
+  // field was scanned by NO function in the guard, and it reached the
+  // operator unscanned on the route's raw framework block.
+  //
+  // Unlike `name` and `description`, `regulatoryContext` is LEGITIMATELY
+  // OPTIONAL: a theme need not have a regulatory context sentence, and
+  // the catalogue's own shape does not require one. So a MISSING
+  // `regulatoryContext` is skipped (an absent optional field is not a
+  // hole in the operator's view) — but a PRESENT one is scanned. That
+  // asymmetry is deliberate and is the answer the reviewer asked for.
+  if (typeof control.regulatoryContext === 'string' && control.regulatoryContext.length > 0) {
+    assertNoBindingLanguage(
+      control.regulatoryContext,
+      `${control.id}.regulatoryContext`
+    );
+  }
 
   // R-D1.1 AMENDED: the restriction binds the CATALOGUE, so the
   // `relatedObligations` labels are scanned too — they are AWARE's own
@@ -387,6 +539,14 @@ function renderAdvisoryControl(framework, control, options = {}) {
     caveat: ADVISORY_CAVEAT
   };
 
+  // The regulatory context is AWARE's own paraphrase and it is emitted
+  // ONLY after the scan above has cleared it (see the C1 note on
+  // `regulatoryContext`). It is optional: a theme without one simply
+  // does not carry the key.
+  if (typeof control.regulatoryContext === 'string' && control.regulatoryContext.length > 0) {
+    rendered.regulatoryContext = control.regulatoryContext;
+  }
+
   if (Array.isArray(control.relatedObligations) && control.relatedObligations.length > 0) {
     rendered.relatedObligations = control.relatedObligations.slice();
   }
@@ -419,6 +579,26 @@ function renderAdvisoryControl(framework, control, options = {}) {
  * status onto a control. The advisory branch is a fast path; this is the
  * backstop. If a future edit removes or forgets the branch, the stamp
  * throws instead of rendering a regulatory misstatement.
+ *
+ * MEASURED DEFECT (reviewer major finding M2, t_045878ac,
+ * 2026-12-07). The comment here used to claim the backstop was
+ * "structural — at every point that stamps a Tier A/B status", and
+ * that claim was FALSE as written: two of the five stamp sites were
+ * BRANCHES with nothing behind them —
+ *
+ *   - src/compliance/posture-calculator.js — the advisory branch of
+ *     `calculateFrameworkPosture`. Ablating ONLY that `if` block gave
+ *     the advisory framework `{"score":1,"percentage":100,"status":
+ *     "EXCELLENT"}` and inserted it into
+ *     `calculateOverallPosture().frameworks` as a SCORING framework.
+ *   - src/compliance/framework-mapper.js — the advisory branch of
+ *     `generateComplianceMatrix`, which stamped `status:
+ *     'IMPLEMENTED'` with no refusal behind it.
+ *
+ * Both now call `assertTierABAllowed` at the stamp site, so the claim
+ * above is true as written. The claim is only true while every stamp
+ * site keeps its call: a NEW stamp site must call it too, and the
+ * ablation harness is what proves it.
  *
  * @param {Object} framework
  * @param {string} [context] - where the stamp happened, for the message
@@ -503,60 +683,258 @@ const DISCLAIMER_SHAPES = Object.freeze([
 ]);
 
 /**
- * Split a string into the segments the disclaimer exemption applies to.
+ * Sentence boundaries.
  *
- * MEASURED DEFECT (t_4989fe9d, 2026-12-06). The exemption used to be
- * whole-STRING: `isDisclaimerScopeNote(text)` returned true if ANY
- * disclaimer shape appeared ANYWHERE in the text, and the whole string
- * was then skipped by the scanner. So a string that asserted a
- * requirement AND happened to contain a disclaimer phrase was exempt
- * ENTIRELY:
+ * A sentence is the unit over which a DISCLAIMER's negation may reach.
+ * The D2 §1 status sentence is one sentence; a requirement assertion in
+ * a LATER sentence is never covered by an earlier sentence's disclaimer.
  *
- *   'The firm must comply with this theme. This is advisory good practice.'
+ * `;` is a sentence boundary because AWARE's own prose joins clauses
+ * with semicolons, and a semicolon ends the sentence's negation scope.
  *
- * scanned clean. That is the exact failure the guard exists to catch,
- * reachable through one extra clause — and it is the P177 "false green"
- * shape: an assertion that passes both ways pins nothing.
+ * @type {RegExp}
+ */
+const SENTENCE_BOUNDARY_PATTERN = /(?<=[.!?])\s+|\n|;/;
+
+/**
+ * Clause boundaries — WITHIN a sentence.
  *
- * The fix is to apply the exemption PER SEGMENT, not per string. A
- * disclaimer sentence stays exempt (it names "requirements" in order to
- * deny them); an adjacent requirement sentence is still caught.
+ * MEASURED DEFECT (reviewer major finding M1, t_045878ac,
+ * 2026-12-07). The exemption used to be applied per SEGMENT, and a
+ * segment was split only on `.`/`!`/`?`/`;`/newline. So any OTHER
+ * clause-joining punctuation kept the disclaimer clause and the
+ * requirement clause in ONE segment, the segment matched a disclaimer
+ * shape, and the whole segment was exempt. Measured bypasses, all of
+ * which scanned CLEAN:
  *
- * Segments are split on sentence boundaries. The split is deliberately
- * conservative: it also splits on `;` and on a newline, because AWARE's
- * own prose puts clauses next to each other with semicolons.
+ *   'This does not create new requirements, and the firm must comply with SM&CR'
+ *   'This does not create new requirements, but the firm must comply'
+ *   'does not create new requirements - the firm must comply'
+ *   'Does not create new requirements: the firm must comply with the rules'
+ *   'Does not create new requirements (the firm must comply with SM&CR)'
+ *
+ * This is not hypothetical for AWARE's own text: the D2 §1 status
+ * sentence is comma-joined, so the disclaimer form and the bypass form
+ * are the same shape.
+ *
+ * The split therefore breaks on EVERY clause-joining punctuation AWARE's
+ * prose uses: a comma, an em-dash, a spaced hyphen, a colon and an
+ * open/close parenthesis, as well as the sentence boundaries.
+ *
+ * A hyphen WITHOUT surrounding spaces is NOT a boundary, because AWARE's
+ * identifiers and prose use them (`FCA-AG-F04`, `non-exhaustive`,
+ * `agentic-AI`). A colon is only a boundary when followed by a space,
+ * so a URL is not split.
+ *
+ * The COORDINATING CONJUNCTIONS (`and`, `but`, `or`) are boundaries
+ * too, and they are space-delimited so they cannot break a word. They
+ * close the last clause-joining shape: "does not create new
+ * requirements but the firm must comply" is one clause without them,
+ * and the whole-clause coverage rule in `isDisclaimerClause` is the
+ * only thing standing between that and a bypass.
+ *
+ * @type {RegExp}
+ */
+const CLAUSE_BOUNDARY_PATTERN =
+  /,\s+|\s+—\s+|\s+-\s+|:\s+|\(|\)|\s+and\s+|\s+but\s+|\s+or\s+/;
+
+/**
+ * The binding terms that are NOUNS naming a regime's obligations rather
+ * than asserting an obligation on the firm.
+ *
+ * `obligat\w*` matches `obligation`, `obligations` (a noun naming what
+ * a regime requires) as well as `obligate`/`obligates` (a verb
+ * asserting one). Only the noun form is tolerated inside a
+ * disclaimer's negation scope; a verb form is a requirement assertion
+ * and is always a finding.
+ *
+ * @type {RegExp}
+ */
+const OBLIGATION_NOUN_PATTERN = /^obligat(ion|ions)?$/i;
+
+/**
+ * Split a text into sentences.
  *
  * @param {string} text
- * @returns {Array<string>} non-empty segments
+ * @returns {Array<string>} non-empty sentences
  */
-function splitDisclaimerSegments(text) {
+function splitSentences(text) {
   if (typeof text !== 'string' || text.length === 0) return [];
   return text
-    .split(/(?<=[.!?;])\s+|\n|;/)
+    .split(SENTENCE_BOUNDARY_PATTERN)
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
 }
 
 /**
+ * Split a sentence into the clauses the disclaimer exemption applies to.
+ *
+ * @param {string} sentence
+ * @returns {Array<string>} non-empty clauses
+ */
+function splitClauses(sentence) {
+  if (typeof sentence !== 'string' || sentence.length === 0) return [];
+  return sentence
+    .split(CLAUSE_BOUNDARY_PATTERN)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/**
+ * Is this clause a DISCLAIMER — a construction that DENIES a requirement?
+ *
+ * A clause is a disclaimer only when the disclaimer shape covers the
+ * WHOLE clause, i.e. nothing outside the matched shape carries binding
+ * language. The remainder is checked because a clause can carry a
+ * disclaimer shape AND a requirement assertion in the same breath:
+ *
+ *   'This does not create new requirements and the firm must comply'
+ *
+ * The shape matches, but the remainder (' and the firm must comply')
+ * carries a requirement, so the clause is NOT a disclaimer and the
+ * requirement is a finding.
+ *
+ * @param {string} clause
+ * @returns {boolean}
+ */
+function isDisclaimerClause(clause) {
+  if (typeof clause !== 'string' || clause.length === 0) return false;
+  for (const re of DISCLAIMER_SHAPES) {
+    const m = re.exec(clause);
+    if (!m) continue;
+    const before = clause.slice(0, m.index);
+    const after = clause.slice(m.index + m[0].length);
+    if (
+      scanBindingLanguage(before).length === 0 &&
+      scanBindingLanguage(after).length === 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Does this clause ASSERT a requirement?
+ *
+ * A clause that carries binding language asserts a requirement unless
+ * every one of its binding hits is a NOUN naming another regime's
+ * obligations (`obligations`). Those appear legitimately inside a
+ * disclaimer's negation scope — the D2 §1 sentence says the guidance
+ * does not "replace firms' responsibility to meet their legal and
+ * regulatory obligations" — while a modal (`must`, `shall`,
+ * `mandatory`, `required`) or a verb form (`obligate`, `breach`,
+ * `non-compliant`, `binding`) always asserts one.
+ *
+ * @param {string} clause
+ * @returns {boolean}
+ */
+function clauseAssertsRequirement(clause) {
+  const hits = scanBindingLanguage(clause);
+  if (hits.length === 0) return false;
+  return hits.some((h) => !OBLIGATION_NOUN_PATTERN.test(h.term));
+}
+
+/**
+ * Find binding-requirement language in a prose string, CLAUSE by CLAUSE.
+ *
+ * The exemption is applied PER CLAUSE, and a clause is exempt only when
+ * it is verifiably a disclaimer:
+ *
+ *   1. a clause with no binding language is benign;
+ *   2. a clause whose disclaimer shape covers the whole clause is
+ *      exempt, and it OPENS a negation scope that covers the clauses it
+ *      coordinates in the SAME sentence (the D2 §1 sentence denies
+ *      three things in a list, and the list's later members are the
+ *      denial, not a new assertion);
+ *   3. a clause inside a negation scope whose only binding hits are
+ *      obligation NOUNS is exempt;
+ *   4. everything else is a finding.
+ *
+ * The negation scope does NOT cross a sentence boundary: a disclaimer in
+ * one sentence never excuses a requirement in the next.
+ *
+ * MEASURED DEFECT (reviewer major finding M1, t_045878ac): the split
+ * used to break only on `.`/`!`/`?`/`;`/newline, so a comma, an
+ * em-dash, a colon or an open-paren kept the disclaimer clause and the
+ * requirement clause in one segment and exempted both. Five such
+ * bypasses scanned CLEAN.
+ *
+ * @param {string} text
+ * @param {string} [path]
+ * @returns {Array<{path: string, term: string, text: string}>}
+ */
+function scanTextBindings(text, path = '$') {
+  const findings = [];
+  if (typeof text !== 'string' || text.length === 0) return findings;
+
+  const sentences = splitSentences(text);
+  let clauseIndex = 0;
+
+  for (const sentence of sentences) {
+    const clauses = splitClauses(sentence);
+    let negationOpen = false;
+
+    for (const clause of clauses) {
+      const index = clauseIndex++;
+      const hits = scanBindingLanguage(clause);
+
+      // A disclaimer clause is exempt, and it opens the negation scope
+      // for the clauses it coordinates in this sentence.
+      if (isDisclaimerClause(clause)) {
+        negationOpen = true;
+        continue;
+      }
+
+      // Benign prose: no binding language at all.
+      if (hits.length === 0) continue;
+
+      // Inside a denial, an obligation NOUN is part of the denial.
+      if (negationOpen && !clauseAssertsRequirement(clause)) continue;
+
+      // The denial does not reach this clause.
+      negationOpen = false;
+
+      for (const h of hits) {
+        findings.push({
+          path: `${path}#${index}`,
+          term: h.term,
+          text: clause
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
+/**
  * Assert a framework scope note reads as a disclaimer, not a requirement.
  *
- * TRUE only when every segment that CARRIES binding language is itself a
- * disclaimer. Two things are deliberately allowed:
+ * TRUE only when no clause of the note ASSERTS a requirement. Two things
+ * are deliberately allowed:
  *
- *   - a segment with no binding language at all (the real scope note
+ *   - a clause with no binding language at all (the real scope note
  *     opens "The FCA's good-practice examples are illustrative and
  *     non-exhaustive" — benign prose, neither a disclaimer nor a
  *     requirement); it can never be a finding, so it cannot make the
  *     note a requirement statement;
- *   - a segment that IS a disclaimer (it names "requirements" and
- *     "obligations" precisely in order to deny them).
+ *   - a clause that IS a disclaimer (it names "requirements" and
+ *     "obligations" precisely in order to deny them), and the clauses
+ *     its denial coordinates inside the same sentence.
  *
- * A segment that ASSERTS a requirement matches neither, so the note is
- * not a disclaimer and is caught.
+ * A clause that ASSERTS a requirement is a finding, so the note is not a
+ * disclaimer and is caught.
  *
  * MEASURED DEFECT (t_4989fe9d): this used to be whole-STRING — a note
  * that asserted a requirement AND contained a disclaimer phrase was
  * exempt ENTIRELY.
+ *
+ * MEASURED DEFECT (reviewer major finding M1, t_045878ac): the segment
+ * split broke only on `.`/`!`/`?`/`;`/newline, so a comma, an em-dash,
+ * a colon or an open-paren kept the disclaimer clause and the
+ * requirement clause in one segment and exempted both. Five measured
+ * bypasses scanned CLEAN.
  *
  * @param {string} scopeNote
  * @param {string} [subject]
@@ -564,14 +942,7 @@ function splitDisclaimerSegments(text) {
  */
 function isDisclaimerScopeNote(scopeNote) {
   if (typeof scopeNote !== 'string' || scopeNote.length === 0) return false;
-  const segments = splitDisclaimerSegments(scopeNote);
-  if (segments.length === 0) return false;
-  return segments.every((segment) => {
-    // No binding language at all -> benign, not a requirement assertion.
-    if (scanBindingLanguage(segment).length === 0) return true;
-    // Binding language present -> it must be a disclaimer that denies it.
-    return DISCLAIMER_SHAPES.some((re) => re.test(segment));
-  });
+  return scanTextBindings(scopeNote).length === 0;
 }
 
 /**
@@ -613,29 +984,15 @@ function scanRenderedBindingLanguage(node, path = '$') {
     // the WHOLE string — a string containing a disclaimer shape was
     // skipped entirely, so 'The firm must comply. This is advisory good
     // practice.' scanned clean. The exemption is now applied PER
-    // SEGMENT: a disclaimer segment is exempt, an adjacent requirement
-    // segment is still a finding.
-    const segments = splitDisclaimerSegments(node);
-    if (segments.length > 0) {
-      segments.forEach((segment, i) => {
-        // A segment that is verifiably a DISCLAIMER is exempt: the D2 §1
-        // status sentence names "requirements" and "obligations"
-        // precisely in order to deny them. A segment that ASSERTS a
-        // requirement does not match a disclaimer shape and IS caught.
-        if (DISCLAIMER_SHAPES.some((re) => re.test(segment))) return;
-        for (const f of scanBindingLanguage(segment)) {
-          findings.push({
-            path: segments.length > 1 ? `${path}#${i}` : path,
-            term: f.term,
-            text: segment
-          });
-        }
-      });
-      return findings;
-    }
-    for (const f of scanBindingLanguage(node)) {
-      findings.push({ path, term: f.term, text: node });
-    }
+    // CLAUSE: a disclaimer clause is exempt, an adjacent requirement
+    // clause is still a finding.
+    //
+    // MEASURED DEFECT (reviewer major finding M1, t_045878ac): the
+    // clause split broke only on `.`/`!`/`?`/`;`/newline, so a comma, an
+    // em-dash, a colon or an open-paren kept the disclaimer clause and
+    // the requirement clause in one segment and exempted both. Five
+    // measured bypasses scanned CLEAN.
+    findings.push(...scanTextBindings(node, path));
     return findings;
   }
 
@@ -801,6 +1158,7 @@ module.exports = {
   AWARE_MINTED_PROVENANCE,
   BINDING_LANGUAGE_PATTERN,
   ADVISORY_ERROR_CODES,
+  ADVISORY_FRAMEWORK_EMITTED_FIELDS,
   AdvisoryGateError,
   isAdvisoryFramework,
   scanBindingLanguage,
@@ -815,8 +1173,12 @@ module.exports = {
   assertAdvisoryRenderingSafe,
   assertAdvisoryVocabularyTerm,
   isDisclaimerScopeNote,
-  splitDisclaimerSegments,
+  isDisclaimerClause,
+  splitSentences,
+  splitClauses,
+  scanTextBindings,
   assertScopeNoteIsDisclaimer,
   assertProvenanceOnEmittedIds,
-  assertReportCarriesCaveat
+  assertReportCarriesCaveat,
+  sanitiseAdvisoryFrameworkEntry
 };

@@ -8,13 +8,16 @@ const { ISO_42001_CONTROLS, ISO_42001_CONTROL_IDS } = require('./iso42001-catalo
 
 // ADR-089 §D1 / R-D1.2: the Tier D advisory gate. The mapper needs
 // `isAdvisoryFramework` to keep an advisory (Tier D) framework out of
-// the Tier A/B surfaces, and the Tier D vocabulary constants for the
-// advisory matrix row.
+// the Tier A/B surfaces, `assertTierABAllowed` as the structural
+// backstop at the point that stamps a Tier A/B `status` onto a control,
+// and the Tier D vocabulary constants for the advisory matrix row.
 const {
   ADVISORY_CAVEAT,
   ADVISORY_STATUS_TERM,
   AWARE_MINTED_PROVENANCE,
-  isAdvisoryFramework
+  isAdvisoryFramework,
+  assertTierABAllowed,
+  assertScopeNoteIsDisclaimer
 } = require('./advisory-gate');
 
 // ADR-089 §D6: the FCA catalogue is a separate deliverable (the catalogue
@@ -604,6 +607,39 @@ class FrameworkMapper {
   constructor() {
     this.frameworks = FRAMEWORKS;
     this.mappings = AWARE_COMPONENT_MAPPINGS;
+
+    // ADR-089 R-D1.2: the scope note is LOAD-BEARING — "the framework
+    // entry carries `binding: 'advisory'` AND a `scopeNote` that
+    // reproduces the D2 §1 status sentence".
+    //
+    // MEASURED DEFECT (reviewer major finding M3, t_045878ac):
+    // `assertScopeNoteIsDisclaimer` existed, was exported, and was
+    // called from NOTHING. "The scope note is a disclaimer" was a
+    // documentary claim, not a structural one — exactly the word the
+    // ADR uses for what it does not accept.
+    //
+    // The assertion is made HERE, at LOAD: an edited scope note fails
+    // loudly when the mapper is built, before any surface can serve
+    // it. It runs over every ADVISORY framework: a Tier A/B framework's
+    // scope note is a scope statement, not a disclaimer, and must not
+    // be judged by this rule.
+    this.assertAdvisoryScopeNotes();
+  }
+
+  /**
+   * Assert every advisory framework's scope note reads as a disclaimer.
+   *
+   * @throws {AdvisoryGateError}
+   */
+  assertAdvisoryScopeNotes() {
+    for (const framework of Object.values(this.frameworks)) {
+      if (!isAdvisoryFramework(framework)) continue;
+      if (typeof framework.scopeNote !== 'string' || framework.scopeNote.length === 0) continue;
+      assertScopeNoteIsDisclaimer(
+        framework.scopeNote,
+        `${framework.id}.scopeNote`
+      );
+    }
   }
 
   /**
@@ -881,6 +917,26 @@ class FrameworkMapper {
         // An advisory framework's matrix row carries the advisory
         // vocabulary instead: the AWARE-side coverage class and the
         // standing caveat, never a compliance status.
+        //
+        // REACHABILITY (reviewer minor finding m3, t_045878ac): no
+        // AWARE component maps to FCA_AI_AGENTS yet, so
+        // `generateComplianceMatrix()` never enters this branch on the
+        // live mapping today, and the matrix defect has no live path.
+        // The branch is still correct and still needed — the route
+        // (GET /api/compliance/matrix) IS reachable, and the mapping
+        // that makes the row appear is the mapper card's deliverable.
+        // The test for this branch INJECTS an advisory mapping so it is
+        // genuinely exercised rather than asserted on an empty set.
+        //
+        // MEASURED DEFECT (reviewer major finding M2, t_045878ac): this
+        // was a BRANCH with nothing behind it. The comment in
+        // src/compliance/advisory-gate.js claimed "a structural
+        // backstop at every point that stamps a Tier A/B status", and
+        // that claim was FALSE here: the matrix stamped
+        // `status: 'IMPLEMENTED'` with no refusal behind it. The
+        // backstop is now at the point that stamps the Tier A/B status,
+        // so removing this branch makes the stamp THROW rather than
+        // silently render "FCA-AG-F02 — IMPLEMENTED".
         if (isAdvisoryFramework(framework)) {
           matrix[componentId][frameworkId] = {
             frameworkName: framework.name,
@@ -898,17 +954,44 @@ class FrameworkMapper {
           continue;
         }
 
-        matrix[componentId][frameworkId] = {
-          frameworkName: framework.name,
-          controls: controlIds.map(id => ({
-            id,
-            status: 'IMPLEMENTED' // Default status
-          }))
-        };
+        matrix[componentId][frameworkId] =
+          this.stampTierABMatrixRow(framework, controlIds);
       }
     }
 
     return matrix;
+  }
+
+  /**
+   * Stamp the TIER A/B compliance-matrix row for a framework.
+   *
+   * This is the Tier A/B STAMP, and it is a SEPARATE, NAMED method so
+   * that the backstop inside it can be tested directly. (reviewer major
+   * finding M2, t_045878ac: the backstop used to sit inline in
+   * `generateComplianceMatrix`, so no test could distinguish "the
+   * advisory branch was removed" from "the backstop was removed" — the
+   * assertion pinned neither.)
+   *
+   * `assertTierABAllowed` is the FIRST line: this method stamps
+   * `status: 'IMPLEMENTED'`, so an advisory framework is refused here
+   * rather than rendered as an implemented regulatory control.
+   *
+   * @param {Object} framework
+   * @param {Array<string>} controlIds
+   * @returns {Object}
+   */
+  stampTierABMatrixRow(framework, controlIds) {
+    // The structural refusal, at the point that stamps a Tier A/B
+    // `status` onto this framework's controls.
+    assertTierABAllowed(framework, 'stampTierABMatrixRow');
+
+    return {
+      frameworkName: framework.name,
+      controls: controlIds.map(id => ({
+        id,
+        status: 'IMPLEMENTED' // Default status
+      }))
+    };
   }
 
   /**

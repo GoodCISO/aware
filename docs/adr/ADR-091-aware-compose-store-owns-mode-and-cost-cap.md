@@ -1,4 +1,4 @@
-# ADR-084 — AWARE v2 compose: the credential store owns the coordinator's mode and spend cap; the compose file must not name them
+# ADR-091 — AWARE v2 compose: the credential store owns the coordinator's mode and spend cap; the compose file must not name them
 
 **Status:** Proposed (2026-11-24)
 **Author:** Archimedes (Architect)
@@ -6,6 +6,33 @@
 **Supersedes:** nothing
 **Amends:** ADR-083 §6 (the "two drifts are pre-existing" bullet) and ADR-083's PRECEDENCE comment in `docker-compose.coordinator.yml`
 **Related:** kanban `t_d1938957` (this card), `t_0c15d8fa` (parent), `src/config/index.cjs:254` (the app's own mode default), `src/config/index.cjs:435` (the fail-closed guard, **not changed**)
+
+**Note on numbering:** this document was written as **ADR-084** and was renumbered to
+**ADR-091** on 2026-12-07. An ADR number is a *citation key*: this repo cites
+decisions at section granularity (`§D1`, `§3`), so two documents sharing a number
+make every reference ambiguous, and the second to merge silently wins the key.
+
+`ADR-084` was claimed by three distinct documents across three branches at the
+time of the renumber:
+
+| Claim | Document | State at the renumber |
+|---|---|---|
+| A | `ADR-084-aware-effect-verification.md` | **merged to `main`** — 46 refs |
+| B | `ADR-084-aware-uk-regulator-ai-cyber-catalog.md` | a separate branch, never merged |
+| C | `ADR-084-aware-compose-store-owns-mode-and-cost-cap.md` (this one) | this branch, never merged |
+
+Claim A is on `main` and is cited section-by-section by four open cards, so it
+does not move. Claim B is handled on its own branch (`t_a7a3cd38`). Claim C had
+never merged and was carried by a single ref, so it was the cheapest side to
+move. **ADR-091** was chosen because it was free in the *whole* population —
+absent from every one of the repository's refs (including the `refs/original`,
+`refs/pull` and `refs/tmp` namespaces), absent from the working tree, and absent
+from `docs/adr/ADR-NUMBER-RESERVATIONS.md`.
+
+A number is free only if it is free in the working tree **and** in every ref
+**and** no open decision names it as a target. See
+`docs/adr/ADR-NUMBER-RESERVATIONS.md`.
+
 
 ---
 

@@ -55,7 +55,7 @@ const STORE_OWNED_SECRETS = [
   'AWARE_COORDINATOR_TOKEN',
 ];
 
-// ADR-084: the NON-SECRET keys the credential store also owns. These are
+// ADR-091: the NON-SECRET keys the credential store also owns. These are
 // operator-tunable settings, not secrets, and ADR-083 kept them declared
 // in `environment:` on the theory that the shadowing rule was about
 // secrets. It is not: Compose gives `environment:` precedence over
@@ -144,9 +144,9 @@ test('ADR-083: the trainer does not shadow the bearer token', () => {
   assert.equal(envEntry('trainer', 'AWARE_COORDINATOR_TOKEN'), undefined);
 });
 
-// --- ADR-084: the shadowing rule applies to EVERY store-owned key
+// --- ADR-091: the shadowing rule applies to EVERY store-owned key
 
-test('ADR-084: no service shadows a store-owned key, secret or tunable', () => {
+test('ADR-091: no service shadows a store-owned key, secret or tunable', () => {
   for (const service of STORE_CONSUMERS) {
     const keys = envKeys(service);
     for (const owned of STORE_OWNED_ALL) {
@@ -162,7 +162,7 @@ test('ADR-084: no service shadows a store-owned key, secret or tunable', () => {
   }
 });
 
-test('ADR-084: the coordinator does not shadow the mode or the spend cap', () => {
+test('ADR-091: the coordinator does not shadow the mode or the spend cap', () => {
   // Named explicitly because these two are the ones that drifted: the live
   // container ran `hybrid`/`1000` while the compose file resolved
   // `online`/`1.0`.
@@ -171,7 +171,7 @@ test('ADR-084: the coordinator does not shadow the mode or the spend cap', () =>
   assert.equal(envEntry('coordinator', 'AWARE_PROVIDER_MODEL'), undefined);
 });
 
-test('ADR-084: the compose file declares AWARE_MODE nowhere at all', () => {
+test('ADR-091: the compose file declares AWARE_MODE nowhere at all', () => {
   // The mode is an operator setting owned by the credential store. A
   // declaration in ANY service's environment: block shadows it, so the
   // file must not name it at all - not even in a service that does not
@@ -182,13 +182,13 @@ test('ADR-084: the compose file declares AWARE_MODE nowhere at all', () => {
     assert.ok(
       !keys.includes('AWARE_MODE'),
       `service ${name} declares AWARE_MODE in environment:. The mode is ` +
-      `owned by the credential store (ADR-084); a declaration here ` +
+      `owned by the credential store (ADR-091); a declaration here ` +
       `overrides it for that service.`
     );
   }
 });
 
-test('ADR-084: the fail-closed guard is not weakened by the mode being unset', () => {
+test('ADR-091: the fail-closed guard is not weakened by the mode being unset', () => {
   // The whole point of removing the compose default is that the GUARD
   // still fires. The guard lives in the application
   // (src/config/index.cjs) and tests `mode === 'online'`, so it is only
@@ -239,7 +239,7 @@ test('ADR-084: the fail-closed guard is not weakened by the mode being unset', (
       () => configOnline.validate(),
       /AWARE_MODE=online requires LLM_API_KEY/,
       'the fail-closed guard must still refuse to boot an online ' +
-      'coordinator with no provider key. ADR-084 does not change it.'
+      'coordinator with no provider key. ADR-091 does not change it.'
     );
   } finally {
     for (const k of TOUCH) {

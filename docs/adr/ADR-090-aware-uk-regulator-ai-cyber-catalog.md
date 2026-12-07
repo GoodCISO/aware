@@ -4,7 +4,7 @@
 **Author:** Alfie (orchestrator)
 **Reviewers:** required — Archimedes (architect), Critic (reviewer), Sentinel (auditor)
 **Supersedes:** nothing
-**Related:** ADR-055 (ISO/IEC 42001 catalogue — the pattern this follows), ADR-078 (edge-revocation monitor — the authority-graph analysis WS2 depends on), ADR-083 (generated compliance matrix), `src/compliance/framework-mapper.js`, `src/compliance/evidence-collector.js`, `src/compliance/boe-pra-fca-ai-cyber-catalog.js`, `src/compliance/boe-pra-fca-ai-cyber-evidence.js`
+**Related:** ADR-055 (ISO/IEC 42001 catalogue — the pattern this follows), ADR-078 (edge-revocation monitor — the authority-graph analysis WS2 depends on), ADR-092 (generated compliance matrix), `src/compliance/framework-mapper.js`, `src/compliance/evidence-collector.js`, `src/compliance/boe-pra-fca-ai-cyber-catalog.js`, `src/compliance/boe-pra-fca-ai-cyber-evidence.js`
 
 **Note on numbering:** this document was written as **ADR-084** and was renumbered to
 **ADR-090** on 2026-12-07. An ADR number is a *citation key*: this repo cites
@@ -32,12 +32,20 @@ ADR-089, and `ADR-089` was no longer a free number. A number is free only if it
 is free in the working tree **and** in every live ref **and** no open decision
 names it — see `docs/adr/ADR-NUMBER-RESERVATIONS.md`.
 
-**A separate collision remains and is not addressed here:** this branch also
-carries `ADR-083-aware-generated-compliance-matrix-and-host-test-runner.md`,
-while `main` carries `ADR-083-aware-compose-credential-single-source-of-truth.md`.
-Both are unrelated decisions that landed with the same number. That collision is
-inherited from the branch's base and is tracked separately — it is not created
-by this renumber and is not in scope for this document.
+**A second collision was found and fixed on this branch.** The branch also
+carried `ADR-083-aware-generated-compliance-matrix-and-host-test-runner.md`,
+while `main` carries `ADR-083-aware-compose-credential-single-source-of-truth.md`
+— two unrelated decisions with the same number. Merging this branch would have
+landed that collision on `main`. The branch's copy was renumbered to
+**ADR-092** (free across all 397 refs at the time of measurement), per-file.
+
+`ADR-092` was chosen over a lower number because ADR-084..ADR-091 were all
+claimed by the time this was measured: ADR-084 by the merged
+effect-verification ADR, ADR-085 by the jose PQC adoption, ADR-086 and
+ADR-087 by private-documents and per-agent-asymmetric-identity,
+ADR-088 by the per-agent asymmetric identity phase 1, ADR-089 by the FCA
+AI-agents guidance, ADR-090 by this document, and ADR-091 by the compose-store
+mode-and-cost-cap decision.
 
 ---
 

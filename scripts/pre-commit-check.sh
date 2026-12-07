@@ -68,6 +68,12 @@ done
 #       any retired ADR number
 #   (e) H1 <-> filename consistency — the "# ADR-NNN" H1 must match
 #       the ADR-NNN in its filename
+#   (f) BRANCH-POPULATION uniqueness — no ADR number may be claimed by
+#       two documents across the working tree AND every live ref tip.
+#       Rules (a) and (e) only ever saw the working tree, so two ADRs
+#       on two different branches could both own ADR-NNN and this gate
+#       passed with rc=0. See the 2026-12-06 incident: ADR-084 was
+#       claimed by four documents and ADR-089 by two.
 #
 # The retired numbers list is data, not hard-coded. New retirements get
 # appended to RETIRED_ADR_NUMBERS below. The historical fix record at
@@ -95,9 +101,16 @@ if [[ -d docs/adr ]]; then
     # contain a reference to a retired number (because the rule's grep
     # pattern is the retired number). The fix-history doc is the
     # canonical place where retired numbers are documented.
+    #
+    # The RESERVATION REGISTRY is exempt for the same reason: its
+    # "Retired numbers" table NAMES the retired numbers in order to
+    # forbid their reuse. Without this exemption the registry trips
+    # rule (d) on its own content — the gate failing on the file that
+    # exists to record the rule.
     RETIRED_EXEMPT_FILES=(
         "scripts/pre-commit-check.sh"
         "docs/adr/AWARE-FIX-2026-07-13.md"
+        "docs/adr/ADR-NUMBER-RESERVATIONS.md"
     )
     # Build the grep alternation for the retired numbers
     RETIRED_GREP_ALT=""
@@ -198,6 +211,54 @@ if [[ -d docs/adr ]]; then
             fi
         fi
     done
+
+    # (f) BRANCH-POPULATION uniqueness.
+    #
+    # Rules (a) and (e) above run over the WORKING TREE only. That is the
+    # wrong population: an ADR number is a citation key that outlives the
+    # branch it was written on, and two branches can each write a document
+    # claiming the same number without either tree seeing the other.
+    #
+    # Measured 2026-12-06: ADR-084 was claimed by four documents across
+    # four branches and ADR-089 by two, and this gate returned rc=0.
+    #
+    # The population is the working tree AND every live ref tip. "Live" is
+    # defined in scripts/adr-number-census.js: it excludes the
+    # refs/original, refs/pull and refs/tmp namespaces, and it drops STALE
+    # MIRRORS (a ref that is an ancestor of another ref with the same
+    # branch name is the same proposal, fetched before it advanced).
+    #
+    # A number RESERVED in docs/adr/ADR-NUMBER-RESERVATIONS.md is also a
+    # claim: a reserved number whose document does not yet exist is not
+    # free.
+    #
+    # The census reads the git object database directly and takes ~15s.
+    # If it cannot run, the rule FAILS the commit: a broken instrument
+    # must not read as "no collision".
+    echo "🔍 Checking ADR number uniqueness across the working tree AND every live ref..."
+    if command -v node >/dev/null 2>&1 && [[ -f scripts/adr-collision-report.js ]]; then
+        set +e
+        ADR_COLLISION_OUT=$(node scripts/adr-collision-report.js 2>&1)
+        ADR_COLLISION_RC=$?
+        set -e
+        if [[ $ADR_COLLISION_RC -eq 0 ]]; then
+            echo "✅ ADR numbers: each number is claimed by exactly one document (working tree + live refs)."
+        elif [[ $ADR_COLLISION_RC -eq 1 ]]; then
+            echo "$ADR_COLLISION_OUT"
+            FAILED=1
+        else
+            echo "❌ The ADR collision census could not be produced (rc=$ADR_COLLISION_RC):"
+            echo "$ADR_COLLISION_OUT" | sed 's/^/    /'
+            echo "   A broken census must not read as 'no collision'. Fix the census"
+            echo "   (scripts/adr-number-census.js) or run with --no-verify, and do"
+            echo "   NOT assume the numbering is clean."
+            FAILED=1
+        fi
+    else
+        echo "❌ node or scripts/adr-collision-report.js is missing — rule (f) cannot run."
+        echo "   ADR number uniqueness across branches cannot be checked."
+        FAILED=1
+    fi
 
     # (c) Stale-name check: staged content must not reference the
     # un-prefixed filenames that resulted from the original collision.

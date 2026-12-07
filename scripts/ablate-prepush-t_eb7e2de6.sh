@@ -72,7 +72,9 @@ ablation() {
   note "   test: $pattern"
 
   # Apply the mutation.
-  bash -c "$*" "$HOOK"
+  # `bash -c SCRIPT NAME ARG1` → $0=NAME, $1=ARG1. The mutation scripts
+  # read the hook path from $1, so NAME must be a placeholder.
+  bash -c "$*" _ "$HOOK"
 
   if git diff --quiet -- "$HOOK_GIT"; then
     note "   FAIL: the mutation changed nothing — the ablation is a no-op"

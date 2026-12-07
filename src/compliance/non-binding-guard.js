@@ -67,7 +67,7 @@
  * @type {RegExp}
  */
 const BINDING_LANGUAGE_PATTERN =
-  /\b(required|must|mandatory|shall|obligat\w*|non-?compliant|breach(?:es)?|binding)\b/i;
+  /\b(required|must|mandatory|shall|obligat\w*|non-?compliant|breach(?:es)?|binding|violat\w*|prohibit\w*|forbidden|compulsory)\b/i;
 
 /**
  * The `binding` values that put a framework in scope for this guard.
@@ -109,6 +109,15 @@ const NON_BINDING_VALUES = Object.freeze(new Set(['advisory', 'non-binding']));
  * `duty` is DELIBERATELY NOT included: "duty of care" is a legal concept
  * that appears in benign governance prose.
  *
+ * The terms `violat*`, `prohibit*`, `forbidden` and `compulsory` were added
+ * from a PEER implementation of this same card (an uncommitted worktree at
+ * .worktrees/aware-t_b52e6306, branch fix/binding-language-guard-t_b52e6306).
+ * They are all unambiguous obligation language with no benign reading in a
+ * control description, and the peer MEASURED zero hits across both live
+ * non-binding catalogues (BOE 12 controls x 4 fields, FCA 31 controls).
+ * `regulatoryContext` was added to the scanned fields from the same source:
+ * it is a per-control string that reaches the operator in a control view.
+ *
  * @type {RegExp}
  */
 const REGULATORY_CLAIM_PATTERN =
@@ -148,7 +157,7 @@ const DISCLAIMER_SHAPES = Object.freeze([
  *
  * @type {ReadonlyArray<string>}
  */
-const GUARDED_CONTROL_FIELDS = Object.freeze(['name', 'description', 'paragraphTheme']);
+const GUARDED_CONTROL_FIELDS = Object.freeze(['name', 'description', 'paragraphTheme', 'regulatoryContext']);
 
 /**
  * Error raised by every guard failure.

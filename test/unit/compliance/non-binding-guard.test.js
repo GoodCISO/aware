@@ -482,3 +482,41 @@ test('guard: the LOAD-TIME guard fires end-to-end (a breach in the catalogue fai
   assert.match(result.stdout, /THREW:NonBindingGuardError/,
     `expected the load-time guard to throw, got: ${result.stdout} ${result.stderr}`);
 });
+
+// ---------------------------------------------------------------------------
+// Terms and fields merged in from a PEER implementation of this same card
+// ---------------------------------------------------------------------------
+
+test('guard: the unambiguous obligation terms are caught', () => {
+  // Merged from the peer's worktree (fix/binding-language-guard-t_b52e6306):
+  // `violat*`, `prohibit*`, `forbidden`, `compulsory`. All are obligation
+  // language with no benign reading in a control description.
+  const cases = [
+    ['a violation of the policy', /violation/i],
+    ['prohibited by the regulator', /prohibited/i],
+    ['a forbidden practice', /forbidden/i],
+    ['a compulsory control', /compulsory/i]
+  ];
+  for (const [text, re] of cases) {
+    const findings = scanBindingLanguage(text);
+    assert.ok(findings.length > 0, `missed: ${text}`);
+    assert.ok(findings.some((f) => re.test(f.term)), `wrong term for: ${text}`);
+  }
+});
+
+test('guard: `duty of care` is NOT flagged (a benign legal concept)', () => {
+  assert.deepStrictEqual(scanBindingLanguage('a duty of care'), []);
+});
+
+test('guard: `regulatoryContext` is a guarded field', () => {
+  assert.ok(GUARDED_CONTROL_FIELDS.includes('regulatoryContext'),
+    'regulatoryContext reaches the operator in a control view and must be scanned');
+
+  const controls = {
+    '2.3': { regulatoryContext: 'The regulator requires a documented risk assessment.' }
+  };
+  assert.throws(
+    () => assertNonBindingControls(controls, { label: 'catalogue' }),
+    /2\.3\.regulatoryContext/
+  );
+});

@@ -22,6 +22,23 @@
 # `pull_request`/`push` trigger: those would block merges on a resource
 # the project does not yet have.
 #
+# THE OPERATIVE CHECK TODAY IS NOT THIS WORKFLOW
+# -----------------------------------------------
+# There is NO self-hosted runner on this repository (measured 2026-12-07:
+# `repos/GoodCISO/aware/actions/runners` → `{"total_count":0}`), so this
+# workflow will not run. The scheduled check that DOES run is host-side:
+#
+#   scripts/aware-mirror-divergence-cron.sh
+#
+# registered as the `aware-mirror-divergence-check` cron on the host that
+# holds the mirror. It calls the SAME guard
+# (scripts/ci/check-mirror-divergence.sh), so the check that runs on a
+# schedule and the check a human runs by hand are the same code.
+#
+# This file stays because it is the correct shape for the repo once a
+# runner IS attached — but do not read its existence as evidence that the
+# scheduled check is running.
+#
 # The same check can be run by hand at any time:
 #
 #   git fetch origin main && git fetch github main

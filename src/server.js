@@ -37,7 +37,7 @@ function getAllowedOrigins() {
   if (fromList && fromList.length > 0) return fromList;
   const single = process.env.FRONTEND_URL?.trim();
   if (single) return [single];
-  return ['http://localhost:3001'];
+  return ['*'];
 }
 
 app.use(cors({

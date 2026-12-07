@@ -266,12 +266,48 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
         # and LAN-IP regex patterns - a relative-path --source would
         # cause gitleaks to match its own rule definitions against
         # themselves.
+        # The report path lives OUTSIDE the scanned mirror: $TMP_DIR is the
+        # --source root, and a report file written inside it would be a file
+        # gitleaks had not scanned (it is written after the scan) and would
+        # make the mirror's contents depend on the scan's own output.
+        GITLEAKS_REPORT="$TMP_ROOT/gitleaks-report-$REF_INDEX.json"
+        rm -f "$GITLEAKS_REPORT"
         if ! gitleaks detect --no-git \
                 --source "$TMP_DIR" \
                 --config "$REPO_ROOT/.gitleaks.toml" \
-                --redact --no-banner --exit-code 1 >/dev/null 2>&1; then
+                --redact --no-banner --exit-code 1 \
+                --report-format json --report-path "$GITLEAKS_REPORT" >/dev/null 2>&1; then
             echo ""
             echo "✗ pre-push blocked: gitleaks found a pattern in the pushed content ($LOCAL_REF)."
+            # NAME THE OFFENDING FILES. The per-file scan this replaced could
+            # say "gitleaks found a pattern in $f"; one whole-mirror scan
+            # cannot, so without this the operator is told only that SOMEWHERE
+            # in the pushed content there is a pattern, and has to bisect it
+            # by hand. The report carries the file, the line and the rule.
+            if [[ -s "$GITLEAKS_REPORT" ]]; then
+                while IFS= read -r leak_line; do
+                    [[ -z "$leak_line" ]] && continue
+                    echo "    ✗ $leak_line"
+                done < <(node -e '
+const fs = require("fs");
+// With `node -e SCRIPT arg1 arg2`, argv is [node, arg1, arg2] — there is
+// no script path, so the first user argument is argv[1], not argv[2].
+const a = process.argv.slice(1);
+const report = a[0];
+const root = a[1] || "";
+let data = null;
+try { data = JSON.parse(fs.readFileSync(report, "utf8")); } catch (e) { process.exit(0); }
+if (!Array.isArray(data)) process.exit(0);
+const seen = new Set();
+for (const r of data) {
+  if (!r || typeof r.File !== "string") continue;
+  let f = r.File;
+  if (root && f.indexOf(root + "/") === 0) f = f.slice(root.length + 1);
+  const line = f + ":" + (r.StartLine || 0) + " (" + (r.RuleID || "rule") + ")";
+  if (!seen.has(line)) { seen.add(line); console.log(line); }
+}
+' "$GITLEAKS_REPORT" "$TMP_DIR" 2>/dev/null || true)
+            fi
             echo "  See .gitleaks.toml for the rule that fired."
             FAILED=1
         fi

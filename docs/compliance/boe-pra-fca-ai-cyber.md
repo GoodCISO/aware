@@ -3,7 +3,7 @@
 **Last updated:** 2026-11-21
 **Source spec:** PRA / FCA / Bank of England, *"Effective practices: cyber risk and resilience management relating to AI"*, 19 November 2026 — **NOT RETRIEVED**
 **Spec URL (expected):** https://www.bankofengland.co.uk/prudential-regulation/publication/2026/effective-practices-cyber-risk-resilience-management-relating-to-ai
-**Threat-model ADR:** `docs/adr/ADR-084-aware-uk-regulator-ai-cyber-catalog.md`
+**Threat-model ADR:** `docs/adr/ADR-090-aware-uk-regulator-ai-cyber-catalog.md`
 **Framework entry:** `BOE_PRA_FCA_AI_CYBER` in `src/compliance/framework-mapper.js`
 (catalogue: `src/compliance/boe-pra-fca-ai-cyber-catalog.js`; evidence:
 `src/compliance/boe-pra-fca-ai-cyber-evidence.js`)
@@ -119,7 +119,7 @@ a `nonBindingNotice`.
 
 ## When the paper is obtained
 
-Per ADR-084 §D1, a verified paper is a **new catalogue file** and a **new
+Per ADR-090 §D1, a verified paper is a **new catalogue file** and a **new
 AWARE release** — not an in-place edit. The v1 file stays in the repository
 marked `UNVERIFIED`, so the upgrade path is auditable.
 
@@ -137,4 +137,4 @@ exist in the paper is a defect in the brief, not in the code.
 - `src/compliance/boe-pra-fca-ai-cyber-evidence.js` — collectors and the second-line report.
 - `src/compliance/framework-mapper.js` — the framework block and component mappings.
 - `test/unit/compliance/boe-pra-fca-ai-cyber-catalog.test.js` — the pinned contract.
-- `docs/adr/ADR-084-aware-uk-regulator-ai-cyber-catalog.md` — the decision record.
+- `docs/adr/ADR-090-aware-uk-regulator-ai-cyber-catalog.md` — the decision record.

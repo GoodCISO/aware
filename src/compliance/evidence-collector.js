@@ -329,7 +329,7 @@ class EvidenceCollector extends EventEmitter {
       };
     });
 
-    // ADR-084 §D6: PRA / FCA / BoE AI cyber-risk catalogue — one collector
+    // ADR-090 §D6: PRA / FCA / BoE AI cyber-risk catalogue — one collector
     // per paragraph, each reading a REAL subsystem. The upstream paper was
     // NOT retrieved, so these evidence AWARE's own control surface; the
     // `sourceStatus` caveat travels with every record. See
@@ -677,7 +677,7 @@ module.exports = {
   getEvidenceCollector,
   EvidenceSourceType,
   EvidenceStatus,
-  // ADR-084 §D6: the exportable second-line report builder for the
+  // ADR-090 §D6: the exportable second-line report builder for the
   // PRA / FCA / BoE AI cyber-risk catalogue. It lives in its own module
   // (boe-pra-fca-ai-cyber-evidence.js) to keep this file free of a
   // dependency on the catalogue, but it is re-exported here so a consumer

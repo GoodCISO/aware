@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // test/unit/compliance/boe-pra-fca-ai-cyber-catalog.test.js
 //
-// Per ADR-084 §"Acceptance criteria":
+// Per ADR-090 §"Acceptance criteria":
 //   - The 12 paragraph IDs from the brief are present, in paper order
 //   - Each entry has { name, description, awareness, awareComponents,
 //     crosswalkConfidence, paragraph, paragraphTheme, regulatorText,
@@ -9,7 +9,7 @@
 //   - Awareness class breakdown matches the computed breakdown
 //   - Description length ≤200 chars; no entry is empty
 //   - Catalog is frozen (no runtime mutation)
-//   - Framework block registered in framework-mapper.js with the ADR-084
+//   - Framework block registered in framework-mapper.js with the ADR-090
 //     shape (pinDate, license, attribution, catalogRef, controls,
 //     controlIds, awarenessBreakdown, sourceVerified, sourceCaveat,
 //     scopeNote)
@@ -21,7 +21,7 @@
 //   - THE SOURCE CAVEAT IS ENFORCED: because the upstream paper could not
 //     be retrieved, every entry must carry regulatorText: null and
 //     sourceStatus: 'UNVERIFIED'. A future verified catalogue (v2) must
-//     REPLACE this file rather than edit it in place, per ADR-084 §D1 —
+//     REPLACE this file rather than edit it in place, per ADR-090 §D1 —
 //     this test therefore also asserts the v1 file is still marked
 //     unverified, so a partial in-place upgrade cannot pass.
 //
@@ -62,7 +62,7 @@ const EXPECTED_PARAGRAPH_IDS = [
   '11.1'
 ];
 
-// Awareness class breakdown, pinned per ADR-084 §D3. These describe AWARE's
+// Awareness class breakdown, pinned per ADR-090 §D3. These describe AWARE's
 // OWN control surface (what the code does), which is measurable in this
 // repository. They do NOT depend on the unretrieved paper.
 const EXPECTED_MAPPED = [
@@ -73,7 +73,7 @@ const EXPECTED_PARTIAL = [
 ];
 const EXPECTED_GAP = [];
 
-// Per-component mappings per ADR-084 §D5. This is the contract this test
+// Per-component mappings per ADR-090 §D5. This is the contract this test
 // file pins; if the implementation drifts, these tests fail and an operator
 // must reconcile against the ADR.
 const EXPECTED_COMPONENT_MAPPINGS = {
@@ -107,7 +107,7 @@ test('boe-pra-fca-ai-cyber-catalog: no duplicate paragraph IDs', () => {
   assert.strictEqual(unique.size, BOE_PRA_FCA_AI_CYBER_CONTROL_IDS.length);
 });
 
-test('boe-pra-fca-ai-cyber-catalog: each entry has the full ADR-084 §D3 shape', () => {
+test('boe-pra-fca-ai-cyber-catalog: each entry has the full ADR-090 §D3 shape', () => {
   for (const pid of EXPECTED_PARAGRAPH_IDS) {
     const entry = BOE_PRA_FCA_AI_CYBER_CONTROLS[pid];
     assert.ok(entry, `missing entry for paragraph ${pid}`);
@@ -197,7 +197,7 @@ test('boe-pra-fca-ai-cyber-catalog: the upstream paper was NOT retrieved — eve
   assert.strictEqual(
     BOE_PRA_FCA_AI_CYBER_SOURCE_VERIFIED,
     false,
-    'the v1 catalogue must remain marked UNVERIFIED; a verified paper is a NEW catalogue file per ADR-084 §D1'
+    'the v1 catalogue must remain marked UNVERIFIED; a verified paper is a NEW catalogue file per ADR-090 §D1'
   );
   for (const pid of EXPECTED_PARAGRAPH_IDS) {
     const entry = BOE_PRA_FCA_AI_CYBER_CONTROLS[pid];
@@ -240,7 +240,7 @@ test('boe-pra-fca-ai-cyber-catalog: the file header records that the paper could
 // Framework block — registration + control enumeration
 // ---------------------------------------------------------------------------
 
-test('framework-mapper: BOE_PRA_FCA_AI_CYBER is registered in FRAMEWORKS with the ADR-084 shape', () => {
+test('framework-mapper: BOE_PRA_FCA_AI_CYBER is registered in FRAMEWORKS with the ADR-090 shape', () => {
   const fw = FRAMEWORKS.BOE_PRA_FCA_AI_CYBER;
   assert.ok(fw, 'BOE_PRA_FCA_AI_CYBER missing from FRAMEWORKS');
   assert.strictEqual(fw.id, 'BOE_PRA_FCA_AI_CYBER');

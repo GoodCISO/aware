@@ -30,7 +30,7 @@ All notable changes to AWARE Evolution are documented here.
 ## [Unreleased] — PRA / FCA / BoE AI cyber-risk catalogue (source unverified)
 
 **The upstream paper was not retrievable, so this catalogue quotes no regulator text.**
-See ADR-084 §1 for every avenue tried. Every entry carries `regulatorText: null`
+See ADR-090 §1 for every avenue tried. Every entry carries `regulatorText: null`
 and `sourceStatus: 'UNVERIFIED'`. The ground rule for this workstream is to quote
 regulator text exactly; a catalogue paraphrasing paragraphs nobody read would be a
 plausible-looking artefact rather than evidence. The `awareness` values describe
@@ -62,7 +62,7 @@ unproven is which paragraph each control answers.
   `awareComponents` reference resolves, that every component mapping resolves
   via `componentCoversControl`, that the catalogue remains marked `UNVERIFIED`,
   and that the human-readable document agrees with the code.
-- **ADR-084** — the decision record, including the pin discipline: a verified
+- **ADR-090** — the decision record, including the pin discipline: a verified
   paper is a NEW catalogue file and a NEW AWARE release, not an in-place edit.
 
 ### Changed

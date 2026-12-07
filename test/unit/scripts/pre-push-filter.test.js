@@ -421,6 +421,152 @@ test('the hook says so explicitly when there is genuinely nothing to scan', () =
     `a no-op update is not a failure\n${out}`);
 });
 
+test('the empty-tree range covers EVERY tracked file of the pushed tree, and nothing outside it', () => {
+  // THE DEFECT THIS PINS — the range expression, and the git semantic it
+  // was believed to express.
+  //
+  // A previous version of the hook's comment claimed:
+  //   "git parses a leading '..' as 'the WORKING TREE to SHA', so the diff
+  //    then includes every UNCOMMITTED working-tree change"
+  // That is not git's behaviour, and it shipped into main as a false
+  // statement. Measured, with a dirty tracked file and an untracked file
+  // both present:
+  //
+  //   git diff --name-only ..SHA   -> listed NEITHER of them
+  //   git diff --name-only SHA     -> listed the dirty tracked file
+  //
+  // "..SHA" is git's default A-side, i.e. "..SHA" == "HEAD..SHA" — a
+  // two-dot range between two COMMITS. The working tree is only reachable
+  // as `git diff <rev>` (single revision, no "..").
+  //
+  // So the empty-tree range must be pinned by BEHAVIOUR, not by prose:
+  //   (a) it must list every tracked file of the pushed tree;
+  //   (b) it must NOT list an uncommitted working-tree change;
+  //   (c) it must NOT list an untracked file.
+  //
+  // The fixture is built so that each of the three candidate range
+  // expressions yields a DIFFERENT file set, which is what makes this a
+  // real control rather than a tautology:
+  //
+  //   empty-tree..SHA  -> {a.js, b.js, c.js}   (all tracked files)   <- correct
+  //   HEAD..SHA        -> {c.js}              (only the branch delta)
+  //   SHA (vs worktree)-> {b.js, c.js}         (includes the dirty file)
+  //
+  // The hook is driven for a NEW ref against a repo with NO remote-tracking
+  // refs, so the diff base degenerates and the hook must fall back to the
+  // empty-tree range. The hook's own stdout reports the scan scope, which
+  // is what this asserts on — the file set the filter actually looked at.
+  const dir = path.join(TMP, 'empty-tree-range');
+  fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
+  fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
+  const hookDest = path.join(dir, '.git/hooks/pre-push');
+  fs.copyFileSync(HOOK_SRC, hookDest);
+  fs.chmodSync(hookDest, 0o755);
+
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+
+  // main: two tracked files.
+  fs.writeFileSync(path.join(dir, 'a.js'), CLEAN);
+  fs.writeFileSync(path.join(dir, 'b.js'), CLEAN);
+  git(['add', 'a.js', 'b.js'], dir);
+  git(['commit', '-qm', 'main'], dir);
+
+  // The branch being pushed adds one more tracked file.
+  git(['checkout', '-q', '-b', 'feature'], dir);
+  fs.writeFileSync(path.join(dir, 'c.js'), CLEAN);
+  git(['add', 'c.js'], dir);
+  git(['commit', '-qm', 'feature'], dir);
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  // The operator is back on main, and the working tree carries state that
+  // the push does NOT carry: an uncommitted edit to a tracked file, and an
+  // untracked file. Neither may appear in the scan scope.
+  git(['checkout', '-q', 'main'], dir);
+  fs.writeFileSync(path.join(dir, 'b.js'), CLEAN2);           // uncommitted edit
+  fs.writeFileSync(path.join(dir, 'untracked.js'), CLEAN);    // untracked file
+
+  // Preconditions: the pushed tree has exactly three tracked files, and the
+  // working tree differs from it in two ways.
+  const tracked = git(['ls-tree', '-r', '--name-only', local], dir).split('\n').filter(Boolean);
+  assert.deepStrictEqual(tracked.sort(), ['a.js', 'b.js', 'c.js'],
+    'fixture: the pushed tree must hold exactly three tracked files');
+  assert.strictEqual(git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/'], dir), '',
+    'fixture: the repo must have no remote-tracking refs, so the diff base degenerates');
+
+  const { code, out } = runHookNewRef(dir, local);
+
+  assert.strictEqual(code, 0, `the push of clean content must be accepted\n${out}`);
+  assert.match(out, /full diff vs empty tree/,
+    `the hook must use the empty-tree range when there is no usable diff base\n${out}`);
+
+  // The scan scope must be the FULL tracked file set of the pushed tree.
+  // This is the assertion that distinguishes the three candidate ranges.
+  const scope = out.match(/scan scope: (\d+) changed file\(s\)/);
+  assert.ok(scope, `the hook must report its scan scope\n${out}`);
+  assert.strictEqual(Number(scope[1]), 3,
+    `the empty-tree range must cover every tracked file of the pushed tree (3), ` +
+    `not ${scope[1]} — a smaller scope means uncommitted or untracked content ` +
+    `is being swept in, or tracked files are being missed\n${out}`);
+
+  // (b) and (c) stated directly against the range the hook used, so the
+  // claim is checked against git rather than against the hook's own count.
+  const range = out.match(/scan scope: \d+ changed file\(s\) in (.+)$/m);
+  assert.ok(range, `the hook must report the range it scanned\n${out}`);
+  const scanned = git(['diff', '--name-only', range[1].trim()], dir).split('\n').filter(Boolean);
+  assert.deepStrictEqual(scanned.sort(), ['a.js', 'b.js', 'c.js'],
+    `the scanned range must be exactly the tracked files of the pushed tree\n${out}`);
+  assert.ok(!scanned.includes('untracked.js'),
+    `the scanned range must not include an untracked file\n${out}`);
+  assert.ok(!scanned.includes('untracked.js') && scanned.includes('b.js'),
+    `the scanned range must include tracked files whose working-tree copy is dirty\n${out}`);
+});
+
+test('the empty-tree range is a two-dot range between COMMITS, not the working tree', () => {
+  // The second half of the false claim, pinned as a git-level fact rather
+  // than as hook behaviour: "..SHA" resolves to git's default A-side.
+  //
+  // This is what the false comment asserted the opposite of, and it is why
+  // the range expression itself was never the cause of the false block the
+  // comment blamed on it.
+  const dir = path.join(TMP, 'dotdot-semantics');
+  fs.mkdirSync(dir, { recursive: true });
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+  fs.writeFileSync(path.join(dir, 'a.js'), CLEAN);
+  git(['add', 'a.js'], dir);
+  git(['commit', '-qm', 'init'], dir);
+  git(['checkout', '-q', '-b', 'feature'], dir);
+  fs.writeFileSync(path.join(dir, 'c.js'), CLEAN);
+  git(['add', 'c.js'], dir);
+  git(['commit', '-qm', 'feature'], dir);
+  const sha = git(['rev-parse', 'HEAD'], dir);
+  git(['checkout', '-q', 'main'], dir);
+
+  // Dirty tracked file + untracked file in the working tree.
+  fs.writeFileSync(path.join(dir, 'a.js'), CLEAN2);
+  fs.writeFileSync(path.join(dir, 'untracked.js'), CLEAN);
+
+  // "..SHA" resolves to "HEAD..SHA" — the SAME pair of commits. If "..SHA"
+  // meant the working tree, these two would differ.
+  const aSide = git(['rev-parse', `..${sha}`], dir);
+  assert.ok(aSide.includes(sha), `rev-parse ..SHA must resolve to the SHA\n${aSide}`);
+  assert.ok(aSide.includes('^'), `rev-parse ..SHA must name HEAD as the A-side\n${aSide}`);
+  const headSide = git(['rev-parse', `HEAD..${sha}`], dir);
+  assert.deepStrictEqual(aSide, headSide,
+    '"..SHA" and "HEAD..SHA" must resolve identically — that is the whole point');
+
+  // And the working tree is NOT what "..SHA" reaches.
+  const viaDotDot = git(['diff', '--name-only', `..${sha}`], dir).split('\n').filter(Boolean);
+  assert.ok(!viaDotDot.includes('untracked.js'),
+    `"..SHA" must not list an untracked file\n${viaDotDot.join(', ')}`);
+  assert.ok(!viaDotDot.includes('a.js'),
+    `"..SHA" must not list the dirty working-tree copy of a tracked file\n${viaDotDot.join(', ')}`);
+});
+
 test('public-boundary checker supports --root so blob paths report repo-relative', () => {
   const { execFileSync: exec } = require('node:child_process');
   const out = exec('node', [path.join(REPO_ROOT, 'scripts/check-public-boundary.mjs'), '--json'], {

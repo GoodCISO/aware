@@ -94,6 +94,34 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     # The empty tree is used AS A REVISION so the range is
     # "empty-tree..LOCAL_SHA" rather than "HEAD..LOCAL_SHA": the empty tree
     # has no parent, so the diff covers every tracked file of the pushed tree.
+    #
+    # NOTE ON GIT SEMANTICS, because this has been got wrong before: a
+    # leading ".." is NOT the working tree. "..SHA" resolves to git's default
+    # A-side, i.e. "..SHA" == "HEAD..SHA" — a two-dot range between two
+    # COMMITS. The working tree is only reachable as `git diff <rev>` (a
+    # single revision, no ".."), which is a different argument form.
+    #
+    # Measured, with a dirty tracked file and an untracked file both present:
+    #   git diff --name-only ..SHA   -> listed NEITHER of them
+    #   git diff --name-only SHA     -> listed the dirty tracked file
+    # An earlier version of this comment asserted the opposite (that "..SHA"
+    # sweeps in uncommitted working-tree changes), and that false statement
+    # shipped into main.
+    #
+    # WHAT THE 14-FILE SYMPTOM ACTUALLY WAS. A clean five-file push reported
+    # 14 changed files, and the public-boundary check then failed with
+    # "read failed: ENOENT" for a file the mirror never contained. Reproduced:
+    # the extra files were COMMITTED files on the base branch that the pushed
+    # commit did not descend from — "HEAD..SHA" spans a DIVERGED history, so
+    # it also lists everything main gained after the branch point. In the
+    # reproduction: 5 branch files + 9 files main gained = 14. No
+    # uncommitted content was involved at all.
+    #
+    # And the file the checker could not read was DELETED in the pushed tree,
+    # not untracked: it was tracked on the base commit and removed in the
+    # pushed commit, so the mirror (built from the pushed tree) does not
+    # contain it. A deleted file is a legitimately different file set, and
+    # it is handled by the mirror's own existence check — not by the range.
     EMPTY_TREE_SHA="$(git hash-object -t tree /dev/null 2>/dev/null || true)"
     [[ -z "$EMPTY_TREE_SHA" ]] && EMPTY_TREE_SHA="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # well-known empty-tree SHA
 
@@ -175,6 +203,11 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
 
     # ── Materialise the pushed blobs ───────────────────────────────────
     # Everything scanned from here on is the content that will be pushed.
+    #
+    # The scan SCOPE is printed unconditionally (not only when gitleaks is
+    # installed), so the file set the filter actually looked at is visible in
+    # the log — and assertable by a test — on every machine.
+    echo "    -> scan scope: $(echo "$CHANGED_FILES" | wc -l | tr -d ' ') changed file(s) in $RANGE_OR_TREE"
     while IFS= read -r f; do
         [[ -z "$f" ]] && continue
         # A file deleted in this diff has no blob to scan.

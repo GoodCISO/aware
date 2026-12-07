@@ -311,3 +311,4 @@ AWARE/
 *Those bullets describe AMRO-S, not AWARE. AWARE does not implement pheromone-based path selection: the pheromone trail in the shipped code is the blast-radius penalty applied when an agent is revoked, and the router that would steer work by trail strength (`src/routing/pheromone-router.js`) is built but not yet wired into a runtime path.*
 
 What AMRO-S does NOT address (AWARE's differentiation): security heuristics, identity governance, kill switches, compliance mapping, blast radius containment. And in v2: preference-pair collection, DPO self-training, and the evaluation harness that closes the loop.
+// branch protection probe 1796642603

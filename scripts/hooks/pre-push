@@ -88,6 +88,34 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     # Skip empty lines
     [[ -z "$LOCAL_REF" ]] && continue
 
+    # ── Ref DELETION ───────────────────────────────────────────────────
+    # For a ref deletion git passes the literal string "(delete)" as the
+    # local ref and the all-zero SHA as the local SHA, while the REMOTE ref
+    # and SHA are the ref being removed. Measured with a probe hook:
+    #
+    #   LINE: [(delete)] [0000...0000] [refs/heads/feature] [cbd526eb...]
+    #
+    # The remote SHA is therefore a REAL sha (not zero), so this takes the
+    # else branch below and builds the range "real-sha..0000...0000" — which
+    # `git diff` rejects with "fatal: Invalid revision range" (rc 128).
+    # The fail-closed branch on the diff error then REFUSED the push.
+    #
+    # This is the shape PR #49's fail-closed fix turned a silent pass into
+    # a loud refusal of a legitimate operation. The base hook "passed" the
+    # same case only because it swallowed the diff error with `|| true` —
+    # exactly the silent-pass class that fix exists to kill, so the error
+    # must NOT be swallowed again. The fix is to recognise the deletion
+    # case explicitly: a deletion transmits NO CONTENT, so there is
+    # nothing to scan. It is an explicit decision, not an accident.
+    #
+    # This is a DIFFERENT shape from the new-ref case below, where the
+    # REMOTE sha is the zero sha (the ref does not exist on the remote yet).
+    # Both guards must stay.
+    if [[ "$LOCAL_REF" == "(delete)" || "$LOCAL_SHA" =~ ^0+$ ]]; then
+        echo "    -> $LOCAL_REF (ref deletion: no content is being pushed — nothing to scan)"
+        continue
+    fi
+
     # New branch (no remote SHA yet) — compare against the most recent
     # ancestor that already exists on the remote (so we don't re-scan
     # every file in the tree for a new tag).

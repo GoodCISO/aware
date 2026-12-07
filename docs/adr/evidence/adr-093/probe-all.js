@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // ============================================================================
-// ADR-085 evidence probe — every measured claim in
-//   docs/adr/ADR-085-effect-verification-claim-and-fingerprint-semantics.md
+// ADR-093 evidence probe — every measured claim in
+//   docs/adr/ADR-093-effect-verification-claim-and-fingerprint-semantics.md
 //
-// Run:  node docs/adr/evidence/adr-085/probe-all.js
+// Run:  node docs/adr/evidence/adr-093/probe-all.js
 // From: the AWARE repo root, on the tree the ADR was measured against.
 //
 // The ADR names a probe for each number in §8.12. This file is that probe set,

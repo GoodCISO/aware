@@ -12,6 +12,10 @@ const {
   BOE_PRA_FCA_AI_CYBER_SOURCE_VERIFIED
 } = require('./boe-pra-fca-ai-cyber-catalog');
 
+const {
+  assertNonBindingFrameworks
+} = require('./non-binding-guard');
+
 /**
  * Compliance Framework Definitions
  */
@@ -260,9 +264,39 @@ const FRAMEWORKS = {
       // consumer cannot render these controls as verified evidence.
       sourceVerified: BOE_PRA_FCA_AI_CYBER_SOURCE_VERIFIED,
       sourceCaveat: 'Upstream paper not retrieved (2026-11-21). Entries carry no verbatim regulator text; paragraph subject matter is an AWARE hypothesis pending verification.',
+      // The Tier D marker. The paper is non-binding supervisory "effective
+      // practices" guidance, so the framework is declared non-binding and
+      // the shared guard (src/compliance/non-binding-guard.js) asserts, at
+      // LOAD time, that no per-control `name` / `description` /
+      // `paragraphTheme` claims a regulatory requirement.
+      //
+      // The declaration is what puts this framework in scope: the guard is
+      // driven by `binding`, never by a framework id, so the next
+      // non-binding catalogue is guarded by setting one field.
+      binding: 'advisory',
       scopeNote: 'Control-surface mapping only. Does NOT assert regulatory compliance, does NOT claim conformity with any supervisory expectation, and does NOT claim certification. Source is NON-BINDING guidance.'
     }
   };
+
+/**
+ * STRUCTURAL GUARD — the non-binding property is enforced at LOAD time.
+ *
+ * MEASURED (t_b52e6306, 2026-12-06): before this assertion, a control's
+ * `description` could carry "REQUIRED regulatory compliance obligation: ..."
+ * and the whole compliance test suite stayed 23/23 GREEN. The non-binding
+ * property was asserted only on the catalogue file header, the framework's
+ * `scopeNote` and the coverage document — never on the per-control strings
+ * a control-to-evidence view renders on its own.
+ *
+ * This call is what makes the guard structural rather than documentary:
+ * it is driven by the `binding` DECLARATION, so every framework declared
+ * non-binding is checked, and a new non-binding catalogue inherits the
+ * guard by setting one field rather than by remembering to add a test.
+ *
+ * It runs at require() time, so a false compliance claim in a non-binding
+ * catalogue fails the load loudly instead of reaching an operator.
+ */
+const NON_BINDING_GUARD_REPORT = assertNonBindingFrameworks(FRAMEWORKS);
 
 /**
  * AWARE Component to Control Mappings
@@ -812,11 +846,19 @@ class FrameworkMapper {
     // sourceVerifiedAt }. We expose `sourceStatus` and `sourceVerifiedAt`
     // so a report consumer can see that the upstream text is unverified
     // without reading the catalogue source.
+    //
+    // `name` is exposed as its own field (not only as `categoryName`).
+    // MEASURED (t_b52e6306): the non-binding guard scans `name` and
+    // `description`, and `name` is one of the two strings a control view
+    // renders on its own. Leaving `name` undefined would make the name
+    // scan VACUOUS on exactly the surface the operator reads — the same
+    // defect the FCA AI-agents mapper had (t_4989fe9d, MEASURED DEFECT 5).
     if (frameworkId === 'BOE_PRA_FCA_AI_CYBER') {
       for (const [ctrlId, ctrl] of Object.entries(framework.controls || {})) {
         controls.push({
           id: ctrlId,
           category: ctrlId,
+          name: ctrl.name,
           categoryName: ctrl.name,
           description: ctrl.description,
           awareness: ctrl.awareness || null,
@@ -950,5 +992,9 @@ module.exports = {
   FrameworkMapper,
   getFrameworkMapper,
   FRAMEWORKS,
-  AWARE_COMPONENT_MAPPINGS
+  AWARE_COMPONENT_MAPPINGS,
+  // What the load-time non-binding guard actually scanned. Exposed so a
+  // test can assert the guard is NON-VACUOUS (scanned > 0 fields) rather
+  // than merely present.
+  NON_BINDING_GUARD_REPORT
 };

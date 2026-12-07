@@ -1,10 +1,51 @@
-# ADR-084 — PRA / FCA / Bank of England AI cyber-risk catalogue (v1, source UNVERIFIED)
+# ADR-090 — PRA / FCA / Bank of England AI cyber-risk catalogue (v1, source UNVERIFIED)
 
 **Status:** Proposed (2026-11-21)
 **Author:** Alfie (orchestrator)
 **Reviewers:** required — Archimedes (architect), Critic (reviewer), Sentinel (auditor)
 **Supersedes:** nothing
-**Related:** ADR-055 (ISO/IEC 42001 catalogue — the pattern this follows), ADR-078 (edge-revocation monitor — the authority-graph analysis WS2 depends on), ADR-083 (generated compliance matrix), `src/compliance/framework-mapper.js`, `src/compliance/evidence-collector.js`, `src/compliance/boe-pra-fca-ai-cyber-catalog.js`, `src/compliance/boe-pra-fca-ai-cyber-evidence.js`
+**Related:** ADR-055 (ISO/IEC 42001 catalogue — the pattern this follows), ADR-078 (edge-revocation monitor — the authority-graph analysis WS2 depends on), ADR-092 (generated compliance matrix), `src/compliance/framework-mapper.js`, `src/compliance/evidence-collector.js`, `src/compliance/boe-pra-fca-ai-cyber-catalog.js`, `src/compliance/boe-pra-fca-ai-cyber-evidence.js`
+
+**Note on numbering:** this document was written as **ADR-084** and was renumbered to
+**ADR-090** on 2026-12-07. An ADR number is a *citation key*: this repo cites
+decisions at section granularity (`§D1`, `§D3`, `§D6`), so two documents sharing
+a number make every reference ambiguous. `ADR-084` was claimed by four distinct
+documents across four branches, and the two that mattered here were:
+
+| Claim | Document | State at the renumber |
+|---|---|---|
+| A | `ADR-084-aware-effect-verification.md` | **merged to `main`** — 47 refs |
+| B | `ADR-084-aware-uk-regulator-ai-cyber-catalog.md` (this one) | on this branch only |
+
+Claim A was already merged, so renumbering it would churn live review history
+(it is cited section-by-section by four open cards). Claim B had never merged.
+The cheaper side to move was therefore the one that had not shipped.
+
+**ADR-090** was chosen because it was free in the *whole* population — absent
+from every one of the repository's 397 refs, absent from the working tree, and
+absent from `docs/adr/ADR-NUMBER-RESERVATIONS.md`.
+
+**ADR-089 was NOT available.** Critic's original review of this collision
+(`t_a7a3cd38`, 2026-12-05) recommended ADR-089 and correctly measured it free
+*on that date*. By 2026-12-06 the FCA AI-agents guidance ADR had taken
+ADR-089, and `ADR-089` was no longer a free number. A number is free only if it
+is free in the working tree **and** in every live ref **and** no open decision
+names it — see `docs/adr/ADR-NUMBER-RESERVATIONS.md`.
+
+**A second collision was found and fixed on this branch.** The branch also
+carried `ADR-083-aware-generated-compliance-matrix-and-host-test-runner.md`,
+while `main` carries `ADR-083-aware-compose-credential-single-source-of-truth.md`
+— two unrelated decisions with the same number. Merging this branch would have
+landed that collision on `main`. The branch's copy was renumbered to
+**ADR-092** (free across all 397 refs at the time of measurement), per-file.
+
+`ADR-092` was chosen over a lower number because ADR-084..ADR-091 were all
+claimed by the time this was measured: ADR-084 by the merged
+effect-verification ADR, ADR-085 by the jose PQC adoption, ADR-086 and
+ADR-087 by private-documents and per-agent-asymmetric-identity,
+ADR-088 by the per-agent asymmetric identity phase 1, ADR-089 by the FCA
+AI-agents guidance, ADR-090 by this document, and ADR-091 by the compose-store
+mode-and-cost-cap decision.
 
 ---
 

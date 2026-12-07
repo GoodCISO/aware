@@ -1,6 +1,6 @@
 // src/compliance/boe-pra-fca-ai-cyber-evidence.js
 // Evidence collectors for the PRA / FCA / BoE AI cyber-risk catalogue
-// (ADR-084 §D6).
+// (ADR-090 §D6).
 //
 // WHAT THIS IS
 // ------------
@@ -22,7 +22,7 @@
 // NOT evidence conformance to a paragraph whose text has never been read.
 // Every evidence record produced here carries `sourceStatus` so a consumer
 // cannot mistake it for a verified regulatory mapping. See the catalogue
-// header and ADR-084 §D4.
+// header and ADR-090 §D4.
 //
 // @module compliance/boe-pra-fca-ai-cyber-evidence
 // @license Apache-2.0

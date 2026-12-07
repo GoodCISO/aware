@@ -224,7 +224,7 @@ const FRAMEWORKS = {
       // Per ADR-055 §"Scope statement": Annex A only; no clause 4-10.
       scopeNote: 'Annex A control coverage only; does NOT assert clause 4-10 management-system body coverage; does NOT claim certification.'
     },
-    // ADR-084 — PRA / FCA / Bank of England, "Effective practices: cyber
+    // ADR-090 — PRA / FCA / Bank of England, "Effective practices: cyber
     // risk and resilience management relating to AI" (19 November 2026).
     //
     // THE PAPER WAS NOT RETRIEVED when this catalogue was authored
@@ -253,14 +253,14 @@ const FRAMEWORKS = {
       attribution: 'Paragraph numbers reference a PRA / FCA / Bank of England paper dated 19 November 2026. NO regulator text is reproduced: the upstream document was not retrievable when this catalogue was authored, so every entry carries regulatorText: null.',
       catalogRef: './boe-pra-fca-ai-cyber-catalog',
       // Flat 12-paragraph list, in the paper's own numeric order.
-      // Per ADR-084 §D3 each entry carries { name, description, awareness,
+      // Per ADR-090 §D3 each entry carries { name, description, awareness,
       // awareComponents, crosswalkConfidence, paragraph, paragraphTheme,
       // regulatorText, sourceStatus, sourceUrl, sourceVerifiedAt }.
       controls: BOE_PRA_FCA_AI_CYBER_CONTROLS,
       controlIds: BOE_PRA_FCA_AI_CYBER_CONTROL_IDS,
       // Computed from the catalogue so the two cannot disagree.
       awarenessBreakdown: BOE_PRA_FCA_AI_CYBER_AWARENESS_BREAKDOWN,
-      // Per ADR-084 §D4: the source caveat travels with the framework so a
+      // Per ADR-090 §D4: the source caveat travels with the framework so a
       // consumer cannot render these controls as verified evidence.
       sourceVerified: BOE_PRA_FCA_AI_CYBER_SOURCE_VERIFIED,
       sourceCaveat: 'Upstream paper not retrieved (2026-11-21). Entries carry no verbatim regulator text; paragraph subject matter is an AWARE hypothesis pending verification.',
@@ -326,7 +326,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // (responsibility allocation).
     'ISO_42001': ['A.3.2', 'A.4.2', 'A.4.3', 'A.4.5', 'A.6.2.2', 'A.6.2.5', 'A.7.2', 'A.9.4', 'A.10.2'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // agent-registry is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -370,7 +370,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // (intended use).
     'ISO_42001': ['A.6.2.4', 'A.9.4'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // behavioral-baseline is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -392,7 +392,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // (operation & monitoring) and A.8.4 (communication of incidents).
     'ISO_42001': ['A.6.2.6', 'A.8.4'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // kill-switch is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -458,7 +458,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // identity surface for AI components.
     'ISO_42001': ['A.3.2', 'A.10.3'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // identity-provider is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -490,7 +490,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // and A.8.4 (incident communication).
     'ISO_42001': ['A.3.3', 'A.6.2.4', 'A.6.2.6', 'A.6.2.8', 'A.8.4'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // anomaly-detection is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -524,7 +524,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // enforcement mechanism).
     'ISO_42001': ['A.6.1.3', 'A.7.3', 'A.9.2'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // tool-access-control is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -560,7 +560,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // A.6.2.6 (operation & monitoring).
     'ISO_42001': ['A.3.3', 'A.4.3', 'A.6.2.6'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // tool-observation-proxy is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -594,7 +594,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // (customer-facing commitments).
     'ISO_42001': ['A.2.2', 'A.2.3', 'A.2.4', 'A.6.1.2', 'A.6.2.3', 'A.6.2.7', 'A.6.2.8', 'A.7.5', 'A.8.2', 'A.8.3', 'A.8.5', 'A.9.3', 'A.10.4'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // compliance-mapping is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -624,7 +624,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // (line 424, added in the Phase 3.x block) is overridden by this one
     // in JS, so the ISO_42001 mapping lives here.
     'ISO_42001': ['A.3.3', 'A.4.3', 'A.6.2.6'],
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // This is the EFFECTIVE tool-observation-proxy row (the earlier one at
     // line 514 is overridden by this one in JS, exactly as the ISO_42001
     // mapping above notes). tool-observation-proxy is the evidence source
@@ -648,7 +648,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // adding evidence. Cross-checked against ADR-055 §D5 (which also does
     // not enumerate permission-model).
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // permission-model is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -683,7 +683,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // dimension is wired today).
     'ISO_42001': ['A.7.4'],
 
-    // ADR-084 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
+    // ADR-090 §D5: PRA / FCA / BoE AI cyber-risk effective practices.
     // credential-classifier is the evidence source for these paragraphs. The upstream
     // paper was NOT retrieved (see the catalogue header) — these are
     // AWARE's own control surfaces, and the paragraph subject matter is a
@@ -840,7 +840,7 @@ class FrameworkMapper {
     }
 
     // PRA / FCA / BoE — "Effective practices: cyber risk and resilience
-    // management relating to AI". Per ADR-084 §D3 the entry shape is
+    // management relating to AI". Per ADR-090 §D3 the entry shape is
     // { name, description, awareness, awareComponents, crosswalkConfidence,
     // paragraph, paragraphTheme, regulatorText, sourceStatus, sourceUrl,
     // sourceVerifiedAt }. We expose `sourceStatus` and `sourceVerifiedAt`

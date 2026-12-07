@@ -229,7 +229,7 @@ PYEOF
 # cannot be what makes it fail — the SCOPE assertion must.
 ablation "empty-tree range narrowed to HEAD..SHA (PR #39 fix 3)" \
   "empty-tree range.s SCOPE" \
-  "the hook must report its scan scope" \
+  "the hook must scan the pushed tree, not conclude that there is nothing to scan" \
   '
 f="$1"
 python3 - "$f" <<"PYEOF"

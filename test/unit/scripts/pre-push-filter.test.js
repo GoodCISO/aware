@@ -880,6 +880,14 @@ test("the empty-tree range's SCOPE covers every tracked file of the pushed tree,
   assert.match(out, /full diff vs empty tree/,
     `the hook must fall back to the empty-tree range when there is no usable diff base\n${out}`);
 
+  // The hook must not have concluded that there was nothing to scan. A
+  // narrowed range (e.g. "HEAD..SHA" instead of the empty tree) yields an
+  // EMPTY changed-file set, and the hook then reports "nothing to scan" —
+  // which is the precise shape of the defect this pins: a push whose scope
+  // is not the pushed tree's tracked files.
+  assert.doesNotMatch(out, /nothing to scan/,
+    `the hook must scan the pushed tree, not conclude that there is nothing to scan\n${out}`);
+
   const scope = out.match(/scan scope: (\d+) changed file\(s\)/);
   assert.ok(scope, `the hook must report its scan scope\n${out}`);
   assert.strictEqual(Number(scope[1]), tracked.length,

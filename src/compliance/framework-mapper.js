@@ -6,6 +6,17 @@ const { AICM_V1_DOMAINS, AICM_V1_CONTROL_IDS } = require('./aicm-v1-catalog');
 const { MCP_TOP_10_CONTROLS, MCP_TOP_10_CONTROL_IDS } = require('./mcp-top10-catalog');
 const { ISO_42001_CONTROLS, ISO_42001_CONTROL_IDS } = require('./iso42001-catalog');
 
+// ADR-089 §D1 / R-D1.2: the Tier D advisory gate. The mapper needs
+// `isAdvisoryFramework` to keep an advisory (Tier D) framework out of
+// the Tier A/B surfaces, and the Tier D vocabulary constants for the
+// advisory matrix row.
+const {
+  ADVISORY_CAVEAT,
+  ADVISORY_STATUS_TERM,
+  AWARE_MINTED_PROVENANCE,
+  isAdvisoryFramework
+} = require('./advisory-gate');
+
 // ADR-089 §D6: the FCA catalogue is a separate deliverable (the catalogue
 // card). It is required TOLERANTLY here for the same reason
 // src/api/routes/compliance.js tolerates mcp-top10-classifier: a
@@ -613,6 +624,31 @@ class FrameworkMapper {
   }
 
   /**
+   * Did the FCA_AI_AGENTS catalogue module fail to load?
+   *
+   * MEASURED DEFECT (t_4989fe9d, 2026-12-06): `fcaAiAgentsCatalogLoadError`
+   * was assigned and then never read, so a catalogue that FAILED TO LOAD
+   * was indistinguishable from a catalogue with zero coverage. The
+   * report rendered `coverageBreakdown: {mapped:0,partial:0,gap:0,total:0}`
+   * with the standing caveat and no signal that the module had failed —
+   * a silent zero, which reads as "no coverage" rather than "the
+   * catalogue is missing".
+   *
+   * The tolerant `require` is CORRECT (ADR-089 sequences the guard before
+   * the catalogue); the variable just needed a surface. This is that
+   * surface.
+   *
+   * @returns {{loaded: boolean, error: string|null, controlCount: number}}
+   */
+  getAdvisoryCatalogueStatus() {
+    return {
+      loaded: fcaAiAgentsCatalogLoadError === null,
+      error: fcaAiAgentsCatalogLoadError,
+      controlCount: Object.keys(FCA_AI_AGENTS_CONTROLS).length
+    };
+  }
+
+  /**
    * Get all component mappings
    * @returns {Object}
    */
@@ -737,11 +773,23 @@ class FrameworkMapper {
     // their `polarity` and `awareness` (three-class: mapped | partial |
     // gap). The list is empty until the catalogue card lands — the guard
     // card deliberately does not invent controls.
+    //
+    // MEASURED DEFECT (t_4989fe9d, 2026-12-06): this branch exposed the
+    // theme name as `categoryName` only. Every other framework branch
+    // does the same, but for the OTHER frameworks `name` is a decorative
+    // duplicate of `categoryName`; here it is LOAD-BEARING. The Tier D
+    // renderer reads `control.name`, and the R-D1.1 AMENDED catalogue
+    // scan names the `name` field as one of the three fields that must
+    // be free of binding language. With `name` absent, the renderer's
+    // `assertNoBindingLanguage(control.name, ...)` was called with
+    // `undefined` and skipped — the name scan was VACUOUS on the exact
+    // surface the operator sees.
     if (frameworkId === 'FCA_AI_AGENTS') {
       for (const [ctrlId, ctrl] of Object.entries(framework.controls || {})) {
         controls.push({
           id: ctrlId,
           category: ctrlId,
+          name: ctrl.name,
           categoryName: ctrl.name,
           description: ctrl.description,
           polarity: ctrl.polarity || null,
@@ -820,6 +868,35 @@ class FrameworkMapper {
       for (const [frameworkId, controlIds] of Object.entries(mapping)) {
         const framework = this.frameworks[frameworkId];
         if (!framework) continue;
+
+        // ADR-089 §D1 / R-D1.2: an advisory (Tier D) framework may not
+        // carry a Tier A/B status. MEASURED DEFECT (t_4989fe9d,
+        // 2026-12-06): this matrix stamped `status: 'IMPLEMENTED'` on
+        // EVERY framework's controls, including an advisory one. A
+        // matrix row reading "FCA-AG-F02 — IMPLEMENTED" is exactly the
+        // regulatory misstatement the guard exists to prevent, and it
+        // was on a route the guard did not cover
+        // (GET /api/compliance/matrix).
+        //
+        // An advisory framework's matrix row carries the advisory
+        // vocabulary instead: the AWARE-side coverage class and the
+        // standing caveat, never a compliance status.
+        if (isAdvisoryFramework(framework)) {
+          matrix[componentId][frameworkId] = {
+            frameworkName: framework.name,
+            advisory: true,
+            binding: 'advisory',
+            advisoryTerm: ADVISORY_STATUS_TERM,
+            provenance: AWARE_MINTED_PROVENANCE,
+            caveat: ADVISORY_CAVEAT,
+            controls: controlIds.map(id => ({
+              id,
+              advisoryTerm: ADVISORY_STATUS_TERM,
+              provenance: AWARE_MINTED_PROVENANCE
+            }))
+          };
+          continue;
+        }
 
         matrix[componentId][frameworkId] = {
           frameworkName: framework.name,

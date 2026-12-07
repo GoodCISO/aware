@@ -31,6 +31,15 @@ const {
   ReportType
 } = require('../../compliance/report-generator');
 
+// ADR-089 §D1 / R-D1.2: the Tier D advisory gate. The route file needs
+// `isAdvisoryFramework` to branch to the Tier D render for an advisory
+// framework, and `assertTierABAllowed` as the structural backstop at
+// the point that stamps a Tier A/B `status` onto a control.
+const {
+  isAdvisoryFramework,
+  assertTierABAllowed
+} = require('../../compliance/advisory-gate');
+
 // ADR-043: AST10 risk-class annotations ride on the decision chain as
 // records with action.type === 'ast10_annotation'. They are emitted by
 // src/compliance/ast10-mapper.js via decision-logger.logDecision().
@@ -132,7 +141,32 @@ router.get('/frameworks/:frameworkId', (req, res) => {
     const controls = mapper.getFrameworkControls(frameworkId);
     const postureCalc = getPostureCalculator();
 
+    // ADR-089 §D1 / R-D1.2: an advisory (Tier D) framework may NOT be
+    // rendered by the Tier A/B path — and this route IS an operator-facing
+    // Tier A/B render: it stamps a compliance-sense `status` on every
+    // control. An FCA theme stamped NOT_ASSESSED/COMPLIANT reads as a
+    // regulatory row, which is exactly the misstatement the guard exists
+    // to prevent. Advisory frameworks take the Tier D branch instead.
+    if (isAdvisoryFramework(framework)) {
+      const generator = getReportGenerator();
+      const advisoryReport = generator.renderAdvisoryFrameworkReport(framework);
+      return res.json({
+        framework,
+        posture: postureCalc.calculateFrameworkPosture(frameworkId),
+        controls: advisoryReport.controls,
+        advisory: true,
+        caveat: advisoryReport.caveat
+      });
+    }
+
     // Get posture for each control
+    //
+    // ADR-089 §D1 / R-D1.2: the structural refusal, at the point that
+    // stamps a Tier A/B `status` onto a control. The advisory branch
+    // above is a fast path; this is the backstop that makes the refusal
+    // structural rather than a branch that a future edit could delete.
+    assertTierABAllowed(framework, 'GET /api/compliance/frameworks/:frameworkId');
+
     const controlsWithPosture = controls.map(c => {
       const key = `${frameworkId}:${c.id}`;
       const assessment = postureCalc.assessments.get(key);

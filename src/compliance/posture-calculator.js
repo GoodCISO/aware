@@ -8,7 +8,8 @@ const {
   ADVISORY_STATUS_TERM,
   AWARE_MINTED_PROVENANCE,
   isAdvisoryFramework,
-  advisoryTermForControl
+  advisoryTermForControl,
+  renderAdvisoryControl
 } = require('./advisory-gate');
 
 /**
@@ -240,6 +241,20 @@ class PostureCalculator {
     const controls = this.frameworkMapper.getFrameworkControls(framework.id);
 
     const coverage = { mapped: 0, partial: 0, gap: 0, total: controls.length };
+
+    // MEASURED DEFECT (t_4989fe9d, 2026-12-06): this built the theme
+    // object by hand and copied `control.description` across VERBATIM,
+    // with no vocabulary scan. So a poisoned description rendered into
+    // the posture — and the posture is what
+    // GET /api/compliance/posture returns and what the D6 test
+    // serialises. The scan was not "missing from the posture"; it was
+    // missing from the ONE surface that reaches the operator directly.
+    //
+    // The fix is delegation, not a second scan: the posture is built
+    // from `renderAdvisoryControl`, which is the single Tier D render
+    // path and which already scans the name, the description and the
+    // relatedObligations labels. One render path, one scan, no second
+    // implementation that can drift from the first.
     const themes = controls.map((control) => {
       const awareness = control.awareness || null;
       if (awareness === 'mapped') coverage.mapped += 1;
@@ -247,16 +262,14 @@ class PostureCalculator {
       else if (awareness === 'gap') coverage.gap += 1;
 
       const assessment = this.assessments.get(`${framework.id}:${control.id}`);
+
+      const rendered = renderAdvisoryControl(framework, control, {
+        assessment: assessment || null
+      });
+
       return {
-        id: control.id,
-        name: control.name,
-        description: control.description,
-        advisoryTerm: advisoryTermForControl(control),
-        status: ADVISORY_STATUS_TERM,
-        coverage: awareness,
-        polarity: control.polarity || null,
-        provenance: AWARE_MINTED_PROVENANCE,
-        evidence: assessment && Array.isArray(assessment.evidence) ? assessment.evidence : []
+        ...rendered,
+        coverage: awareness
       };
     });
 

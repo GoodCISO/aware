@@ -449,3 +449,36 @@ test('guard: an advisory framework whose catalogue has NOT landed does not break
     })
   );
 });
+
+test('guard: the LOAD-TIME guard fires end-to-end (a breach in the catalogue fails the load)', () => {
+  // MEASURED (t_b52e6306). Mutation M3 — replacing the load-time
+  // `assertNonBindingFrameworks(FRAMEWORKS)` call with a hard-coded
+  // report — left the ENTIRE compliance suite 100% GREEN. Every unit
+  // test in-process saw the guard's effects but nothing proved the
+  // guard RAN at load: a control that passes under ablation pins
+  // nothing.
+  //
+  // So this test spawns a CHILD PROCESS that loads the framework mapper
+  // with a catalogue whose 2.3 description carries the card's ablation.
+  // If the load-time guard is present the child must THROW; if the guard
+  // call were removed the child would load cleanly and this test would
+  // fail. That is the difference between "the guard exists" and "the
+  // guard runs".
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const path = require('node:path');
+
+  const probePath = path.join(__dirname, '.probe-load-guard.js');
+  const repoRoot = path.join(__dirname, '..', '..', '..');
+
+  const result = spawnSync(process.execPath, [probePath, repoRoot], {
+    encoding: 'utf8',
+    timeout: 30000
+  });
+
+  assert.notStrictEqual(result.status, 0,
+    'the load-time guard did NOT fire: a catalogue carrying a binding ' +
+    'regulatory obligation loaded cleanly');
+  assert.match(result.stdout, /THREW:NonBindingGuardError/,
+    `expected the load-time guard to throw, got: ${result.stdout} ${result.stderr}`);
+});

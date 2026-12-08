@@ -5,10 +5,41 @@ document is the discipline that keeps them in sync.
 
 ## Remotes
 
-| Remote | URL | Audience |
-|---|---|---|
-| `origin` | `http://localhost:4001/alvin/aware.git` | Internal (gitea) |
-| `github` | `https://github.com/GoodCISO/aware.git` | Public (GitHub) |
+| Remote | URL | Audience | Ships? |
+|---|---|---|---|
+| `origin` | `ssh://git@gitea-localhost:4022/alvin/aware.git` | Internal (gitea) | **No** — dev mirror |
+| `github` | `https://github.com/GoodCISO/aware.git` | Public (GitHub) | **YES** — this is the shipping remote |
+
+**`github` is the shipping remote.** `origin` is a dev mirror. A commit on
+`origin/main` is NOT published until it is also an ancestor of
+`github/main`.
+
+This is not a distinction of convention — it is enforced. On 2026-12-06 the
+wildcard-CORS fix (`7645cb68`) sat on the mirror while `github/main` still
+ran `app.use(cors())` in front of authenticated endpoints. It went
+unnoticed for a day and was caught by a human audit, because the shipping
+remote had no CI and no branch protection.
+
+### Checking the two remotes agree
+
+```bash
+git fetch origin main && git fetch github main
+scripts/ci/check-mirror-divergence.sh \
+    --mirror-ref origin/main --publish-ref github/main
+```
+
+Exits 0 when every mirror commit is published, 1 with the offending SHAs
+when one is not. The same check runs on a schedule via
+`.github/workflows/mirror-divergence.yml` (see the header of that file for
+the self-hosted-runner requirement).
+
+### Publishing a mirror commit
+
+```bash
+# Confirm the commit is public-safe first (see the boundary rule below).
+git cherry-pick <sha>          # onto the public branch, if the model requires it
+git push github <public-branch>
+```
 
 ## Branch model
 
@@ -32,7 +63,26 @@ Verified at the time of writing; check with the sync commands below.
 | Branch | HEAD | Remote |
 |---|---|---|
 | `main` | latest gitea-pushed commit | `origin/main` (gitea) |
-| `public/v2.8.x` | latest public-cherry-picked commit | `github/main` (public) |
+| `main` | latest published commit | `github/main` (public) |
+
+### Measured divergence (2026-12-07)
+
+At the time of this revision the two remotes are NOT in sync. Measured:
+
+```bash
+$ git log --oneline github/main..origin/main
+163f7546 Merge pull request #29 from fix/severity-ramp-published-guard-t_5dbe808c
+e2a62a81 test(ui): the severity-ramp guard must assert the ramp is PUBLISHED, ...
+```
+
+Two commits exist on the dev mirror and are NOT on the shipping remote.
+`scripts/ci/check-mirror-divergence.sh` reports this as DIVERGENCE and
+exits 1. This is the guard working, not a bug: the mirror is ahead of
+the published tree, and "merged" and "published" currently differ.
+
+Whether those two commits are publishable is a public-safety judgement
+(the boundary rule below), not a mechanical one. They are named here so
+the divergence is visible rather than discovered by a security audit.
 
 ## The boundary rule
 
@@ -148,8 +198,15 @@ passing keeps the script self-documenting.
 - `.gitleaks.toml` — secret-leak rules + allowlist for
   rule-defining files (the same self-defining-file pattern
   `check-public-boundary.mjs` uses).
-- `.github/workflows/lint-private-data.yml` — github-side CI mirror
-  of the privacy-filter checks.
+- `.github/workflows/ci.yml` — the shipping remote's CI: the unit-suite
+  regression gate, the Layer-1/Layer-2 privacy filter, the public-boundary
+  check, gitleaks, and the publish-completeness guard.
+- `.github/workflows/mirror-divergence.yml` — the scheduled cross-remote
+  check (needs a self-hosted runner that can reach the mirror).
+- `.github/ci-baseline.json` — the measured pre-existing test failures
+  that CI tolerates. A failure outside this list fails the build.
+- `scripts/ci/check-mirror-divergence.sh` — the cross-remote guard.
+- `scripts/ci-test-gate.mjs` — the regression gate against the baseline.
 - `.gitea/workflows/lint-private-data.yml` — gitea-side mirror
   (dormant until gitea Actions is enabled in the gitea container
   config; reference for parity with the github workflow).

@@ -1,0 +1,360 @@
+# CI — the shipping remote's gate.
+#
+# WHY THIS FILE EXISTS
+# --------------------
+# Until 2026-12-06 this repository had NO repo-owned CI. The only automated
+# check that had ever run on the shipping remote (github.com/GoodCISO/aware)
+# was GitHub's built-in default CodeQL analysis. There was no test workflow,
+# no lint workflow, no build, and no branch protection on `main`.
+#
+# The consequence was measured, not theorised: on 2026-12-06 the wildcard
+# CORS fix (`7645cb68`) existed only on the gitea dev mirror while
+# `github/main` still ran `app.use(cors())` — wildcard CORS in front of
+# authenticated endpoints. It stayed that way for a day, and it was caught
+# by a HUMAN AUDIT, not by any automated check. Nothing on the shipping
+# remote could have noticed.
+#
+# WHAT THIS WORKFLOW DOES
+# -----------------------
+#   1. installs dependencies,
+#   2. runs the repo's own test suite and gates it on a REGRESSION against
+#      a measured baseline (`.github/ci-baseline.json`) — NOT on "all green",
+#      because the suite has never been green (see the baseline file),
+#   3. runs the repo's MAINTAINED privacy-filter scripts (Layer 1 and
+#      Layer 2) — the same scripts the local hooks run, so CI cannot drift
+#      away from what developers actually run,
+#   4. runs the public-boundary check,
+#   5. checks that the published remote is not behind this change.
+#
+# The privacy-filter steps call the EXISTING scripts. They do not
+# reimplement them. `scripts/pre-commit-check.sh` is slow (>120 s: an
+# `xargs grep` over the tree) but it is the maintained implementation and it
+# is not bypassed here with `--no-verify` or any equivalent.
+#
+# A NOTE ON CodeQL
+# ----------------
+# This workflow does NOT run its own CodeQL job. GitHub's DEFAULT CodeQL
+# setup for this repository already analyses BOTH `javascript-typescript`
+# and `python` (the "Analyze (javascript-typescript)" and "Analyze (python)"
+# checks). A second, custom CodeQL workflow cannot coexist with it: GitHub
+# rejects the SARIF with "CodeQL analyses from advanced configurations
+# cannot be processed when the default setup is enabled" (measured on run
+# 47763037724). So the default setup is kept, and it is what gates the
+# merge — the card's requirement was to KEEP the default and add only what
+# it does not cover.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: unit tests (regression gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Node 24, not 22. The ML-DSA (post-quantum) capability probes in
+          # test/unit/agents/pqc-capability.test.js need WebCrypto ML-DSA,
+          # which Node 22 does not expose. Measured: on Node 22 the probe
+          # reports "ML-DSA-65 must be available — false !== true".
+          node-version: '24'
+
+      # `npm ci` requires a lockfile. This repository deliberately does not
+      # ship one (.gitignore: "package-lock.json is intentionally NOT
+      # shipped"), so `npm ci` cannot be used. `npm install` is what the
+      # project's own CONTRIBUTING.md instructs, and it is what a developer
+      # runs locally — using it here keeps CI and local runs comparable.
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      # The UI guards (test/unit/ui/*) render the REAL React components and
+      # need the `src/ui` dependency tree. Installing it removes the largest
+      # group of environmental failures from the baseline.
+      - name: Install UI dependencies
+        working-directory: src/ui
+        run: npm install --no-audit --no-fund
+
+      # The RLM schema guards shell out to `python3` with `jsonschema` and
+      # `pyyaml`. Both are available on the ubuntu-latest runner image.
+      - name: Install python schema-validation deps
+        run: python3 -m pip install --quiet jsonschema pyyaml
+
+      # gitleaks must be on PATH for the UNIT SUITE too, not just for the
+      # privacy job: test/unit/scripts/pre-push-filter.test.js exercises the
+      # pre-push hook's leak-detection branch and asserts the hook BLOCKS.
+      # With gitleaks absent the hook skips its leak scan and the test
+      # fails (measured: "the hook reports the ref it blocked" fails with
+      # "Expected actual to be strictly unequal to: 0"). A guard that is
+      # skipped because its tool is missing is not a guard.
+      #
+      # It is installed into $RUNNER_TEMP/bin (not /usr/local/bin, which is
+      # root-owned on the hosted runner) and put on PATH via GITHUB_PATH so
+      # that EVERY later step — including the hook's `command -v gitleaks`
+      # probe — finds it.
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION=8.28.0
+          BIN_DIR="$RUNNER_TEMP/bin"
+          mkdir -p "$BIN_DIR"
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$BIN_DIR" gitleaks
+          "$BIN_DIR/gitleaks" version
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+
+      # The dev seed data is gitignored (see .gitignore: "Generated seed
+      # data"), so a fresh CI checkout has no src/data/agents.json — and
+      # test/unit/agent-lifecycle.test.js reads it (measured: "ENOENT: no
+      # such file or directory, open '.../src/data/agents.json'"). The
+      # seeder is the maintained source for that file, so CI runs it rather
+      # than the test being skipped.
+      - name: Seed the dev fixtures the suite reads
+        run: |
+          set -euo pipefail
+          node scripts/seed-dev-agents.js
+          node scripts/seed-dev-users.js
+
+      # The rl-pipeline library is a SIBLING checkout in the dev layout
+      # (src/config/index.cjs resolves `<repo>/../../rl-pipeline/src/index.js`
+      # and test/unit/coordinator/index.test.js resolves
+      # `<repo>/../../rl-pipeline/src/index.js` too). A GitHub checkout has
+      # no such sibling, so those tests fail with ERR_MODULE_NOT_FOUND.
+      #
+      # The repository VENDORS the library at backend/heavy-think/, so the
+      # sibling is materialised from the vendored copy rather than fetched
+      # from anywhere. The vendored copy IS the library (package name
+      # heavy-think, the same exports the bridge loads).
+      #
+      # This is the dev-layout shape the source code already expects; it is
+      # NOT a change to any test.
+      - name: Materialise the rl-pipeline sibling from the vendored copy
+        run: |
+          set -euo pipefail
+          SIBLING="$(dirname "$GITHUB_WORKSPACE")/rl-pipeline"
+          ln -sfn "$GITHUB_WORKSPACE/backend/heavy-think" "$SIBLING"
+          test -f "$SIBLING/src/index.js"
+          echo "    rl-pipeline sibling: $SIBLING"
+
+      - name: Run unit suite (TAP)
+        run: |
+          set -o pipefail
+          node --test --test-reporter=tap 'test/unit/**/*.test.js' \
+            | tee /tmp/aware-tap.log \
+            | grep -E '^(not ok|# (tests|pass|fail))' || true
+
+      # THE GATE. It fails on a failure that is NOT in the measured
+      # baseline, and on a failure count above the baseline ceiling. It
+      # never fails merely because a known failure is still failing.
+      - name: Gate on regression against the CI baseline
+        run: node scripts/ci-test-gate.mjs --tap-file /tmp/aware-tap.log --mode=enforce
+
+      - name: Upload the raw TAP log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aware-unit-tap
+          path: /tmp/aware-tap.log
+          retention-days: 14
+
+  privacy-filter:
+    name: privacy filter (Layer 1 + Layer 2) and public boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION=8.28.0
+          BIN_DIR="$RUNNER_TEMP/bin"
+          mkdir -p "$BIN_DIR"
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$BIN_DIR" gitleaks
+          "$BIN_DIR/gitleaks" version
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+
+      # Layer 1 — the maintained pre-commit check. This is the same script
+      # the local `pre-commit` hook runs; CI calls it, it does not replace
+      # it. It is slow (a grep over the whole tree) and is NOT bypassed.
+      - name: Layer 1 — pre-commit privacy check
+        run: bash scripts/pre-commit-check.sh
+
+      # Layer 2 — the maintained pre-push hook, invoked the way `git push`
+      # invokes it: one line of "<local-ref> <local-sha> <remote-ref>
+      # <remote-sha>" on stdin. It scans the CONTENT OF THE PUSHED TREE,
+      # so it must be given a real commit range, not the working tree.
+      - name: Layer 2 — pre-push privacy filter
+        run: |
+          set -o pipefail
+          git rev-parse HEAD > /tmp/head.txt
+          HEAD_SHA="$(cat /tmp/head.txt)"
+          BASE_SHA="$(git rev-list --max-parents=0 HEAD | tail -1)"
+          printf 'refs/heads/ci-layer2 %s refs/heads/ci-layer2 %s\n' \
+            "$HEAD_SHA" "$BASE_SHA" \
+            | bash scripts/hooks/pre-push github https://github.com/GoodCISO/aware.git
+
+      # The public-boundary checker is what enforces the "operator-internal
+      # values must not reach the public tree" rule. The Layer-2 hook only
+      # runs it over the changed `scripts/` files of a push; CI runs it over
+      # the WHOLE tree, which is the stronger check for a shipping remote.
+      - name: Public-boundary check (whole tree)
+        run: node scripts/check-public-boundary.mjs --root .
+
+      # gitleaks over the PUBLISHED TREE, with the repo's own config. This
+      # is the secret-scan half of Layer 2, run tree-wide rather than
+      # diff-scoped.
+      #
+      # It scans an archive of the commit, not the working directory, and
+      # that is deliberate: `node_modules/` and the locally-generated
+      # `src/data/*.json` seed files are not published, and scanning them
+      # produces ~189 false hits on a clean checkout (measured). The
+      # published tree is what actually ships, so that is what is scanned.
+      - name: Materialise the published tree
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/published"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/published"
+
+      - name: gitleaks (published tree)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/published"
+          gitleaks detect --no-git --source . \
+            --config "$GITHUB_WORKSPACE/.gitleaks.toml" \
+            --redact --exit-code 1
+
+  publish-completeness:
+    name: published main is not lost by this change (guard non-vacuity)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # WHAT THIS JOB CAN AND CANNOT SEE.
+      #
+      # The dev mirror (`origin` = the internal gitea instance) is a
+      # localhost service and is NOT reachable from a GitHub-hosted runner.
+      # So the end-to-end "gitea/main is contained in github/main" assertion
+      # cannot live in this workflow; it lives in the operator-side
+      # scheduled job (see scripts/ci/check-mirror-divergence.sh and
+      # docs/security/branch-discipline.md).
+      #
+      # What this job DOES prove is the guard's mechanics, on the public
+      # remote's own history:
+      #
+      #   1. the published `main` must remain an ancestor of this change —
+      #      a change may not drop a commit that has already been published
+      #      (that is the "merged ≠ published" failure in the shape the
+      #      public runner can see);
+      #   2. the guard must be ABLE TO FAIL — a deliberate divergence is
+      #      introduced and the guard must catch it. A guard that cannot
+      #      fail proves nothing, and without this step a green run would
+      #      be indistinguishable from an inert guard.
+      - name: Fetch the published main
+        run: git fetch origin main --depth=1000
+
+      - name: The published main must remain an ancestor of this change
+        run: |
+          set -euo pipefail
+          PUBLISHED="$(git rev-parse refs/remotes/origin/main)"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          echo "    published main: $PUBLISHED"
+          echo "    this change:    $HEAD_SHA"
+          if ! git merge-base --is-ancestor "$PUBLISHED" "$HEAD_SHA"; then
+            echo "✗ the published main is NOT an ancestor of this change."
+            echo "    This change drops commits that have already been published."
+            git log --oneline "$HEAD_SHA..$PUBLISHED" | head -20
+            exit 1
+          fi
+          echo "    ✓ every published commit is still contained in this change."
+
+      # ORIENTATION. The guard's first argument is the side that may be
+      # AHEAD (the "mirror"), the second is the side that must CONTAIN it
+      # (the "publish" side). Here the published `main` is the mirror-side
+      # and this change is the publish-side: the assertion is "every already
+      # published commit is contained in this change".
+      #
+      # Getting this backwards is not hypothetical — the first run of this
+      # workflow failed with "DIVERGENCE: 2 commit(s) exist on
+      # '<the PR head>' but not on 'refs/remotes/origin/main'", which was
+      # the guard correctly reporting that a PR introduces commits that are
+      # not yet published. That is normal for a PR, not a defect.
+      - name: Mirror-divergence guard — the published main is fully published
+        run: |
+          scripts/ci/check-mirror-divergence.sh \
+            --mirror-ref "refs/remotes/origin/main" \
+            --publish-ref "$GITHUB_SHA" \
+            --label "$GITHUB_REF"
+
+      # NON-VACUITY CONTROL. A guard that cannot fail proves nothing, so
+      # this step deliberately introduces a divergence and asserts the
+      # guard CATCHES it. If this step fails, the guard is broken (or
+      # inert) and the whole job is a false green.
+      #
+      # TWO THINGS THIS STEP GETS RIGHT THAT AN EARLIER DRAFT GOT WRONG:
+      #
+      # 1. The probe commit is EMPTY (`--allow-empty`) and the working tree
+      #    is NOT wiped. An earlier draft ran `git checkout --orphan` and
+      #    then `git rm -rf .` — which DELETED scripts/ci/check-mirror-
+      #    divergence.sh from the worktree, so the guard it was trying to
+      #    exercise no longer existed. The step then "caught a divergence"
+      #    that was really a missing-file error (exit 127) and failed at
+      #    the grep that was supposed to quote the evidence.
+      #
+      # 2. The assertion is on the guard's EXIT CODE, and specifically on
+      #    exit 1 (DIVERGENCE), not merely on "non-zero". The guard exits
+      #    2 for a usage/environment error — a ref it could not resolve.
+      #    Treating exit 2 as "the guard caught the divergence" would be a
+      #    FALSE GREEN: the control would pass on a guard that never
+      #    compared anything. The log is printed unconditionally so the
+      #    evidence is visible either way.
+      - name: NON-VACUITY CONTROL — the guard must catch a deliberate divergence
+        run: |
+          set -euo pipefail
+          echo "  (introducing a mirror-only commit to prove the guard can fail)"
+          git checkout --orphan ci-mirror-only-probe
+          git -c user.name=ci -c user.email=ci@example.invalid \
+            commit -q --allow-empty -m "ci: deliberate mirror-only probe commit"
+          PROBE_SHA="$(git rev-parse HEAD)"
+          set +e
+          scripts/ci/check-mirror-divergence.sh \
+            --mirror-ref "$PROBE_SHA" \
+            --publish-ref "refs/remotes/origin/main" \
+            --label "non-vacuity control" > /tmp/probe.log 2>&1
+          GUARD_EXIT=$?
+          set -e
+          cat /tmp/probe.log
+          if [[ "$GUARD_EXIT" -ne 1 ]]; then
+            echo "✗ THE GUARD DID NOT CATCH THE DELIBERATE DIVERGENCE (exit $GUARD_EXIT) — it is inert."
+            echo "    exit 1 = divergence detected; exit 2 = the guard could not resolve a ref."
+            exit 1
+          fi
+          if ! grep -q 'DIVERGENCE' /tmp/probe.log; then
+            echo "✗ the guard exited 1 but did not report DIVERGENCE — the evidence is missing."
+            exit 1
+          fi
+          echo "  ✓ the guard caught the deliberate divergence:"
+          grep -E 'DIVERGENCE|ci: deliberate' /tmp/probe.log | head -5

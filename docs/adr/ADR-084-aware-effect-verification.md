@@ -329,7 +329,7 @@ The full unit suite was run before and after: **no new failures**. The 73 pre-ex
 
 `context.policyVersion` carries the verifier's version in the hashed payload of every chain record. That is the mechanism that makes old evidence readable — but it is a mechanism nobody reads unless the ADR says what the boundary MEANS.
 
-Three boundaries exist in the v1 line, and **a digest written on one side of either of the first two is not comparable with a digest written on the other**:
+Three boundaries exist in the v1 line. The `1.0.0` → `1.1.0` and the `1.1.0` → `1.2.0` boundaries are **digest** boundaries — a digest written on one side is not comparable with a digest written on the other. The `1.2.0` → `1.3.0` boundary is a **delta** boundary, and is described below. Which of the first two a `main` record actually sits on is stated after the table, because it is not the same thing as which side of the version history the commit is on:
 
 | Version | Meaning of the digest | Boundary |
 |---|---|---|
@@ -339,6 +339,30 @@ Three boundaries exist in the v1 line, and **a digest written on one side of eit
 | `1.3.0` | **unchanged** from `1.2.0` — over `count`, `magnitude`, the **full** type set, and `types_total` | this change |
 
 The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is PR #41: the digest's pre-image moved from the 64-name projection to the full type set.
+
+**The `1.0.0` row above describes a meaning that NEVER REACHED `main`, and a reader must know that before using the table.** The table lists versions; `main` records what shipped. Those two are not the same list, and the difference is the whole reason this section has to be read carefully.
+
+The meaning change happened at `57f6986c` — the type set went from names to digests of names — and **the label was not moved with it**. The label moved three commits later, at `8151e09d`, which is inside PR #41. So `main` never carried a `1.0.0` record whose digest meant "over the type names":
+
+| `main` commit | `VERIFIER_VERSION` | digest of `[{solid,10},{shell,5.75}]` |
+|---|---|---|
+| `57f6986c` (PR #38 branch) | `1.0.0` | `ff255cd8a3e98f59…` |
+| **`669434a9` (PR #38 merge — the FIRST version of this module on `main`)** | **`1.0.0`** | **`ff255cd8a3e98f59…`** |
+| `8151e09d` (PR #41) | `1.1.0` | `ff255cd8a3e98f59…` |
+| `fdafa13f` / `94f0b6ef` (PR #41) | `1.2.0` | `b78cc26145f31723…` |
+| `e219de34` (PR #41) | `1.3.0` | `b78cc26145f31723…` |
+
+`git log --first-parent refs/remotes/github/main -- src/policies/effect-verifier.js` returns exactly two commits — the PR #38 merge `669434a9` and the PR #41 merge `fccf6c54` — because `main` went from **no `effect-verifier.js` at all** to the digests-of-names meaning in a single merge. The names-only meaning existed at `6a658dc2`, which is reachable in `main`'s history as an ancestor of the PR #38 head, but it was never the content of any commit on `main` — so no record `main` ever wrote can carry it.
+
+Two consequences a reader of `main`'s records must carry:
+
+1. **Every record `main` ever wrote under the label `1.0.0` carries the digests-of-names digest** — `ff255cd8a3e98f59…` for the fixture above — which is the meaning the table attributes to **`1.1.0`**, not to `1.0.0`. A `main`-written record labelled `1.0.0` therefore maps onto the `1.1.0` row of the meaning table, not onto the `1.0.0` row. The `1.0.0` row describes a meaning that is not observable in any `main` record.
+
+2. **`1.1.0` is a LABEL boundary on `main`, not a DIGEST boundary.** The digest's meaning did not change between `669434a9` and `8151e09d` — both compute `ff255cd8a3e98f59…` for the same state. The `1.0.0` → `1.1.0` label change is therefore NOT a point where a `main` digest becomes incomparable with another `main` digest; the incomparability was created earlier, at `57f6986c`, and crossed into `main` by the merge `669434a9`.
+
+So, stated as the rule a reader can actually apply: **on `main`, digests are comparable within `1.0.0` and within `1.1.0` (same meaning, `ff255cd8…`), and become incomparable at `1.2.0` (`b78cc261…`)**. The `1.0.0` → `1.1.0` boundary exists in the version history and in any branch built on PR #38, but it separates two *meanings*, and only one of them is present in `main`'s history.
+
+This is the honest consequence of the label having moved three commits after the meaning did: the boundary was real, it shipped, and the record cannot say so. `1.0.0` is the one label that shipped under two different meanings, and it is forbidden from ever being reused — `test/unit/effect-verifier.test.js` asserts that, so a future meaning change cannot reintroduce the defect this card was filed for.
 
 **The `1.2.0` → `1.3.0` boundary is a DELTA boundary, not a DIGEST boundary.** The digest's meaning did not change: it still hashes the full type set and `types_total`, so **digests ARE comparable across it**, and a digest written under `1.2.0` and one written under `1.3.0` mean the same thing. What changed is the **delta**: under `1.2.0` the type difference was computed over the 64 smallest names of the *union* of the two type sets, and under `1.3.0` it is computed over the full sets (§2.2.3).
 

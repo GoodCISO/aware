@@ -200,9 +200,28 @@ PYEOF
 '
 
 # ── ABLATION 2: the deleted-file guard ────────────────────────────────
-# PR #39's second fix. Remove the `[[ -f "$TMP_DIR/$f" ]]` guard so the
-# public-boundary checker is handed the deleted path again.
-ablation "deleted-file guard removed (PR #39 fix 2)" \
+# PR #39's second fix. Re-introduce the defect: a file the push DELETES
+# must never be handed to the public-boundary checker, because the checker
+# is then given a path that does not exist and fails with ENOENT — which
+# REFUSED the push.
+#
+# WHERE THE DEFECT NOW LIVES. The original guard was
+# `[[ -f "$TMP_DIR/$f" ]]` on the checker's input array. The -z rewrite
+# (card t_4840c105) moved the exclusion UPSTREAM: a file DELETED in this
+# diff is now recognised from the diff's own status field ("D") and is
+# never materialised into the mirror at all, so it never reaches the
+# checker.
+#
+# The mutation therefore targets the LIVE mechanism — the status-field
+# exclusion — and NOT the now-dead `[[ -f ]]` guard. Mutating a dead guard
+# is a NO-OP: the test would still pass, and the harness would correctly
+# report the ablation as VACUOUS. That is exactly what happened when this
+# ablation was first written against the rewritten hook.
+#
+# The observable is the SAME either way: with the exclusion removed, the
+# deleted path is materialised (it has no blob), the read fails, and the
+# hook blocks the push — the pre-PR#39 symptom.
+ablation "deleted-file exclusion removed (PR #39 fix 2)" \
   "DELETED scripts/ file" \
   "a push that DELETES a scripts/ file must be accepted" \
   '
@@ -211,9 +230,9 @@ python3 - "$f" <<"PYEOF"
 import sys
 p = sys.argv[1]
 s = open(p).read()
-old = """                [[ -f "$TMP_DIR/$f" ]] && SCRIPT_BLOBS_IN_REF+=("$TMP_DIR/$f")"""
-new = """                SCRIPT_BLOBS_IN_REF+=("$TMP_DIR/$f")"""
-assert old in s, "guard not found"
+old = """        if [[ "$_status" == D* ]]; then"""
+new = """        if false; then"""
+assert old in s, "deletion exclusion not found"
 s = s.replace(old, new)
 open(p, "w").write(s)
 PYEOF
@@ -260,6 +279,36 @@ end = s.index("            fi\n", s.index("done < <(node -e", start)) + len("   
 s = s[:start] + s[end:]
 open(p, "w").write(s)
 PYEOF
+'
+
+# ── ABLATION 5: the quoted-pathname skip ───────────────────────────────
+# Card t_4840c105's defect. The hook used to read the changed-file list
+# from `git diff --name-only`, which QUOTES any path containing a
+# non-ASCII byte or a control character. The quoted form is not a path
+# git can resolve, so `git cat-file -e` failed and the file was silently
+# skipped — its blob was never materialised and never scanned. A leak in
+# a newline-named file PASSED the filter that exists to block it.
+#
+# THE MUTATION RESTORES THE WHOLE PRE-FIX HOOK, verbatim, from a PINNED
+# commit. Restoring the file wholesale is deliberate: the defect is not
+# one line but a SHAPE — the quoted diff read, the line-oriented list, and
+# the silent `continue` on an unresolvable path — and a partial mutation
+# of one of the three would leave the other two in place, so the control
+# would not fail.
+#
+# The SHA is PINNED, not `HEAD~1`: this harness file is itself committed
+# after the fix, so `HEAD~1` would name the fix's own commit and the
+# mutation would restore the FIXED hook — a silent no-op that the harness
+# would report as a vacuous ablation.
+#
+# The control must FAIL on the leak assertion — the defect exits 0, so a
+# test that checked only the exit code would have passed against it.
+ablation "quoted pathname skipped (t_4840c105)" \
+  "NAME git QUOTES is scanned" \
+  "pre-push must block a leak in a file whose NAME git quotes" \
+  '
+f="$1"
+git show 3a4957b2:scripts/hooks/pre-push > "$f"
 '
 
 note ""

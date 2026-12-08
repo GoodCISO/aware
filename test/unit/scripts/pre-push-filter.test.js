@@ -176,6 +176,61 @@ function seedCleanBaseline() {
   return git(['rev-parse', 'origin/main'], REPO);
 }
 
+/**
+ * A SECOND repo fixture, with NO remote configured and NO remote-tracking
+ * refs at all.
+ *
+ * This is the shape that broke the hook: with `refs/remotes/` empty, the
+ * `git merge-base --octopus "$LOCAL_SHA" $(git for-each-ref ... refs/remotes/)`
+ * call degenerated to the single-argument form `git merge-base LOCAL_SHA`,
+ * which returns LOCAL_SHA ITSELF. The range became "SHA..SHA" — no files —
+ * and the hook reported "✓ Layer 2 (pre-push) passed." having scanned
+ * NOTHING, on a commit containing a known-blockable host-path leak.
+ *
+ * The shared REPO fixture has an `origin` remote and a populated
+ * `refs/remotes/origin/main`, so it CANNOT exercise that path.
+ */
+let BARE_REPO = null;
+
+function makeBareRepo() {
+  const dir = path.join(TMP, 'no-remote-refs');
+  fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
+  // The hook needs the repo's scripts/ and .gitleaks.toml to exist.
+  fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
+
+  const hookDest = path.join(dir, '.git/hooks/pre-push');
+  fs.copyFileSync(HOOK_SRC, hookDest);
+  fs.chmodSync(hookDest, 0o755);
+
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+
+  return dir;
+}
+
+/** Run the hook against the no-remote-refs repo, for a NEW branch. */
+function runHookNewRef(repo, localSha) {
+  try {
+    const out = execFileSync(
+      'bash',
+      [path.join(repo, '.git/hooks/pre-push'), 'origin', 'https://example.invalid/x.git'],
+      {
+        cwd: repo,
+        // A zero REMOTE_SHA is what git passes for a ref that does not yet
+        // exist on the remote.
+        input: `refs/heads/feature/leak ${localSha} refs/heads/feature/leak ${'0'.repeat(40)}\n`,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      }
+    );
+    return { code: 0, out };
+  } catch (e) {
+    return { code: e.status === undefined ? -1 : e.status, out: `${e.stdout || ''}${e.stderr || ''}` };
+  }
+}
+
 test('hook file exists and is executable-as-bash', () => {
   assert.ok(fs.existsSync(HOOK_SRC), 'scripts/hooks/pre-push must exist');
   const src = fs.readFileSync(HOOK_SRC, 'utf8');
@@ -308,6 +363,283 @@ test('the hook reports the ref it blocked, so an operator knows which push faile
   const { code, out } = runHookExpectingFailure(local, remote);
   assert.notStrictEqual(code, 0);
   assert.match(out, /refs\/heads\/main/, 'block message must name the offending ref');
+});
+
+test('FALSE PASS is fixed: with NO remote-tracking refs the hook still scans the pushed tree and BLOCKS a leak', { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // The defect this pins: the hook computed its diff base with
+  //   git merge-base --octopus "$LOCAL_SHA" $(git for-each-ref ... refs/remotes/)
+  // With an EMPTY refs/remotes/ list that degenerates to the single-argument
+  // form `git merge-base LOCAL_SHA`, which returns LOCAL_SHA ITSELF. The range
+  // became "SHA..SHA" — zero files — and the hook printed
+  //   "✓ Layer 2 (pre-push) passed."
+  // having scanned NOTHING, on a commit carrying a known-blockable pattern.
+  //
+  // The assertion is on the OUTPUT as well as the exit code: the original bug
+  // exited 0, so an exit-code-only assertion would have passed against the
+  // broken hook.
+  BARE_REPO = makeBareRepo();
+
+  // Only the leak file is committed. The fixture's scripts/ and
+  // .gitleaks.toml exist on disk but are deliberately NOT committed, so the
+  // pushed tree contains exactly one file — the leak.
+  fs.writeFileSync(path.join(BARE_REPO, 'leak.js'), LEAK);
+  git(['add', 'leak.js'], BARE_REPO);
+  git(['commit', '-qm', 'leak on a branch with no remote-tracking refs'], BARE_REPO);
+
+  // Assert the PRECONDITION the bug depends on: no remote-tracking refs.
+  const remoteRefs = git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/'], BARE_REPO);
+  assert.strictEqual(remoteRefs, '', 'fixture must have no remote-tracking refs');
+
+  const local = git(['rev-parse', 'HEAD'], BARE_REPO);
+  const { code, out } = runHookNewRef(BARE_REPO, local);
+
+  assert.notStrictEqual(code, 0,
+    `pre-push must block a leak when there is no remote-tracking ref (got exit ${code})\n${out}`);
+  assert.match(out, /pre-push blocked/, 'output must explain the block');
+  // The gitleaks step must actually have RUN, not been skipped.
+  assert.match(out, /gitleaks detect \(\d+ changed file\(s\)/,
+    `the gitleaks scan must have run over the pushed tree\n${out}`);
+  // It must have scanned the leak, i.e. it did not fall back to an empty range.
+  assert.match(out, /full diff vs empty tree/,
+    `the hook must fall back to the empty-tree range when there is no usable base\n${out}`);
+});
+
+test('the hook says so explicitly when there is genuinely nothing to scan', () => {
+  // A no-op ref update (the remote tip already equals the pushed commit) is a
+  // legitimate "nothing to scan". That must be an EXPLICIT decision, visible
+  // in the log — not an accident of the range arithmetic that looks
+  // identical to the false-pass case above.
+  const remote = seedCleanBaseline();
+  const local = git(['rev-parse', 'HEAD'], REPO);
+
+  const { code, out } = runHookExpectingFailure(local, local);
+  assert.match(out, /no-op update/,
+    `a no-op ref update must be labelled as such\n${out}`);
+  assert.match(out, /nothing to scan/,
+    `the hook must say it scanned nothing\n${out}`);
+  assert.strictEqual(code, 0,
+    `a no-op update is not a failure\n${out}`);
+});
+
+/**
+ * A fixture with a REAL bare remote, so a REAL `git push --delete` runs
+ * the REAL hook (git invokes .git/hooks/pre-push itself).
+ *
+ * The other fixtures drive the hook by piping a ref line to it directly.
+ * That is enough to test the hook's logic, but it cannot prove that the
+ * LINE GIT ACTUALLY SENDS for a deletion is the one the hook handles —
+ * and that line is the whole subject of this test. So this fixture pushes
+ * for real.
+ */
+function makePushRemoteRepo(name) {
+  const dir = path.join(TMP, name);
+  const bare = path.join(TMP, `${name}-origin.git`);
+  fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
+  fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
+
+  const hookDest = path.join(dir, '.git/hooks/pre-push');
+  fs.copyFileSync(HOOK_SRC, hookDest);
+  fs.chmodSync(hookDest, 0o755);
+
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+  git(['init', '-q', '--bare', bare], TMP);
+  git(['remote', 'add', 'origin', bare], dir);
+
+  // The fixture's scripts/ tree exists on disk (the hook needs it) but is
+  // not part of the pushed tree, so a push scans a small, known set.
+  fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'),
+    '/scripts/\n/.gitleaks.toml\n');
+
+  fs.writeFileSync(path.join(dir, 'src_ok.js'), CLEAN);
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'baseline'], dir);
+  git(['push', '-q', 'origin', 'main'], dir);
+
+  return { dir, bare };
+}
+
+/** Run a real git push in a fixture and capture hook stdout + exit code. */
+function realPush(dir, args) {
+  try {
+    const out = execFileSync('git', args, {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { code: 0, out };
+  } catch (e) {
+    return {
+      code: e.status === undefined ? -1 : e.status,
+      out: `${e.stdout || ''}${e.stderr || ''}`,
+    };
+  }
+}
+
+/**
+ * Drive the hook with the EXACT ref line git sends for a deletion.
+ *
+ * The real-push test below proves the end-to-end behaviour; this one pins
+ * the hook's handling of the line itself, so that a future change to how
+ * the line is parsed cannot be masked by a change in what git sends.
+ */
+function runHookDeletionLine(repo, remoteSha) {
+  try {
+    const out = execFileSync(
+      'bash',
+      [path.join(repo, '.git/hooks/pre-push'), 'origin', 'https://example.invalid/x.git'],
+      {
+        cwd: repo,
+        // This is the literal shape git sends, measured with a probe hook.
+        input: `(delete) ${'0'.repeat(40)} refs/heads/feature ${remoteSha}\n`,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      }
+    );
+    return { code: 0, out };
+  } catch (e) {
+    return { code: e.status === undefined ? -1 : e.status, out: `${e.stdout || ''}${e.stderr || ''}` };
+  }
+}
+
+test('the hook handles the EXACT ref line git sends for a deletion', () => {
+  // A self-contained repo with the hook installed and a commit to name as
+  // the remote sha. Its OWN directory, so it cannot collide with the
+  // fixture other tests share.
+  const dir = path.join(TMP, 'deletion-line');
+  fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
+  fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
+  const hookDest = path.join(dir, '.git/hooks/pre-push');
+  fs.copyFileSync(HOOK_SRC, hookDest);
+  fs.chmodSync(hookDest, 0o755);
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+  fs.writeFileSync(path.join(dir, 'src_ok.js'), CLEAN);
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'baseline'], dir);
+  const remoteSha = git(['rev-parse', 'HEAD'], dir);
+
+  const { code, out } = runHookDeletionLine(dir, remoteSha);
+
+  assert.strictEqual(code, 0,
+    `the deletion line must not be refused (exit ${code})\n${out}`);
+  assert.match(out, /ref deletion: no content is being pushed/,
+    `the hook must label the deletion case explicitly\n${out}`);
+  assert.doesNotMatch(out, /could not compute the diff range/,
+    `the hook must not try to diff a deletion\n${out}`);
+});
+
+test('a REF DELETION is not a diff range: `git push --delete` succeeds and says so explicitly', () => {
+  // THE DEFECT THIS PINS.
+  //
+  // For a ref deletion git passes the literal ref name "(delete)" and the
+  // all-zero SHA as the LOCAL ref/sha, while the REMOTE ref/sha are the ref
+  // being removed. Measured with a probe hook:
+  //
+  //   LINE: [(delete)] [0000...0000] [refs/heads/feature] [cbd526eb...]
+  //
+  // The remote sha is therefore a REAL sha, so the hook took the
+  // "existing ref" branch and built the range
+  // "cbd526eb..0000...0000" — which `git diff` rejects with
+  //   fatal: Invalid revision range
+  // (rc 128). The fail-closed branch added to kill the silent-pass class
+  // then REFUSED the push: a normal git operation that worked before the
+  // fix no longer worked.
+  //
+  // The BASE hook "passed" the same case only because it swallowed the
+  // diff error with `|| true` — indistinguishable from "nothing to scan" —
+  // which is the exact silent-pass class that fix exists to kill. So the
+  // fix must NOT re-swallow the error: it must recognise the deletion case
+  // explicitly, where there is genuinely nothing to scan.
+  //
+  // ASSERT ON STDOUT AS WELL AS THE EXIT CODE. The original defect exited
+  // 0 having scanned nothing (in the base hook), so an exit-code-only
+  // assertion cannot tell a recognised deletion from a swallowed error.
+  const { dir, bare } = makePushRemoteRepo('ref-deletion');
+
+  // A branch to delete.
+  git(['branch', 'feature'], dir);
+  git(['push', '-q', 'origin', 'feature'], dir);
+
+  const del = realPush(dir, ['push', 'origin', '--delete', 'feature']);
+
+  assert.strictEqual(del.code, 0,
+    `a ref deletion must not be refused by the pre-push hook (exit ${del.code})\n${del.out}`);
+  assert.match(del.out, /ref deletion: no content is being pushed/,
+    `the hook must label the deletion case explicitly\n${del.out}`);
+  assert.match(del.out, /Layer 2 \(pre-push\) passed/,
+    `the hook must report the push as passed\n${del.out}`);
+  assert.doesNotMatch(del.out, /could not compute the diff range/,
+    `the hook must not try to diff a deletion\n${del.out}`);
+  assert.doesNotMatch(del.out, /pre-push blocked/,
+    `a deletion must not be reported as blocked\n${del.out}`);
+
+  // The ref must actually be gone from the REMOTE — exit 0 alone is not
+  // evidence that the push happened. The remote is the BARE repo, so its
+  // refs are read there, not in the local clone (whose refs/heads still
+  // holds the local branch, by design).
+  const remoteRefs = git(['for-each-ref', '--format=%(refname)', 'refs/heads/'], bare);
+  assert.ok(!remoteRefs.split('\n').includes('refs/heads/feature'),
+    `the deleted branch must be gone from the remote, still see: ${remoteRefs}`);
+});
+
+test('the COLON form of a deletion (`git push origin :branch`) also succeeds', () => {
+  // `git push origin :branch` is the same deletion expressed differently,
+  // and git sends the SAME hook line — but the operator reaches it by a
+  // different command, so it is pinned separately.
+  const { dir } = makePushRemoteRepo('ref-deletion-colon');
+
+  git(['branch', 'feature'], dir);
+  git(['push', '-q', 'origin', 'feature'], dir);
+
+  const del = realPush(dir, ['push', 'origin', ':feature']);
+
+  assert.strictEqual(del.code, 0,
+    `the colon form of a deletion must not be refused (exit ${del.code})\n${del.out}`);
+  assert.match(del.out, /ref deletion: no content is being pushed/,
+    `the hook must label the deletion case explicitly\n${del.out}`);
+});
+
+test('a TAG deletion is not a diff range either', () => {
+  // A tag is a ref like any other; git sends the same "(delete)" line.
+  const { dir } = makePushRemoteRepo('ref-deletion-tag');
+
+  git(['tag', 'v1'], dir);
+  git(['push', '-q', 'origin', 'v1'], dir);
+
+  const del = realPush(dir, ['push', 'origin', '--delete', 'v1']);
+
+  assert.strictEqual(del.code, 0,
+    `a tag deletion must not be refused (exit ${del.code})\n${del.out}`);
+  assert.match(del.out, /ref deletion: no content is being pushed/,
+    `the hook must label the deletion case explicitly\n${del.out}`);
+});
+
+test('a deletion is skipped, but a PUSH of real content is still scanned', () => {
+  // The deletion guard must not become a blanket skip: a push carrying
+  // content must still go through the scan. This is the control that
+  // keeps the fix from being "skip the whole ref loop".
+  const { dir } = makePushRemoteRepo('ref-deletion-not-a-skip');
+
+  // A NEW branch carrying real content. Pushing main again would be a
+  // no-op ref update — legitimately "nothing to scan" — which would make
+  // this control vacuous.
+  git(['checkout', '-q', '-b', 'feature'], dir);
+  fs.writeFileSync(path.join(dir, 'src_ok.js'), CLEAN2);
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'a real change'], dir);
+
+  const push = realPush(dir, ['push', 'origin', 'feature']);
+
+  assert.strictEqual(push.code, 0, `a clean push must succeed\n${push.out}`);
+  assert.match(push.out, /gitleaks detect \(\d+ changed file\(s\)/,
+    `a real push must still be scanned\n${push.out}`);
+  assert.doesNotMatch(push.out, /ref deletion/,
+    `a real push must not be labelled a deletion\n${push.out}`);
 });
 
 test('public-boundary checker supports --root so blob paths report repo-relative', () => {

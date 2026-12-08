@@ -800,6 +800,300 @@ class ToolObservationProxy extends EventEmitter {
   }
 
   /**
+   * Observe an ANNOUNCED tool call — a call the host has told us about,
+   * but which AWARE did not execute and must never block.
+   *
+   * WHY THIS EXISTS (distinct from `observeAndForward`)
+   * ---------------------------------------------------
+   * `observeAndForward` is the host-integration choke point: the host
+   * hands AWARE an executor, AWARE observes and forwards, and the
+   * executor's return value IS the call's result. AWARE has no such
+   * host today — no deployed path executes a tool — so wiring
+   * `observeAndForward` into a service that executes nothing would
+   * fabricate calls that never happened.
+   *
+   * This method is the observation-only half. The host ANNOUNCES a tool
+   * call (name, sanitised parameters, actor). AWARE records what was
+   * announced — the observation evidence the AST10 / ATLAS / shadow /
+   * credential-classifier / effect-verification paths need — and returns
+   * a verdict that is ALWAYS `allowed: true`.
+   *
+   * THE CONTRACT (ADR-040 fail-open, observational)
+   * ----------------------------------------------
+   *   - It NEVER denies. The returned `allowed` is unconditionally true.
+   *   - It NEVER executes. There is no executor here and none is called.
+   *   - It NEVER blocks the caller. Every internal failure is swallowed
+   *     and reported in the return value, not thrown.
+   *   - The host remains the enforcement authority. A `SHADOW_TOOL_PATTERN`
+   *     or `TOOL_NOT_IN_REGISTRY` reason is EVIDENCE for the operator,
+   *     not a decision AWARE applies to the call.
+   *
+   * @param {Object} call - The announced call.
+   * @param {string} call.toolId - The tool's identity as the host names it.
+   * @param {Object} [call.parameters] - The call's parameters. Sanitised
+   *        by the audit logger before it is written.
+   * @param {Object} [call.agentContext] - { agentId, sessionId, role,
+   *        callSource }.
+   * @param {Function} [call.observeState] - Optional state observer. When
+   *        present, the effect verifier compares the state before and after
+   *        the ANNOUNCEMENT. AWARE did not run the tool, so the "after"
+   *        state is whatever the host reports next — the verifier records
+   *        the difference as evidence and never denies on it.
+   * @returns {Promise<Object>} The observation outcome. Always resolves.
+   */
+  async observeToolCall(call) {
+    if (!call || typeof call !== 'object') {
+      throw new TypeError('observeToolCall requires a call object');
+    }
+
+    const toolId = call.toolId;
+    if (typeof toolId !== 'string' || toolId.length === 0) {
+      throw new TypeError('observeToolCall requires call.toolId (string)');
+    }
+
+    const agentContext = call.agentContext || {};
+    const observation = {
+      toolId,
+      parameters: call.parameters || {},
+      agentId: agentContext.agentId || null,
+      sessionId: agentContext.sessionId || null,
+      role: agentContext.role || null,
+      callSource: agentContext.callSource || 'announced',
+      timestamp: Date.now()
+    };
+
+    // 1. ALWAYS log the observation first — before any check, so the
+    //    evidence exists even when the checks below fail.
+    if (this.auditLogger && typeof this.auditLogger.logToolObservation === 'function') {
+      try {
+        await this.auditLogger.logToolObservation(observation);
+      } catch (err) {
+        // Fail-open: the audit write must not break the announcement.
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] observation log failed: ${err.message}`);
+      }
+    }
+
+    // 2. Registry lookup. An unregistered tool is a SHADOW CANDIDATE —
+    //    evidence, not a denial.
+    let tool = null;
+    if (this.registry && typeof this.registry.getTool === 'function') {
+      try {
+        tool = await this.registry.getTool(toolId);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] registry lookup failed: ${err.message}`);
+      }
+    }
+
+    let shadowCheck = null;
+    if (!tool) {
+      if (this.shadowDetector && typeof this.shadowDetector.recordUnregisteredCall === 'function') {
+        try {
+          await this.shadowDetector.recordUnregisteredCall(observation);
+        } catch (err) {
+          // eslint-disable-next-line no-console
+          console.warn(`[tool-observation-proxy] shadow record failed: ${err.message}`);
+        }
+      }
+      this.emit('unknownTool', observation);
+    } else if (this.shadowDetector && typeof this.shadowDetector.checkAnomalousUsage === 'function') {
+      // 3. Anomaly check on a KNOWN tool. The result is evidence; it is
+      //    deliberately NOT turned into a denial here.
+      try {
+        shadowCheck = await this.shadowDetector.checkAnomalousUsage(
+          observation.agentId,
+          toolId,
+          observation
+        );
+        if (shadowCheck && (shadowCheck.isShadow || shadowCheck.isAnomalous)) {
+          if (typeof this.shadowDetector.recordAnomalousCall === 'function') {
+            await this.shadowDetector.recordAnomalousCall(observation, shadowCheck);
+          }
+          this.emit('anomalousToolUsage', { ...observation, shadowCheck });
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] anomaly check failed: ${err.message}`);
+      }
+    }
+
+    // 4. The AST10 / ATLAS annotation hooks. Same fail-open posture as
+    //    `observeAndForward`: a mapper failure never breaks the call.
+    await this._annotate(observation);
+
+    // 5. Effect verification (ADR-084), when the host supplies a state
+    //    observer. AWARE did not execute the tool, so this compares the
+    //    state the host reports around the announcement. It records the
+    //    difference and never denies on it.
+    let effectVerification = null;
+    if (this.enableEffectVerification !== false
+        && typeof call.observeState === 'function') {
+      try {
+        const beforeState = await call.observeState();
+        const afterState = await call.observeState();
+        if (beforeState !== undefined && afterState !== undefined) {
+          const { verifyEffect } = require('./effect-verifier');
+          effectVerification = verifyEffect({
+            before: beforeState,
+            after: afterState,
+            expected: call.expectedEffect,
+            toolId,
+            agentId: observation.agentId
+          });
+          if (this.auditLogger && typeof this.auditLogger.logDecision === 'function') {
+            const crypto = require('crypto');
+            await this.auditLogger.logDecision({
+              decisionId: 'eff-' + crypto.randomUUID(),
+              parentDecisionId: null,
+              timestamp: new Date().toISOString(),
+              actor: {
+                agentId: observation.agentId,
+                role: observation.role,
+                trustScore: null
+              },
+              action: {
+                type: 'effect_verification',
+                toolId,
+                target: effectVerification.outcome,
+                parameters: {
+                  delta: effectVerification.delta,
+                  direction: effectVerification.direction
+                },
+                reason: 'effect-verifier'
+              },
+              context: {
+                pheromoneScores: {},
+                heuristicWeights: {},
+                policyId: 'effect-verifier',
+                policyVersion: effectVerification.verifier_version
+              },
+              outcome: {
+                success: true,
+                latencyMs: 0,
+                errorMessage: null
+              }
+            });
+          }
+        }
+      } catch (err) {
+        // Fail-open: same posture as every other hook here.
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] effect verification failed: ${err.message}`);
+      }
+    }
+
+    // 6. The credential classifier (APTS-MR-019) runs on tool OUTPUT.
+    //    AWARE never received the output of an announced call — the host
+    //    executed it — so there is nothing to classify here. The
+    //    classifier's runtime path stays unreachable; that is recorded in
+    //    config/capability-reachability.json rather than papered over.
+
+    this.emit('toolObservation', observation);
+
+    // The verdict. `allowed` is UNCONDITIONALLY true: this method
+    // observes, it does not decide. The reasons below are EVIDENCE for
+    // the operator, and the host remains the enforcement authority.
+    return {
+      allowed: true,
+      observed: true,
+      toolId,
+      tool,
+      shadow: !tool,
+      shadowCheck,
+      reason: !tool
+        ? 'TOOL_NOT_IN_REGISTRY'
+        : (shadowCheck && (shadowCheck.isShadow || shadowCheck.isAnomalous)
+          ? (shadowCheck.isShadow ? 'SHADOW_TOOL_PATTERN' : 'ANOMALOUS_USAGE')
+          : undefined),
+      effectVerification,
+      observation
+    };
+  }
+
+  /**
+   * Run the AST10 and ATLAS annotation hooks over one observation.
+   *
+   * Extracted from `observeAndForward` so the observation-only path
+   * (`observeToolCall`) and the host-integration path share ONE
+   * implementation. Fail-open: a mapper failure is swallowed.
+   *
+   * @param {Object} observation - The normalised observation record.
+   * @returns {Promise<void>}
+   * @private
+   */
+  async _annotate(observation) {
+    const { toolId, parameters, agentId, role, timestamp } = observation;
+
+    // AST10 (ADR-043). Default OFF until the test suite proves the call
+    // path is safe. Fail-open.
+    if (this.enableAST10Annotation) {
+      try {
+        const mapper = this._getAST10Mapper();
+        if (mapper) {
+          const { classifyAndLog } = require('../compliance/ast10-mapper');
+          await classifyAndLog(mapper, {
+            decisionId: 'obs-' + timestamp,
+            parentDecisionId: null,
+            timestamp: new Date(timestamp).toISOString(),
+            actor: { agentId, role },
+            action: {
+              type: 'tool_observation',
+              toolId,
+              target: typeof parameters === 'object' ? JSON.stringify(parameters).slice(0, 200) : String(parameters),
+              parameters: parameters || {},
+              reason: 'tool-observation-proxy'
+            },
+            context: {
+              pheromoneScores: {},
+              heuristicWeights: {},
+              policyId: 'tool-observation-proxy',
+              policyVersion: '1.0.0'
+            },
+            outcome: { success: true, latencyMs: 0, errorMessage: null }
+          });
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] AST10 annotate failed: ${err.message}`);
+      }
+    }
+
+    // ATLAS (ADR-047). Default OFF, same posture as AST10.
+    if (this.enableATLASAnnotation) {
+      try {
+        const mapper = this._getATLASMapper();
+        if (mapper) {
+          const { classifyAndLog } = require('../compliance/atlas-mapper');
+          await classifyAndLog(mapper, {
+            decisionId: 'obs-' + timestamp,
+            parentDecisionId: null,
+            timestamp: new Date(timestamp).toISOString(),
+            actor: { agentId, role },
+            action: {
+              type: 'tool_observation',
+              toolId,
+              target: typeof parameters === 'object' ? JSON.stringify(parameters).slice(0, 200) : String(parameters),
+              parameters: parameters || {},
+              reason: 'tool-observation-proxy'
+            },
+            context: {
+              pheromoneScores: {},
+              heuristicWeights: {},
+              policyId: 'tool-observation-proxy',
+              policyVersion: '1.0.0'
+            },
+            outcome: { success: true, latencyMs: 0, errorMessage: null }
+          });
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] ATLAS annotate failed: ${err.message}`);
+      }
+    }
+  }
+
+  /**
    * Wrap an executor function with observation
    * @param {Function} executor - Tool executor function
    * @returns {Function} Wrapped executor
@@ -1408,22 +1702,30 @@ function buildLlm07CatalogueFailureRecord(observation, catalogueFailure) {
  * @returns {ToolObservationProxy}
  */
 function createToolObservationProxy(config = {}) {
-  const {
-    toolRegistry,
-    shadowDetector,
-    auditLogger,
-    toolExecutor,
-    // APTS-MR-019: forward the credential-classification toggle so the
-    // factory caller's option actually reaches the constructor.
-    enableCredentialClassification,
-  } = config;
-
+  // FORWARD THE WHOLE CONFIG (2026-12-08, t_d5ca01a0).
+  //
+  // This factory used to destructure a hand-picked list of options and
+  // pass ONLY those to the constructor. Every option it did not name was
+  // silently DROPPED — including `enableAST10Annotation`,
+  // `enableATLASAnnotation`, `enableAST06Annotation`, `enableAST08Annotation`,
+  // `enableLLM07Detection`, the host allowlists and the mapper overrides.
+  //
+  // The consequence was the exact defect this card exists to close, one
+  // level deeper: a caller that asked for the AST10 / ATLAS annotation
+  // hooks got a proxy with them OFF, so the annotation branch was
+  // unreachable REGARDLESS of the flag. A hand-picked list is a place
+  // where a new option silently dies.
+  //
+  // The fix is the class-level one: spread the whole config through, and
+  // only substitute the PLACEHOLDER defaults for the three components the
+  // proxy cannot run without. Any option the constructor understands
+  // reaches it, and any option it does not understand is ignored by the
+  // constructor rather than swallowed here.
   return new ToolObservationProxy({
-    toolRegistry: toolRegistry || getDefaultToolRegistry(),
-    shadowDetector: shadowDetector || getDefaultShadowDetector(),
-    auditLogger: auditLogger || getDefaultAuditLogger(),
-    toolExecutor,
-    enableCredentialClassification,
+    ...config,
+    toolRegistry: config.toolRegistry || getDefaultToolRegistry(),
+    shadowDetector: config.shadowDetector || getDefaultShadowDetector(),
+    auditLogger: config.auditLogger || getDefaultAuditLogger(),
   });
 }
 

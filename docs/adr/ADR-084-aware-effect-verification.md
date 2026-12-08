@@ -185,10 +185,13 @@ The register's 1.7.8 entry is updated to describe exactly what now exists and ex
 > **1.7.8 Post-action verification (local, first-party, diagnostic)** — observes whether an authorised action had the effect it was expected to have
 > **PARTIALLY IMPLEMENTED**
 > `src/policies/effect-verifier.js` fingerprints the state a tool call affected, before and after, and reports the difference as evidence in the decision chain (`action.type = 'effect_verification'`, with the delta, the direction, and the per-side `types_total` / `types_truncated` in `action.parameters`). It is **diagnostic and fail-open**: it never blocks the call, and a broken observer produces no claim rather than a false one. The fingerprint is bounded and structural and carries **no content** — an audit record must not become a copy of the data the policy engine was protecting.
-> **The wiring is present in `src/policies/tool-observation-proxy.js` §5z, but the proxy has no runtime caller** — the same status ADR-080 records for the AST06/ATLAS annotation path. Nothing constructs it in the deployed entry points today, so the capability is implemented and NOT YET EXERCISED IN PRODUCTION.
+> **The wiring is present in `src/policies/tool-observation-proxy.js` §5z, and the proxy is now CONSTRUCTED AT RUNTIME** — the coordinator builds it at startup and routes every ANNOUNCED tool call through it (ADR-086, `t_d5ca01a0`). The observation evidence IS produced in production.
+> **But the effect verification produces no FINDING yet.** A finding requires the caller to supply an `observeState` function; the coordinator's announcement path supplies none, because the host executed the tool, not AWARE. Without an observer the verifier correctly reports NOT_APPLICABLE rather than guessing. The observation evidence is exercised; the finding still awaits a host that supplies before/after state (tracked on `t_10b88799`).
 > **This is NOT target-side enforcement (1.7.3) and NOT independent execution verification (1.7.4).** Both remain ROADMAP. It reads state the caller already has access to; it does not ask the target to attest and does not confirm anything with a third party.
 
 ### 4.1 On the proxy having no runtime caller
+
+> **SUPERSEDED by ADR-086 (`t_d5ca01a0`), 2026-12-08.** The paragraphs below describe the state at the time this ADR was written. The proxy is now **constructed at startup** by the coordinator and observes every announced tool call. The observation evidence is produced; the effect-verification **finding** still requires a host that supplies before/after state (`t_10b88799`). The original text is kept below as the record of what was true then.
 
 The effect verification is implemented, tested and wired into the observation proxy — and the observation proxy is not yet instantiated anywhere in the deployed path. ADR-080 recorded the same for the annotation hooks.
 

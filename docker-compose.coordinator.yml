@@ -257,7 +257,7 @@ services:
     # different env var -- was exempt from the model-FAMILY refusal, so a
     # same-family Ollama judge was ACCEPTED at boot and the operator was
     # told the configuration was valid. 0.4.9 ships the config-time guard.
-    image: aware-coordinator:0.4.9-config-guard-deployed
+    image: aware-coordinator:0.5.0-acs-surface-t_fc1cd412
     container_name: aware-2-coordinator
     ports:
       - "18081:8080"

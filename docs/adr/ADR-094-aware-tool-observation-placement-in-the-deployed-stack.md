@@ -1,6 +1,6 @@
 # ADR-094 — Where the tool observation lands in the deployed stack
 
-**Status:** Accepted (2026-12-08)
+**Status:** Accepted (2026-12-08); **amended 2026-12-08** (card `t_38c076fb`) — see §2.8, §3 item 1, §5 row 7, §6.4, §7 item 7. The amendment adds a **mandatory** requirement (the coordinator's bearer gate must be applied in front of the delegated ACS router) and the measurement that motivates it.
 **Author:** Archimedes (architect)
 **Reviewers:** required — Critic (reviewer), Sentinel (auditor); Forge (coder) implements
 **Supersedes:** nothing
@@ -68,6 +68,8 @@ And `GET /budget/status` through the gateway **with** the token → 200; **witho
 
 **Therefore the coordinator already receives, authenticates, and answers `/api/acs/*` requests forwarded by the gateway. What it lacks is the route.**
 
+**Scope of that claim (bounded, because it is load-bearing for §3 item 1).** This says the coordinator's bearer gate holds *on the routes the coordinator's own handler recognises*. It says **nothing** about a route that is delegated to a separate express app. The gate lives in the raw `node:http` request handler (`src/coordinator/http-server.js:388`), **before** routing — so it protects exactly the requests that handler reaches. A delegated express app is reached by that same handler only if the handler chooses to delegate to it **after** the gate check. See §2.8 for the measured failure mode.
+
 ### 2.5 The coordinator CAN host the route
 
 The coordinator is raw `node:http` (ESM), not express — `src/coordinator/http-server.js:371`. Two measurements remove that as a blocker:
@@ -106,6 +108,44 @@ The route loads without `docs/` (schemas are read at request time, not load time
 
 `src/policies/tool-audit-logger.js:27` — `this.logDir = config.logDir || '/aware/logs/audit';`. Measured: `/aware` does not exist and cannot be created in either container (`mkdir: can't create directory '/aware/': Permission denied`). `ensureLogDir` swallows the failure, so the tool-log writes fail silently. The **chain record** (the load-bearing evidence, and what the AST10/ATLAS mappers key on) is a different sink and is unaffected — but the tool log must be given a writable path in whichever container hosts the observation.
 
+### 2.8 THE ACS ROUTER HAS NO AUTHENTICATION OF ITS OWN, AND THE COORDINATOR'S GATE IS NOT INHERITED BY A DELEGATED EXPRESS APP
+
+`src/api/routes/acs.js:5-7` says so in the code's own words:
+
+> // The router is mounted behind the existing `authenticateToken` middleware
+> // in src/api/index.js, so it needs no authentication of its own.
+
+That is true **in the v1 API**, where `src/api/index.js:222` applies `authenticateToken` and `:335` mounts the router. It is **not** a property of the router. The router is an `express.Router()` with no auth middleware of its own; it inherits whatever guard its **mount point** provides. ADR-094 §3 item 1 moves the mount point.
+
+The coordinator's guard is a different kind of thing. `isAuthorizedCoordinatorRequest(req)` (`src/coordinator/http-server.js:93`) is called from the **raw `node:http` request handler** (`:388`), **before** routing:
+
+```js
+const routeKey = `${req.method} ${req.url}`;
+if (!PUBLIC_ROUTES.has(routeKey) && !isAuthorizedCoordinatorRequest(req)) {
+  return sendJson(res, 401, { error: 'unauthorized', kind: 'auth', request_id: requestId });
+}
+```
+
+Nothing about this guard is carried into a delegated express app. Express has no ambient knowledge of the coordinator's handler; a delegated app is reachable exactly where the handler delegates to it.
+
+**MEASURED** (probe: `test/probes/acs-auth-placement-probe.js`; three configurations, identical unauthenticated `POST /api/acs/evaluate`; the harness asserts that it CAN see the defect, so it is not vacuous):
+
+| Configuration | Shape | Unauthenticated result |
+|---|---|---|
+| **A** — gate then delegate | the delegation happens **inside** the gated branch, after the auth check | **401** ✅ |
+| **B** — delegate before gate | the express app is consulted **before** the auth check runs | **200** ❌ `{"observed":true,"tool":"exec:bash"}` |
+| **C** — separate listener | the express app is mounted on its own http server; the coordinator's handler never sees the request | **200** ❌ `{"observed":true,"tool":"exec:bash"}` |
+
+Probe output: `A → 401`, `B → 200`, `C → 200`; `PROBE=PASS (the probe CAN see the defect)`. The probe reached its end (it asserts after all three configurations; an earlier iteration of the harness threw before its first assertion and was fixed — a harness that throws before its first assertion has never run).
+
+**Why this is a finding and not a nit.** The coordinator publishes its port to the host, not to loopback: `docker ps` → `aware-2-coordinator 0.0.0.0:18081->8080/tcp`. And the route is an **intervention surface**: per ADR-094 §3 items 5–6 it writes `tool_dispatch` records into the audit chain. In configuration B or C, any unauthenticated caller on 18081 reaches it.
+
+**The advertised recipe makes the mistake likely.** §3 item 1 says to mount it "in the same shape as the gateway's existing `mountAudit()` / `mountCompliance()` pattern". That shape is safe *on the gateway* and unsafe *here*, for two reasons: (a) the gateway's express app has its own middleware stack, whereas the coordinator's guard lives one layer up, in the raw handler; (b) the gateway's `mountAudit()` mounts the **audit** router — the chain write, read-only there — whereas the ACS router is the **intervention** surface. The two are not the same kind of route, and the transplant would carry the *shape* without the *guard*.
+
+**Also note the asymmetry that makes the transplant silently wrong:** the gateway's `mountAudit()` pattern proxies the chain **write** to the coordinator (`src/gateway/server.js:237-282`) — the gateway does not write the chain. The ACS route is the opposite: the coordinator **owns** the write. So the gateway's pattern is not just differently-guarded, it is differently-*directed*.
+
+**Therefore:** the coordinator's bearer gate must be applied **in front of** the delegated ACS router, explicitly, and the implementation must say in its comment which gate it inherits.
+
 ---
 
 ## 3. The decision
@@ -114,7 +154,13 @@ The route loads without `docs/` (schemas are read at request time, not load time
 
 Concretely:
 
-1. **`src/api/routes/acs.js` moves into the coordinator's serving surface**, mounted at `/api/acs` — the same module, required (not forked), so there is one implementation and one behaviour. The coordinator's `http-server.js` delegates `/api/acs/*` to it via `createRequire` + a minimal express app, in the same shape as the gateway's existing `mountAudit()` / `mountCompliance()` pattern.
+1. **`src/api/routes/acs.js` moves into the coordinator's serving surface**, mounted at `/api/acs` — the same module, required (not forked), so there is one implementation and one behaviour. The coordinator's `http-server.js` delegates `/api/acs/*` to it via `createRequire` + a minimal express app.
+
+   **The coordinator's bearer gate MUST be applied in front of that delegated router, explicitly.** The delegation must occur **inside** the gated branch of the raw handler — after the `isAuthorizedCoordinatorRequest(req)` check at `src/coordinator/http-server.js:388` — never before it, and never on a separate listener. §2.8 measured what happens otherwise: configuration B (delegate before gate) and configuration C (separate listener) both answer an unauthenticated `POST /api/acs/evaluate` with **200**, on a port published as `0.0.0.0:18081`, for a route that writes `tool_dispatch` records into the audit chain.
+
+   The implementation must also **say which gate it inherits** in a comment: the **coordinator's** bearer gate (`isAuthorizedCoordinatorRequest` + `PUBLIC_ROUTES`), **not** the v1 API's `authenticateToken`. The ACS router carries no auth of its own (`src/api/routes/acs.js:5-7`), so the mount point is the only place the gate can live — and this decision moves the mount point to a host whose gate is not inherited automatically.
+
+   The shape to copy from the gateway is `createRequire` + a minimal express app. The shape **not** to copy is the gateway's `mountAudit()` **placement** — see §2.8.
 2. **The gateway changes nothing.** Its catch-all already forwards `/api/acs/*` upstream, already forwards the client's `Authorization` header, and already inherits the coordinator's bearer gate. The deployed gateway therefore serves the route the moment the coordinator serves it — with **zero** change to the gateway's passthrough contract.
 3. **The coordinator image must ship what the route needs**: `src/acs`, the ACS route, `src/compliance` (the AST10/ATLAS mappers), `src/election`, `src/kill-switch` (`RevocationService`, required by `src/acs/decision-engine.js:80`), `src/policies` (already shipped) and — the prerequisite — **`docs/acs/schemas/`**.
 4. **`docs/acs/schemas/` is a runtime dependency of the ACS surface and must be treated as one.** It is currently vendored under `docs/`, which every image treats as non-runtime. The implementation must either COPY it explicitly into the coordinator image, or relocate it under `src/acs/schemas/` with `src/acs/schemas.js` repointed. **The second is preferred**: a schema the runtime validates against is code, and `docs/` is the wrong home for it. (This is a judgment call for the implementer; either satisfies the decision, but the second removes the class of defect.)
@@ -162,6 +208,7 @@ Shipping the default image as the deployed topology is a deployment-model change
 | 4 | The ESM/CJS bridge breaks — `createRequire` fails to resolve the CJS router from the ESM coordinator, or the express delegation does not dispatch. | The deployed-stack probe exercises the real route over real HTTP, not a unit-level require. | Keep the bridge to one line (`createRequire` + `app(req,res)`), and fall back to mounting the route's handlers directly if the delegation proves brittle. |
 | 5 | The approval seam's state is process-local (`src/acs/approval.js:113` — `this.requests = new Map()`), so an approval raised through the coordinator is only resolvable by the coordinator. | Acceptable by construction: the coordinator is one process. It becomes a defect only if the route is later scaled to multiple replicas. | Document the single-replica constraint on the route. Do not add a store until there is a second replica. |
 | 6 | The gateway's catch-all forwards `/api/acs/*` upstream but the coordinator's 404 envelope is indistinguishable from the gateway's. | Both envelopes are recorded in §2.4; the `kind` field distinguishes them. | No action — recorded so a future reader does not mistake the coordinator's 404 for the gateway's. |
+| 7 | **The delegated ACS router is reachable WITHOUT the coordinator's bearer** — because the router carries no auth of its own and the coordinator's gate is not inherited by a delegated express app (§2.8). The port is published as `0.0.0.0:18081`, and the route writes `tool_dispatch` records into the audit chain. | The deployed-stack probe asserts **401** on `POST /api/acs/evaluate` against the coordinator's published port **directly** (not through the gateway), with the coordinator's auth envelope `{"error":"unauthorized","kind":"auth","request_id":…}`; and the **ablation** in §7.7 proves the probe can see the defect. | Move the delegation inside the gated branch of the raw handler. The gate is not optional and cannot be inherited — it must be applied in front of the delegated router, explicitly. |
 
 ---
 
@@ -192,6 +239,8 @@ The current public copy ("implemented, tested and wired, but the deployed stack 
 
 **None, provided the gateway's audit mount stays read-only.** This decision deliberately keeps the gateway unable to write the chain. Were Option 1 pursued, the gateway would have to be given a writable audit mount — a security-posture change that would need its own APTS review. The chosen design avoids that review entirely.
 
+**One condition (added 2026-12-08, card `t_38c076fb`).** The APTS posture of the chosen design holds **only if the coordinator's bearer gate is in front of the delegated ACS router** (§2.8, §3 item 1, §7 item 7). The decision makes the coordinator the host of an **intervention** surface on a **host-published** port — that is a new exposure the coordinator did not previously carry. If the delegation is mounted without the coordinator's gate, the coordinator gains an unauthenticated write-capable intervention surface on `0.0.0.0:18081`, and the "no APTS implication" claim above becomes **false**: a tier-eligibility-relevant security-posture change would have shipped unreviewed. So §7 item 7 is a **gate**, not a nice-to-have — it is the condition under which this ADR's APTS claim is true.
+
 ---
 
 ## 7. Verification
@@ -204,6 +253,19 @@ The implementation is complete only when all of these hold, measured against the
 4. The gateway's audit mount is still read-only (`docker inspect aware-2-gateway` → `false`).
 5. **A test that FAILS when the deployed gateway stops serving the route.** The non-vacuity discipline: the negative control must be exercised, and the harness must be shown to reach its end (a probe that throws before its first assertion has never run). Concretely — remove the coordinator's `/api/acs` route and the test must fail; restore it and the test must pass.
 6. **The negative control for the schema prerequisite**: the same probe against a tree without `docs/acs/schemas/` must fail closed with `policy_output_invalid` — proving the test can see the §2.6 defect.
+7. **THE AUTH GATE HOLDS ON BOTH HOPS, AND THE PROBE CAN SEE IT FAIL.**
+   - **Direct, against the coordinator's published port** (NOT through the gateway, so the gateway's forwarding is not what is being tested):
+     ```
+     curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+       http://127.0.0.1:18081/api/acs/evaluate \
+       -H 'Content-Type: application/json' \
+       -d '{"intervention_point":"pre_tool_call","tool_name":"exec:bash"}'
+     ```
+     → **401**, with the coordinator's auth envelope `{"error":"unauthorized","kind":"auth","request_id":…}`. With the coordinator's bearer token → **200**, or the route's own 4xx for a bad body — but **NOT 401**.
+   - **Through the gateway** (18080): 401 without the token, 200 with it. The gateway forwards the client's `Authorization` header (§2.4), so the gate must hold on **both** hops.
+   - **The ablation — the non-vacuity control.** Remove the coordinator's auth gate in front of the delegated router (in a scratch tree) and confirm the SAME unauthenticated request is **no longer 401**. If the unauthenticated request is 401 in both configurations, the probe is measuring the gateway or some other layer, not the bridge's auth placement. §2.8's probe is the reference implementation of this ablation: configurations A (401) and B/C (200) show the probe can see the defect.
+
+**A route that answers 200 without a token is a fail, even if every other item passes.**
 
 ---
 

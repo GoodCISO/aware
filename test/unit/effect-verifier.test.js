@@ -370,6 +370,29 @@ test('the verifier version was bumped when its meaning changed', () => {
     'the verifier version must record the change in meaning');
 });
 
+test('the verifier version is never the AMBIGUOUS 1.0.0 label', () => {
+  // `1.0.0` is the one label that shipped under TWO different meanings.
+  // PR #38 changed what the type set holds - from the type names to
+  // digests of the discriminator values - but did NOT move the label,
+  // so a record written before that change and a record written after
+  // it both claimed `policyVersion: "1.0.0"` and carried digests that
+  // are NOT comparable. A verifier comparing them reports a change
+  // where there is none, and nothing in the record says why.
+  //
+  // The rule the module itself states is that a verifier which changes
+  // its meaning must change its version. This test is the DURABLE
+  // form of that rule: it does not pin the current version (which
+  // moves), it forbids the one label that has already been ambiguous.
+  // A future meaning change that reuses `1.0.0` turns this RED, which
+  // is the point - the failure mode this card was filed for is silent
+  // unless something forbids it.
+  //
+  // Unlike the literal assertion above, this survives the version
+  // moving to `2.0.0` (ADR-085 D2) without needing to be edited.
+  assert.notStrictEqual(verifier.VERIFIER_VERSION, '1.0.0',
+    '1.0.0 shipped under two different meanings and must never be reused');
+});
+
 // ---------------------------------------------------------------------------
 // The truncation must not decide what "unchanged" means
 //

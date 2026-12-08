@@ -52,6 +52,17 @@ const {
   createToolObservationProxy
 } = require('./tool-observation-proxy');
 
+// The RUNTIME owner of the proxy. The proxy above has no caller of its
+// own in `src/` (ADR-080 §3.1, ADR-084 §4.1) — the runtime is what
+// constructs it, once per process, and gives it a real tool catalogue, a
+// real shadow detector and a composed audit sink.
+const {
+  ToolObservationRuntime,
+  createToolObservationRuntime,
+  getToolObservationRuntime,
+  resetToolObservationRuntime
+} = require('./tool-observation-runtime');
+
 const {
   validateParameters,
   createSchemaBuilder,
@@ -107,6 +118,12 @@ module.exports = {
   // Tool Observation Proxy
   ToolObservationProxy,
   createToolObservationProxy,
+
+  // Tool Observation Runtime (the proxy's process-wide owner)
+  ToolObservationRuntime,
+  createToolObservationRuntime,
+  getToolObservationRuntime,
+  resetToolObservationRuntime,
 
   // Parameter Validation
   validateParameters,

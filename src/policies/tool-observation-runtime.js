@@ -324,7 +324,12 @@ class ToolObservationRuntime {
         agentId: agentContext.agentId,
         findings,
         observation: result && result.observation ? result.observation : null,
-        tool: result && result.tool ? result.tool : null
+        tool: result && result.tool ? result.tool : null,
+        // The chain record's id. Propagated so a caller can correlate the
+        // observation with the record it wrote — without it the caller
+        // cannot tell whether a record was written at all, because the
+        // write is fail-open.
+        dispatchDecisionId: result && result.dispatchDecisionId ? result.dispatchDecisionId : null
       };
     } catch (err) {
       // Fail-open. A broken observation must not break the call.

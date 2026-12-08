@@ -175,8 +175,7 @@ start = s.index("        GITLEAKS_REPORT=")
 # — which is the `    fi` at the end of the gitleaks section.
 tail_anchor = s.index("    # ── Content rules (mirrors the A1 CI lint jobs) ────────────────────", start)
 loop = """        PER_FILE_FAILED=0
-        while IFS= read -r f; do
-            [[ -z "$f" ]] && continue
+        while IFS= read -r -d '' f; do
             TMP_F="$TMP_DIR/$f"
             [[ -f "$TMP_F" ]] || continue
             if ! gitleaks detect --no-git \\
@@ -188,7 +187,7 @@ loop = """        PER_FILE_FAILED=0
                 echo "  See .gitleaks.toml for the rule that fired."
                 PER_FILE_FAILED=1
             fi
-        done <<< "$CHANGED_FILES"
+        done <"$SCAN_FILE"
         if [[ $PER_FILE_FAILED -eq 1 ]]; then
             FAILED=1
         fi

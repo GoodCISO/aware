@@ -477,19 +477,50 @@ function digestValue(value) {
  *
  * `types_total` is in the pre-image as well. It is REDUNDANT with the
  * full set - the count of distinct types is determined by the set - and
- * the mutation test says so: removing it from the pre-image changes no
- * digest and fails no test. It is kept anyway, for two reasons that are
- * about the record rather than about collision-resistance.
+ * removing it from the pre-image does not change the digest's ability to
+ * tell two states apart, so no collision-covering test fails. (The
+ * repo's mutation harness, `scripts/mutation/mutate-t_ce074410.js`,
+ * does NOT contain that mutation - M8 covers the digest being computed
+ * over the projection, not the count being dropped - so this claim is
+ * discharged by the unit test named below, not by the harness.)
+ *
+ * "Two states with different SAMPLED type sets still cannot collide":
+ * the type set is collected over the first `MAX_ITEMS` (512) items, so
+ * this is a claim about the SAMPLE, not about the whole state. Two
+ * states that differ only beyond item 512 have the same sampled set and
+ * therefore the same digest. That blindness is pre-existing and belongs
+ * to `t_ddae3fc0` (fingerprint v2 deletes `MAX_ITEMS`); the count plays
+ * no part in it.
+ *
+ * What removing `types_total` DOES change is the digest's VALUE.
+ * Removing it re-hashes every state, so a digest written by this
+ * version is not reproducible by a version without it - which makes the
+ * field a VERSION BOUNDARY, not a cosmetic extra. The two claims are
+ * different, and "no test fails" was once read as "the digest is
+ * unchanged". It is not: the digest value changes on every state.
+ *
+ * The digest VALUE claim is covered by a test -
+ * `removing types_total from the pre-image changes the digest VALUE`
+ * in `test/unit/effect-verifier.test.js` - which reconstructs the
+ * pre-image and checks it against the module's OWN digest, so it goes
+ * red if the pre-image stops carrying the count. The discriminating
+ * claim is covered by the pre-existing test `the digest is computed
+ * over the FULL type set, not just types_total`, which goes red if the
+ * digest is computed over the projection.
+ *
+ * It is kept anyway, for two reasons that are about the record rather
+ * than about collision-resistance.
  *
  * First, it is the field a reader checks by eye. A pre-image that
  * carries `types_total` says what it is over without arithmetic.
  *
- * Second, and more importantly, it is the field the RECORD's meaning
- * rests on: `types_truncated` is derived from it, and the record's
- * claim "this type set was bounded" is only meaningful if the count
- * that bounds it is part of what is hashed. A future reader comparing
- * a `types_total` in one record against a digest computed from another
- * is comparing like with like because the count is in the pre-image.
+ * Second, it puts the count in the same pre-image as the set it
+ * describes, so anyone recomputing a digest by hand does not have to
+ * count the set themselves. The RECORD already carries the count and
+ * the truncation flag per side, so the count's visibility to a reader
+ * never depended on the pre-image - the pre-image's copy is a
+ * convenience for recomputation, and the version boundary above is why
+ * it cannot simply be dropped.
  *
  * The load-bearing field is the full set. `types_total` on its own
  * would NOT have fixed the defect: a mutation that keeps `types_total`

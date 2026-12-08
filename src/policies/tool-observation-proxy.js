@@ -57,6 +57,72 @@ const EventEmitter = require('events');
  * does NOT block the model call; the caller retains its own enforcement
  * path.
  */
+/**
+ * Classify an executor's RESULT as succeeded, failed, or unknown.
+ *
+ * A tool call can fail in several shapes, and this repo defines more
+ * than one of them. The classifier knows the repo's own conventions:
+ *
+ *   { success: false, ... }                    - the generic shape
+ *   { ok: false, ... }                         - the coordinator's
+ *                                                 convention
+ *   { error: ... } with no success/ok          - this proxy's own
+ *                                                 defaultExecutor, and
+ *                                                 any other error result
+ *   { status: 'error', ... }                   - a gateway shape
+ *
+ * Anything else is UNKNOWN. Unknown is not success: the chain's
+ * `outcome.success` is read by the CEF and CSV exports as a fact about
+ * the call, so an unrecognised shape must not be reported as one.
+ *
+ * The error text is reduced to a short string because the raw error
+ * object may be structured, and it travels into an audit record.
+ */
+function classifyCallOutcome(rawResult) {
+  if (rawResult === undefined || rawResult === null) {
+    return { outcome: 'unknown', error: 'the executor returned no result' };
+  }
+  if (typeof rawResult !== 'object') {
+    // A bare string or number is not a shape this repo defines.
+    return { outcome: 'unknown', error: null };
+  }
+
+  const failed = rawResult.success === false
+    || rawResult.ok === false
+    || rawResult.status === 'error'
+    || (rawResult.error !== undefined
+        && rawResult.error !== null
+        && rawResult.success === undefined
+        && rawResult.ok === undefined);
+
+  if (!failed) {
+    if (rawResult.success === true || rawResult.ok === true) {
+      return { outcome: 'succeeded', error: null };
+    }
+    // No failure marker and no success marker: the shape is not one
+    // this repo defines. UNKNOWN, not success.
+    return { outcome: 'unknown', error: null };
+  }
+
+  const raw = rawResult.error;
+  let message = 'the call reported failure';
+  if (typeof raw === 'string' && raw.length > 0) {
+    message = raw;
+  } else if (raw && typeof raw === 'object') {
+    // The coordinator's envelope: { type, message }.
+    if (typeof raw.message === 'string' && raw.message.length > 0) {
+      message = raw.message;
+    } else if (typeof raw.type === 'string' && raw.type.length > 0) {
+      message = raw.type;
+    }
+  } else if (typeof rawResult.statusCode === 'number') {
+    message = `the call failed with status ${rawResult.statusCode}`;
+  }
+
+  // Bounded: this travels into an audit record.
+  return { outcome: 'failed', error: message.slice(0, 200) };
+}
+
 class ToolObservationProxy extends EventEmitter {
   /**
    * @param {Object} config - Configuration
@@ -126,6 +192,11 @@ class ToolObservationProxy extends EventEmitter {
     // exercise the proxy with synthetic strings that intentionally match
     // the patterns can opt out via config.enableCredentialClassification = false.
     this.enableCredentialClassification = config.enableCredentialClassification !== false;
+    // Effect verification (ADR-084). ON by default: it is diagnostic and
+    // fail-open, so it cannot break a call, and its evidence is only
+    // useful if it is being collected. It reads state the caller
+    // supplies; without an observer it does nothing.
+    this.enableEffectVerification = config.enableEffectVerification !== false;
 
     // ADR-048 AST06 toggle — default OFF until the test suite proves
     // the call path is safe. Gates emission of `sandbox_policy_decision`
@@ -454,10 +525,184 @@ class ToolObservationProxy extends EventEmitter {
 
     // 5. Forward to actual executor
     try {
+      // 5z-a. Effect verification (ADR-084, Proposed): capture the BEFORE
+      //         state, before the executor runs.
+      //
+      //         Only the caller knows what state to observe - it supplies
+      //         `observeState` on the agent context. Without an observer
+      //         there is nothing to compare, and the verifier reports
+      //         NOT_APPLICABLE rather than guessing.
+      //
+      //         The pattern is the four-part one from neka-nat/freecad-mcp
+      //         issue #142: fingerprint before, re-check after, report the
+      //         difference, and NEVER fail the call on the check alone.
+      //
+      //         This is NOT target-side enforcement and NOT independent
+      //         execution verification. Both remain ROADMAP in the
+      //         capability register (1.7.3, 1.7.4). It reads state the
+      //         caller already has access to and it blocks nothing.
+      let beforeState;
+      if (this.enableEffectVerification !== false
+          && typeof agentContext.observeState === 'function') {
+        try {
+          beforeState = await agentContext.observeState();
+        } catch (err) {
+          // Fail-open: an observer that throws means no comparison, not
+          // a failed call.
+          // eslint-disable-next-line no-console
+          console.warn(`[tool-observation-proxy] before-state capture failed: ${err.message}`);
+          beforeState = undefined;
+        }
+      }
+
       const rawResult = await this.executor(toolId, parameters, {
         ...agentContext,
         tool
       });
+
+      // 5z-b. Capture the AFTER state and compare.
+      let effectVerification = null;
+
+      // The CALL's own outcome, read from the executor's result.
+      //
+      // The executor reports failure by RETURNING a result, not by
+      // throwing, and this repo defines several failure shapes:
+      //
+      //   { success: false, error }                     - the generic shape
+      //   { error: 'NO_EXECUTOR_CONFIGURED', toolId }   - this proxy's own
+      //                                                    defaultExecutor:
+      //                                                    the tool did not
+      //                                                    run AT ALL
+      //   { ok: false, error: {type, message} }         - the coordinator's
+      //                                                    own convention
+      //   { status: 'error', statusCode: 502 }          - a gateway shape
+      //
+      // An unrecognised shape is UNKNOWN, not success. "true" was a
+      // claim the code could not support, and the CEF and CSV exports
+      // read outcome.success as a fact about the call.
+      const callOutcome = classifyCallOutcome(rawResult);
+      const callSucceeded = callOutcome.outcome === 'succeeded';
+      const callError = callOutcome.error;
+
+      if (this.enableEffectVerification !== false && beforeState !== undefined) {
+        try {
+          const { verifyEffect } = require('./effect-verifier');
+          const afterState = typeof agentContext.observeState === 'function'
+            ? await agentContext.observeState()
+            : undefined;
+          if (afterState !== undefined) {
+            effectVerification = verifyEffect({
+              before: beforeState,
+              after: afterState,
+              expected: agentContext.expectedEffect,
+              toolId,
+              agentId: agentContext.agentId
+            });
+            if (this.auditLogger && typeof this.auditLogger.logDecision === 'function') {
+              const crypto = require('crypto');
+              const record = {
+                decisionId: 'eff-' + crypto.randomUUID(),
+                parentDecisionId: null,
+                timestamp: new Date().toISOString(),
+                actor: {
+                  agentId: agentContext.agentId,
+                  role: agentContext.role
+                },
+                action: {
+                  type: 'effect_verification',
+                  toolId,
+                  target: effectVerification.outcome,
+                  // The DIFFERENCE, not just the verdict. Part 3 of the
+                  // ADR-084 pattern is "report the difference - not 'did
+                  // it change' but 'what changed, and in which
+                  // direction'", and a forensic reader of the chain
+                  // cannot learn WHAT from a four-value enum.
+                  //
+                  // The credential-classifier record above already
+                  // carries its own finding into the chain; this carries
+                  // the verifier's. The delta is structural - counts,
+                  // magnitudes, type names - so it does not weaken the
+                  // "no content in the audit trail" property.
+                  //
+                  // `types_total` and `types_truncated` answer the
+                  // question the delta cannot: whether the type sets
+                  // this difference was computed over were BOUNDED. A
+                  // reader who sees `types_truncated: true` knows the
+                  // recorded type set is a 64-name projection and that
+                  // a difference outside it is not visible in the
+                  // delta - which is the difference between "the type
+                  // set changed" and "the type set is bounded".
+                  //
+                  // Both sides are carried, under the same `before` /
+                  // `after` names `verifyEffect` uses, because the
+                  // delta is a comparison: a bound on ONE side is
+                  // enough to change what the delta can mean, and a
+                  // reader cannot infer which side was truncated from
+                  // a single flag.
+                  //
+                  // The DELTA's own counts and truncation flags are
+                  // carried inside `delta` itself (they are the
+                  // delta's fields), so a reader who sees three named
+                  // types can tell from the same object whether those
+                  // three are the whole difference or the 64 smallest
+                  // of a larger one. A bounded name list that does
+                  // not say it is bounded is a claim the reader cannot
+                  // check.
+                  parameters: {
+                    delta: effectVerification.delta,
+                    direction: effectVerification.direction,
+                    types_total: {
+                      before: effectVerification.before
+                        ? effectVerification.before.types_total : null,
+                      after: effectVerification.after
+                        ? effectVerification.after.types_total : null
+                    },
+                    types_truncated: {
+                      before: effectVerification.before
+                        ? effectVerification.before.types_truncated : null,
+                      after: effectVerification.after
+                        ? effectVerification.after.types_truncated : null
+                    }
+                  },
+                  reason: 'effect-verifier'
+                },
+                context: {
+                  pheromoneScores: {},
+                  heuristicWeights: {},
+                  policyId: 'effect-verifier',
+                  policyVersion: effectVerification.verifier_version
+                },
+                outcome: {
+                  // The CALL's success, not a constant. A tool that
+                  // reports failure without throwing - the normal case -
+                  // would otherwise export as `Info` in the CEF and CSV
+                  // exports, which read outcome.success as a fact about
+                  // the call.
+                  //
+                  // The verifier's own finding is the DIFFERENCE, carried
+                  // in action.parameters. This field is the call.
+                  //
+                  // `success` is a BOOLEAN and cannot express three
+                  // states, so the three-state answer is carried
+                  // alongside it: an executor result in a shape this
+                  // repo does not define is `unknown`, and the boolean
+                  // must not assert success for it.
+                  success: callSucceeded,
+                  outcome: callOutcome.outcome,
+                  latencyMs: 0,
+                  errorMessage: callError
+                }
+              };
+              await this.auditLogger.logDecision(record);
+            }
+          }
+        } catch (err) {
+          // Fail-open, same posture as the hooks above. A verifier that
+          // throws must not break the call it was observing.
+          // eslint-disable-next-line no-console
+          console.warn(`[tool-observation-proxy] effect verification failed: ${err.message}`);
+        }
+      }
 
       // 5a. APTS-MR-019 credential classifier. Scan the tool-output
       //      payload for credential patterns BEFORE the payload is

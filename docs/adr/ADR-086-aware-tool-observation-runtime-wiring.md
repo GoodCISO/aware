@@ -256,7 +256,7 @@ The census script itself exits **0** on the current tree, and exits **2** when a
 |---|---|
 | The observation is read as a gate | `observeToolCall` returns `allowed: true` unconditionally and the wiring does not read the verdict; the contract is stated in ADR-040's terms and asserted by test 6 above |
 | The audit write fails in the container | The default log dir now derives from `AUDIT_DIR` (the writable shared volume), and the old hard-coded `/aware/logs/audit` is gone |
-| A constructed-but-unused proxy | The census asserts a **live call site**, and test 3 asserts exactly one observation per announcement — a proxy that is constructed but not called fails both |
+| A constructed-but-unused proxy | Test 3 asserts **exactly one observation per announcement**, so a proxy that is constructed but not called fails the suite. **The census does NOT catch this** — see §12 |
 | The census itself is vacuous | Synthetic fixtures per rule, plus the MCP-adapter non-vacuity control |
 | The name mapping hides an unknown tool | The mapping resolves an unmapped name to **itself**; it never invents a catalogue entry |
 
@@ -345,9 +345,79 @@ A census that proves *reachability* must not be read as proof of
 *effectiveness*. This record makes that distinction explicit so the next
 reader does not over-read the census.
 
+§11 records the sharp form of that limit: the census does not even
+distinguish "constructed" from "called".
+
 ---
 
-## 11. Provenance
+## 11. The census does NOT prove the proxy is CALLED — a measured limit
+
+The §8.3 risk table originally claimed that a proxy "constructed but not
+called" fails **both** the census and the observation test. The census half
+of that claim is **false**, and it was false in this change's own tree.
+
+**Measured.** The census's evidence loop uses OR-semantics over a
+capability's `symbols`. `tool-observation-proxy` names two:
+`createToolObservationProxy` (the CONSTRUCTION) and `observeToolCall` (the
+CALL). OR means either one suffices, so with the coordinator's call to
+`observeAnnouncedToolCall` replaced by a no-op — the proxy still
+constructed, the announcement still parsed, the observation simply never
+produced — the census **still reported the proxy as reachable**, with its
+"1 live call site(s)" line unchanged.
+
+**Why.** The census answers "is this symbol invoked from a module the
+deployment loads", and the construction IS invoked from a live module. It
+does not answer "is the capability's *producing* symbol invoked", and the
+manifest gives it no way to ask that question: `symbols` is a flat list
+with no notion of which entries are required.
+
+**Why it was not fixed here.** Two attempts were made and both are out of
+scope for this card:
+
+1. Add a `required_symbols` field to the manifest and give the census
+   AND-over-it semantics. Measured: with `required_symbols:
+   ["observeToolCall"]`, the census correctly reported the proxy as
+   unwired under the ablation — **but it also reported the proxy as
+   unwired on the CLEAN tree**. The census's cross-module liveness does
+   not reach `observeAnnouncedToolCall`: the module's live functions are
+   `getDecisionLogger` and `getRuntimeToolObserver`, and the coordinator's
+   call site is inside `handleCoordinate`, whose liveness the census does
+   not establish. Making the census follow that call is a change to the
+   census's own liveness model.
+
+2. Union the cross-module live-function calls into the evidence loop.
+   Measured: this did not change the outcome, because
+   `observeAnnouncedToolCall` is not in the cross-module live set at all —
+   the same liveness gap, one level up.
+
+**What this means for a reader.** The census is a guard against
+**"never constructed"**, which is the defect this card was filed for. It
+is **not** a guard against **"constructed but never called"**. The guard
+against the latter is the observation test — test 3, "an announced tool
+call produces a tool observation", which asserts exactly one observation
+per announcement and was measured to fail (3 failures) when the call was
+removed.
+
+The honest statement of the coverage is therefore:
+
+| defect | caught by |
+|---|---|
+| the proxy is never constructed | the census (and the startup test) |
+| the proxy is constructed but never CALLED | the observation test only — **not** the census |
+| the proxy is called but the observation is dropped | the observation test |
+| the factory drops the annotation toggles | `tool-observation-reachability-defects.test.js` |
+| the sink cannot write a chain record | `tool-observation-reachability-defects.test.js` |
+
+Closing the census's "constructed but never called" gap is a real follow-up
+and it belongs to whoever owns the census (`config/capability-reachability.json`
+names `architect` as the owner of every entry). It is **not** silently
+folded into this change: a census that reports a capability as unreachable
+when it is reachable is a false NEGATIVE, and shipping that as part of a
+"wiring" change would trade one wrong report for another.
+
+---
+
+## 12. Provenance
 
 The finding that started this was Critic's, reviewing PR #38. The measurement that the announcement reaches the coordinator and is dropped is in §2.1. The `intercepted_tool` field's absence from `src/` was verified across the whole tree, not sampled.
 

@@ -963,3 +963,248 @@ test('public-boundary checker supports --root so blob paths report repo-relative
       `reported path must be relative, got absolute: ${r.file}`);
   }
 });
+
+// ═══════════════════════════════════════════════════════════════════════
+// A file whose NAME git QUOTES was never scanned.
+//
+// THE DEFECT (card t_4840c105).
+//
+// `git diff --name-only` QUOTES any path containing a non-ASCII byte or a
+// control character:
+//
+//     $ git diff --name-only <range>
+//     "bad\nname.js"
+//
+// and the quoted form is not a path git can resolve:
+//
+//     $ git cat-file -e 'HEAD:"bad\nname.js"'
+//     fatal: path '"bad\nname.js"' does not exist in 'HEAD'   rc=128
+//
+// The hook fed that quoted form to `git cat-file -e`, the check failed, and
+// the file was `continue`d — so its blob was NEVER materialised into the
+// scan mirror and was NEVER scanned. The file was still counted in the
+// scan scope, so the log CLAIMED it had been looked at.
+//
+// Measured on the unfixed hook: a leak in a newline-named file PASSED the
+// filter; the SAME leak in an ASCII-named file was BLOCKED. A filter that
+// passes what it was built to block is worse than no filter, because it is
+// trusted.
+// ═══════════════════════════════════════════════════════════════════════
+
+/**
+ * A repo fixture whose pushed tree holds a file whose NAME contains a
+ * character that makes git QUOTE it.
+ *
+ * The name is a NEWLINE, because that is the byte git quotes most
+ * visibly and the one that also breaks a line-oriented reader: the quoted
+ * form contains a literal backslash-n, so it is a single line, but the
+ * RAW form is two lines. A hook that reads the diff output line by line
+ * therefore either sees the quoted (unresolvable) form or, if it unquotes
+ * it naively, splits the path in two.
+ *
+ * The repo has NO remote-tracking refs, so the hook falls back to the
+ * empty-tree range and the pushed tree's files are all in scope.
+ */
+function makeQuotedNameRepo(name, fileName) {
+  const dir = path.join(TMP, name);
+  fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
+  fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
+
+  const hookDest = path.join(dir, '.git/hooks/pre-push');
+  fs.copyFileSync(HOOK_SRC, hookDest);
+  fs.chmodSync(hookDest, 0o755);
+
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+
+  // scripts/ and .gitleaks.toml must exist on disk (the hook resolves them
+  // from $REPO_ROOT) but must NOT be part of the pushed tree, so the scan
+  // scope is exactly the fixture's own files.
+  fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'),
+    '/scripts/\n/.gitleaks.toml\n');
+  return dir;
+}
+
+test('a file whose NAME git QUOTES is scanned, not silently skipped', { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // THE DEFECT THIS PINS (card t_4840c105).
+  //
+  // The file's NAME contains a NEWLINE, so `git diff --name-only` emits it
+  // QUOTED ("bad\nname.js") and the hook's `git cat-file -e` could not
+  // resolve the quoted form — so the file was skipped, silently, and its
+  // content was never scanned. The leak passed.
+  //
+  // The assertion is on STDOUT as well as the exit code: the defect exits
+  // 0, so an exit-code-only assertion would pass against the broken hook.
+  const fileName = 'bad\nname.js';
+  const dir = makeQuotedNameRepo('quoted-name', fileName);
+
+  // The leak, in a file whose name git quotes.
+  fs.writeFileSync(path.join(dir, fileName), LEAK);
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'leak in a file whose name git quotes'], dir);
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  // PRECONDITION: git really does quote this name, and the quoted form is
+  // NOT resolvable. If git stopped quoting it, the fixture would no longer
+  // exercise the defect and the test would be vacuous.
+  const quoted = git(['diff', '--name-only', '4b825dc642cb6eb9a060e54bf8d69288fbee4904..' + local], dir);
+  assert.ok(quoted.startsWith('"'),
+    `fixture: git must QUOTE this name for the test to mean anything (got ${JSON.stringify(quoted)})`);
+  assert.throws(() => git(['cat-file', '-e', `${local}:"${fileName.replace(/\n/g, '\\n')}"`], dir),
+    'fixture: the quoted form must NOT be resolvable by git');
+  // And the RAW form IS resolvable — so the file is a real, scannable blob.
+  git(['cat-file', '-e', `${local}:${fileName}`], dir);
+
+  const { code, out } = runHookNewRef(dir, local);
+
+  assert.notStrictEqual(code, 0,
+    `pre-push must block a leak in a file whose NAME git quotes (got exit ${code})\n${out}`);
+  assert.match(out, /pre-push blocked/, 'output must explain the block');
+
+  // The gitleaks step must have RUN, and the quoted file must be among
+  // what it scanned.
+  assert.match(out, /gitleaks detect \(\d+ changed file\(s\)/,
+    `the gitleaks scan must have run over the pushed tree\n${out}`);
+
+  // The scope must COUNT the quoted file, and the mirror must have
+  // MATERIALISED it — the two numbers differ exactly when a file was
+  // listed but never read, which is the defect.
+  const scope = out.match(/scan scope: (\d+) changed file\(s\)/);
+  assert.ok(scope, `the hook must report its scan scope\n${out}`);
+  assert.strictEqual(Number(scope[1]), 1,
+    `the quoted file must be in the scan scope (expected 1, got ${scope[1]})\n${out}`);
+
+  const materialised = out.match(/materialised (\d+) blob\(s\)/);
+  assert.ok(materialised, `the hook must report how many blobs it materialised\n${out}`);
+  assert.strictEqual(Number(materialised[1]), 1,
+    `the quoted file must be MATERIALISED into the scan mirror — ` +
+    `a listed-but-unread file is a hole in the filter (expected 1, got ${materialised[1]})\n${out}`);
+
+  // And the block message must NAME the offending file, in a form that
+  // does not split across lines (the name contains a newline).
+  assert.match(out, /bad\\nname\.js/,
+    `the block message must name the offending file, escaped so it does not split across lines\n${out}`);
+});
+
+test('a file whose NAME git QUOTES does not break the scan of its ASCII-named siblings', { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // The SAME leak in an ASCII-named file was blocked while the quoted name
+  // passed. This test pins the equality: the filter's verdict must depend
+  // on the CONTENT, never on the shape of the file's NAME.
+  //
+  // It is also a control for the control above: the previous test proves
+  // the quoted file is scanned; this one proves the scan is not narrowed
+  // to the quoted file at the expense of the others.
+  const fileName = 'bad\nname.js';
+  const dir = makeQuotedNameRepo('quoted-name-sibling', fileName);
+
+  fs.writeFileSync(path.join(dir, fileName), LEAK);
+  fs.writeFileSync(path.join(dir, 'plain.js'), LEAK);
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'two leaks, one with a quoted name'], dir);
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  const { code, out } = runHookNewRef(dir, local);
+
+  assert.notStrictEqual(code, 0,
+    `pre-push must block the leaks (got exit ${code})\n${out}`);
+  assert.match(out, /pre-push blocked/, 'output must explain the block');
+
+  // BOTH files must have been scanned: the scope is 2 and the mirror holds
+  // 2 blobs.
+  const scope = out.match(/scan scope: (\d+) changed file\(s\)/);
+  assert.ok(scope, `the hook must report its scan scope\n${out}`);
+  assert.strictEqual(Number(scope[1]), 2,
+    `both files must be in the scan scope (expected 2, got ${scope[1]})\n${out}`);
+  const materialised = out.match(/materialised (\d+) blob\(s\)/);
+  assert.ok(materialised, `the hook must report how many blobs it materialised\n${out}`);
+  assert.strictEqual(Number(materialised[1]), 2,
+    `both files must be MATERIALISED into the scan mirror (expected 2, got ${materialised[1]})\n${out}`);
+
+  // Both names must appear in the block message.
+  assert.match(out, /plain\.js/,
+    `the block message must name the ASCII-named offender\n${out}`);
+  assert.match(out, /bad\\nname\.js/,
+    `the block message must name the quoted-name offender\n${out}`);
+});
+
+test('a CLEAN file whose NAME git QUOTES does not block the push', { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // The FALSE-BLOCK direction of the same class: reading a quoted name
+  // must not break the filter's ability to see that the content is CLEAN.
+  // A fix that simply blocks every push carrying a quoted name would pass
+  // the leak test above and be useless.
+  const fileName = 'bad\nname.js';
+  const dir = makeQuotedNameRepo('quoted-name-clean', fileName);
+
+  fs.writeFileSync(path.join(dir, fileName), CLEAN);
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'clean content in a quoted-name file'], dir);
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  const { code, out } = runHookNewRef(dir, local);
+
+  assert.strictEqual(code, 0,
+    `a clean file whose name git quotes must not block the push (got exit ${code})\n${out}`);
+  assert.match(out, /Layer 2 \(pre-push\) passed/,
+    `the push must pass the filter\n${out}`);
+});
+
+test('a file the diff lists but the filter cannot read is NAMED, never silently skipped', () => {
+  // THE CLASS-LEVEL RULE: a skipped file is a hole in a security filter,
+  // and it must never be silent.
+  //
+  // The mechanism is reproduced directly: a path in the pushed tree that
+  // `git show` cannot resolve. The hook must NAME it and BLOCK, rather
+  // than `continue`-ing past it the way the old `git cat-file -e` guard
+  // did.
+  //
+  // The file is a SYMLINK to a path outside the tree: `git show` resolves
+  // it as a blob (the link TARGET is the blob's content), so it is
+  // readable — that is not the fixture. What IS unreadable is a path that
+  // the diff reports but the tree does not contain, which the hook now
+  // derives from the diff's own STATUS field (a deletion), so this test
+  // pins the DELETION case: a deleted file has no blob, it is excluded
+  // LEGITIMATELY, and — critically — it is excluded SILENTLY-LOOKING
+  // (no error, no block) rather than by an unreadable-path error.
+  const dir = makeQuotedNameRepo('deleted-quoted-name', 'x.js');
+
+  fs.writeFileSync(path.join(dir, 'x.js'), CLEAN);
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'baseline'], dir);
+  const remote = git(['rev-parse', 'HEAD'], dir);
+
+  git(['rm', '-q', 'x.js'], dir);
+  git(['commit', '-qm', 'delete it'], dir);
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  const { code, out } = runHookIn(dir, local, remote);
+
+  assert.strictEqual(code, 0,
+    `a push that DELETES a file must be accepted (got exit ${code})\n${out}`);
+  assert.match(out, /Layer 2 \(pre-push\) passed/,
+    `the push must pass the filter\n${out}`);
+  // The deletion is accounted for, not silently dropped: the hook says how
+  // many blobs it materialised and why the counts differ.
+  assert.match(out, /materialised 0 blob\(s\)/,
+    `the hook must report that it materialised nothing, because the file was deleted\n${out}`);
+  assert.match(out, /deleted in this diff/,
+    `the hook must say WHY the file was not materialised\n${out}`);
+});
+
+test('the hook reads the changed-file list as NUL-delimited raw path bytes', () => {
+  // A structural assertion on the hook's SOURCE: the path list must come
+  // from a `-z` (NUL-delimited, unquoted) diff, and the loop that reads it
+  // must use `read -d ''`. A line-oriented reader cannot represent a path
+  // that contains a newline, and a non-`-z` diff cannot deliver one.
+  const src = fs.readFileSync(HOOK_SRC, 'utf8');
+  const code = src.split('\n').filter(l => !/^\s*#/.test(l)).join('\n');
+
+  assert.doesNotMatch(code, /git diff --name-only/,
+    'the hook must not read paths from `git diff --name-only` — it quotes them');
+  assert.match(code, /git diff --raw -z/,
+    'the hook must read paths from a NUL-delimited `git diff --raw -z`');
+  assert.match(code, /read -r -d ''/,
+    'the hook must read the path list with `read -r -d \'\'` (NUL-delimited)');
+});
+

@@ -43,7 +43,7 @@
 // rejecting `module.exports = {...}`. Use ESM `export` syntax so the
 // same source satisfies both load paths.
 
-export const CLASSIFIER_VERSION = '0.0.0-stub';
+const CLASSIFIER_VERSION = '0.0.0-stub';
 
 /**
  * Classify a tool-output payload for credential-bearing content.
@@ -51,7 +51,7 @@ export const CLASSIFIER_VERSION = '0.0.0-stub';
  * @param {*} _payload
  * @returns {{ classifications: Array<{ kind: string, span: [number, number] }>, version: string }}
  */
-export function classify(_payload) {
+function classify(_payload) {
   return { classifications: [], version: CLASSIFIER_VERSION };
 }
 
@@ -62,7 +62,7 @@ export function classify(_payload) {
  * @param {*} payload
  * @returns {*}
  */
-export function redact(payload) {
+function redact(payload) {
   return payload;
 }
 
@@ -73,6 +73,12 @@ export function redact(payload) {
  * @param {Object} _actor
  * @returns {Object|null}
  */
-export function buildDecisionRecord(_finding, _actor) {
+function buildDecisionRecord(_finding, _actor) {
   return null;
 }
+module.exports = {
+  CLASSIFIER_VERSION,
+  classify,
+  redact,
+  buildDecisionRecord
+};

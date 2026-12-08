@@ -189,12 +189,12 @@ The register's 1.7.8 entry is updated to describe exactly what now exists and ex
 >
 > **The observation is ADVISORY.** It records and annotates; it never denies and never changes the ACS engine's verdict. The gateway's `observeAndForward` — which denies an unregistered tool — is a separate path and is not what the runtime uses. The reason is ADR-040: the observer fails OPEN, and a second hidden gate would be a design change that needs its own ADR.
 >
-> **The effect verification still needs a caller-supplied `observeState`.** Without an observer there is nothing to compare, and the verification reports `NOT_APPLICABLE` rather than guessing — so the capability is exercised in production for the DISPATCH path (the record, the shadow detection, the credential classification, the annotations) but the BEFORE/AFTER comparison itself only produces evidence for a host that supplies an observer. The default-image API gateway has no tool executor of its own, so it has nothing to observe: AWARE observes the call, not the target's state.
+> **The effect verification still needs a caller-supplied `observeState`.** Without an observer there is nothing to compare, and the verification reports `NOT_APPLICABLE` rather than guessing — so the capability is exercised for the DISPATCH path (the record, the shadow detection, the credential classification, the annotations) but the BEFORE/AFTER comparison itself only produces evidence for a host that supplies an observer. Measured 2026-12-08: no caller in `src/` supplies `observeState`, so on every path today the comparison itself produces no evidence. The default-image API gateway has no tool executor of its own, so it has nothing to observe: AWARE observes the call, not the target's state.
 > **This is NOT target-side enforcement (1.7.3) and NOT independent execution verification (1.7.4).** Both remain ROADMAP. It reads state the caller already has access to; it does not ask the target to attest and does not confirm anything with a third party.
 
 ### 4.1 The proxy's runtime caller (RESOLVED 2026-12-08)
 
-> **Status: RESOLVED.** The proxy now has a runtime caller. The text below is kept because it records HOW the gap was closed and WHY the gap existed — a reader who wants to know whether the capability is exercised must be able to check the wiring rather than take this ADR's word for it.
+> **Status: RESOLVED for the tree; NOT YET SERVED BY THE DEPLOYED STACK.** The proxy now has a runtime caller. The text below is kept because it records HOW the gap was closed and WHY the gap existed — a reader who wants to know whether the capability is exercised must be able to check the wiring rather than take this ADR's word for it. **Read §4.2.1 before claiming the capability is "exercised in production": the deployed gateway + coordinator stack does not mount the ACS route, so as deployed the observation is not reachable.**
 
 The effect verification was implemented, tested and wired into the observation proxy — and the observation proxy was not instantiated anywhere in the deployed path. ADR-080 recorded the same for the annotation hooks.
 
@@ -214,7 +214,7 @@ The default image's entry point does reach the module: `src/api/index.js` requir
 
 (The npm package's own `main`, `src/index.js`, also reaches the module — it requires `src/api/index.js` — but it is a library entry point, not an image command.)
 
-**Loading the module is not instantiating it.** *(SUPERSEDED 2026-12-08 — see §4.2. The paragraph below records the state as of this ADR's writing; the proxy now HAS a runtime caller, and the capability IS exercised in production. The reasoning is kept because it is what the gap was, and how it was found.)* The default image loads `tool-observation-proxy.js` into the module cache, but nothing in `src/` ever constructs the proxy: the only construction sites in the tree are the factory `createToolObservationProxy` (`src/policies/tool-observation-proxy.js:1401`), which has no caller in `src/`, and the `new ToolObservationProxy(...)` calls in `test/`. So the conclusion is unchanged — the capability is implemented and **NOT YET EXERCISED IN PRODUCTION** — but the reason is precisely "never instantiated", not "never reached".
+**Loading the module is not instantiating it.** *(SUPERSEDED 2026-12-08 — see §4.2. The paragraph below records the state as of this ADR's writing; the proxy now HAS a runtime caller in the default image, and the capability is exercised there. It is NOT yet exercised by the DEPLOYED gateway + coordinator stack, which does not mount the ACS route — see §4.2.1. The reasoning is kept because it is what the gap was, and how it was found.)* The default image loads `tool-observation-proxy.js` into the module cache, but nothing in `src/` ever constructs the proxy: the only construction sites in the tree are the factory `createToolObservationProxy` (`src/policies/tool-observation-proxy.js:1401`), which has no caller in `src/`, and the `new ToolObservationProxy(...)` calls in `test/`. So the conclusion is unchanged — the capability is implemented and **NOT YET EXERCISED IN PRODUCTION** — but the reason is precisely "never instantiated", not "never reached".
 
 This is pre-existing and it is **not** a reason to withdraw the capability: the code is correct, the tests exercise it directly, and the proxy is the designated observation point for exactly this kind of evidence. But it **is** a reason the register must not say the gateway is doing it. Hence the second paragraph above.
 
@@ -252,6 +252,28 @@ So the advisory path is separate, and it:
 | `Dockerfile` (default) | `npm start` → `node src/api/index.js` | `src/api/index.js` | **yes** — the ACS router is mounted at `/api/acs` (`src/api/index.js:335`), and the route requires the runtime directly |
 | `Dockerfile.gateway` | `node src/gateway/server.js` | `src/gateway/server.js` | **no** — it is a byte-for-byte passthrough proxy to the coordinator and mounts no policy router |
 | `Dockerfile.coordinator` | `node src/coordinator/http-server.js` | `src/coordinator/http-server.js` | **not yet** — it serves `/coordinate`, which is a REASONING call, not a tool dispatch. The coordinator has no tool-executor surface, so there is no tool call to observe there. It does already write `coordinate` records to the chain. |
+
+### 4.2.1 The DEPLOYED stack does not mount the ACS route (measured 2026-12-08)
+
+§4.1 says the proxy "has a runtime caller". That is true of the tree. It is **not yet true of the deployed stack**, and the difference matters because the capability register and the public site copy are both claims about what AWARE does in production.
+
+Measured, not inferred:
+
+- The operator bring-up (`scripts/aware-up`) runs `docker compose -f docker-compose.coordinator.yml -p aware-2 up -d`, which builds **`Dockerfile.gateway`** and **`Dockerfile.coordinator`**. The running containers agree: `aware-2-gateway` runs `node src/gateway/server.js`; `aware-2-coordinator` runs `node src/coordinator/http-server.js`.
+- **The gateway does not mount the ACS router.** `Dockerfile.gateway` COPYs `src/api` into the image, but `src/gateway/server.js` never mounts it — it mounts only the audit and compliance routers and proxies everything else to the coordinator. On the live container, `src/api/routes/acs.js` is **absent** from the image.
+- **The coordinator does not have `src/api` at all.** `Dockerfile.coordinator` does not COPY it; on the live container, `src/api` does not exist.
+- Measured on the running stack: `POST http://127.0.0.1:18080/api/acs/evaluate` → **401** (the gateway proxies the unknown path to the coordinator, which rejects it) and `POST http://127.0.0.1:8080/api/acs/evaluate` → **404**.
+
+So the ACS intervention point — the only surface that observes a tool call — is **not reachable in the deployed stack today**. The `Dockerfile` default image *does* mount it (`src/api/index.js:335`) and the route works there (verified end-to-end against a live express server on the real route: `observed: true`, and a `tool_dispatch` record written to the chain).
+
+**The honest status is therefore: wired and exercised in the default image; the deployed gateway + coordinator stack does not serve the route yet.** The register and the site copy must say THAT, not "exercised in production" and not "no runtime caller" — both of those are now wrong in opposite directions.
+
+**What closing this gap needs.** One of:
+
+1. The gateway mounts the ACS router (`src/api/routes/acs.js`) and forwards `/api/acs/*` to it, so the deployed gateway observes the tool calls it proxies. This is the smallest change that makes the deployed stack exercise the capability, but it changes the gateway from a passthrough into a policy-aware surface — a design change that wants its own ADR.
+2. The coordinator gains a tool-dispatch surface and observes it. Larger, and the coordinator has no tool-executor surface today.
+
+Neither is in scope for the wiring card; both are follow-up work. Until one lands, the capability register must describe 1.7.8 as **wired but not yet served by the deployed stack**.
 
 **The finding the card asked for.** The card says: *"If there is NO runtime tool-dispatch path at all, that is the finding — report it, because then the right fix is to BUILD the dispatch path, not to wire a proxy into nothing."* Measured: **AWARE has no tool EXECUTOR.** The `ToolCatalog` describes tools (`http_request:GET`, `file:read`, `exec:bash`, …) and the policy engine evaluates calls to them, but nothing in `src/` executes one — there is no `executeTool`, no tool registry dispatch, and no route that takes a tool call and performs it. The gateway is a passthrough proxy and the coordinator is a reasoning service.
 

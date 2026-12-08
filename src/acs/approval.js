@@ -15,7 +15,7 @@
 // block) to an approval path and MUST NOT carry out the action until that
 // path resolves.
 //
-// AGENT-HOOKS-0.1 section 9 (vendored as docs/acs/schemas/approval.schema.json)
+// AGENT-HOOKS-0.1 section 9 (vendored as src/acs/schemas/approval.schema.json)
 // adds the ECHO RULE: "MUST equal the request's context_identity byte for
 // byte (echo rule, section 9); null echoes as null." A resolution that does
 // not echo the identity is rejected.

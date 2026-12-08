@@ -237,7 +237,7 @@ behaviour", the adapter is **additive**:
 | --- | --- | --- |
 | `src/acs/index.js` | public entry; exports the adapter surface | yes |
 | `src/acs/version.js` | the pinned version constants | yes |
-| `src/acs/schemas.js` | loads vendored schemas from `docs/acs/schemas/` | yes |
+| `src/acs/schemas.js` | loads vendored schemas from `src/acs/schemas/` | yes |
 | `src/acs/validator.js` | minimal JSON Schema validator (no `ajv`) | yes |
 | `src/acs/decision-engine.js` | ACS verdict engine | yes |
 | `src/acs/normalize.js` | AWARE decision → ACS verdict | yes |

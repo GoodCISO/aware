@@ -4,7 +4,7 @@
 // WHAT A MANIFEST IS
 // ------------------
 // An ACS manifest declares the policy for a set of intervention points.
-// The pinned manifest schema (docs/acs/schemas/manifest.schema.json) has
+// The pinned manifest schema (src/acs/schemas/manifest.schema.json) has
 // eight root members:
 //
 //   agent_control_specification_version   required

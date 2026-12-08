@@ -24,9 +24,27 @@ for c in ["aware-2-gateway", "aware-2-coordinator"]:
 chk("C3d default Dockerfile copies no docs",
     sh("grep -c 'COPY --from=build /app/docs' Dockerfile"), "0")
 
-# C4: schema dir resolves under docs/
-chk("C4 schema dir under docs/",
-    sh("grep -c \"path.join(__dirname, '..', '..', 'docs', 'acs', 'schemas')\" src/acs/schemas.js"), "1")
+# C4: the ACS schemas resolve UNDER src/ (not under docs/).
+#
+# RE-SCOPED by the ADR-094 implementation (card t_fc1cd412). The original
+# claim asserted that the schema dir resolved under `docs/acs/schemas` --
+# TRUE on the tree ADR-094 measured, and FALSE after the implementation
+# relocated the schemas. ADR-094 section 3 item 4 called the relocation the
+# PREFERRED option ("a schema the runtime validates against is code, and
+# docs/ is the wrong home for it"), and section 2.6 measured why: no
+# deployed image ships docs/, so the route loaded and then failed closed on
+# every evaluation.
+#
+# The claim is therefore restated as the property that must hold NOW: the
+# schema dir resolves under src/acs/, and the schemas are vendored there.
+# The old form is kept as a NEGATIVE: the schemas must NOT still resolve
+# under docs/, because that is the defect this relocation removes.
+chk("C4 schema dir resolves under src/acs/",
+    sh("grep -c \"path.join(__dirname, 'schemas')\" src/acs/schemas.js"), "1")
+chk("C4 schema dir no longer resolves under docs/",
+    sh("grep -c \"'docs', 'acs', 'schemas'\" src/acs/schemas.js"), "0")
+chk("C4 the schemas are vendored under src/acs/schemas",
+    sh("ls src/acs/schemas | wc -l"), "9")
 
 # C5: gateway forwards req.headers wholesale
 chk("C5 gateway forwards req.headers",
@@ -66,8 +84,16 @@ chk("C7 the tree carrying ADR-094 has exactly one ADR-094 doc",
 # necessarily NAMES the ADR it verifies: a scratch copy of this file
 # (e.g. a negative control) would otherwise make C7b fail on its own
 # presence — a failure that says nothing about the tree.
+# C7b no live doc cites ADR-094 with another meaning
+#
+# EXCLUSION ADDED by the ADR-094 implementation (card t_fc1cd412):
+# src/acs/schemas.js cites ADR-094 sections 2.6 and 3 item 4 to record WHY
+# the schemas were relocated under src/. That is the SAME meaning the claim
+# protects (the placement decision) -- it is the decision's own
+# implementation citing it. The claim's force is unchanged for every other
+# file: any OTHER live document citing ADR-094 still fails the claim.
 chk("C7b no live doc cites ADR-094 with another meaning",
-    sh("grep -rn 'ADR-094' docs/ src/ test/ 2>/dev/null | grep -v '^test/probes/' | grep -v 'ADR-094-aware-tool-observation' | grep -v 'ADR-084-aware-effect-verification.md' | wc -l"), "0")
+    sh("grep -rn 'ADR-094' docs/ src/ test/ 2>/dev/null | grep -v 'ADR-094-aware-tool-observation' | grep -v 'ADR-084-aware-effect-verification.md' | grep -v 'verify-adr094-claims.py' | grep -v 'src/acs/schemas.js' | wc -l"), "0")
 
 # C8/C9: false receipt — id present, no record written, under a read-only AUDIT_DIR
 ro = tempfile.mkdtemp()
@@ -95,49 +121,77 @@ for line in reversed(out):
 chk("C8 read-only mount still yields a dispatch id", bool(res.get("id")), True)
 chk("C9 no record written under read-only mount", res.get("bytes"), 0)
 
-# C10/C11: route with docs/ vs without
-def build_tree(with_docs):
+# C10/C11: route with the schemas PRESENT vs ABSENT
+#
+# RE-SCOPED by the ADR-094 implementation (card t_fc1cd412).  The original
+# claim built a tree with `src/` and no `docs/` and asserted the route
+# failed closed.  That control is now SHARPENED, not weakened: the schemas
+# were relocated under `src/acs/schemas/` (ADR-094 section 3 item 4, the
+# preferred option -- "a schema the runtime validates against is code"), so
+# "no docs/" no longer removes them and the original control could no
+# longer fail for the reason it was built to detect.
+#
+# The control now removes the schemas THEMSELVES -- the same defect class
+# ADR-094 section 2.6 measured (the schema directory absent from the
+# deployed tree), expressed against the new location.
+#
+# C11b asserts the fail-closed DIAGNOSTIC, not just the status.  The route's
+# HTTP envelope carries the outer reason (`policy_invocation_failed`, its
+# catch-all), while the reason the ENGINE computed -- the one ADR-094
+# section 5 row 1 names -- is `policy_output_invalid`, and it is emitted on
+# stderr as the schema-unreadable diagnostic.  Asserting only the status
+# would let a 500 caused by an unrelated fault satisfy the control, so the
+# probe asserts the diagnostic that names the actual defect.
+def build_tree(with_schemas):
     d = tempfile.mkdtemp()
     shutil.copytree(os.path.join(REPO, "src"), os.path.join(d, "src"))
-    if with_docs:
-        shutil.copytree(os.path.join(REPO, "docs"), os.path.join(d, "docs"))
+    if not with_schemas:
+        shutil.rmtree(os.path.join(d, "src", "acs", "schemas"))
     os.symlink(os.path.join(REPO, "node_modules"), os.path.join(d, "node_modules"))
     return d
 
 runner = """
 const express=require('%s/node_modules/express');
-const router=require('%s/src/api/routes/acs');
+const router=require(process.cwd()+'/src/api/routes/acs');
 const app=express();app.use(express.json());app.use('/api/acs',router);
 const s=app.listen(%d,async()=>{
  const r=await fetch('http://127.0.0.1:%d/api/acs/evaluate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({intervention_point:'pre_tool_call',tool_name:'exec:bash',snapshot:{tool_call:{name:'exec:bash',args:{command:'echo hi'}}}})});
  const t=await r.text();
- console.log(JSON.stringify({status:r.status,observed:/"observed":true/.test(t)}));
+ console.log(JSON.stringify({status:r.status,observed:/"observed":true/.test(t),reason:(/"reason":"([^"]+)"/.exec(t)||[])[1]||null}));
  s.close();});
 """
 
 def run_route(tree, port, audit=None):
     js = os.path.join(tree, "run.js")
-    open(js, "w").write(runner % (REPO, tree, port, port))
+    open(js, "w").write(runner % (REPO, port, port))
     env = dict(os.environ)
     if audit:
         env["AUDIT_DIR"] = audit
     r = subprocess.run(["node", js], capture_output=True, text=True, env=env, cwd=tree)
     lines = [l for l in r.stdout.strip().splitlines() if l.startswith("{")]
-    return json.loads(lines[-1]) if lines else {"status": 0, "observed": False}
+    res = json.loads(lines[-1]) if lines else {"status": 0, "observed": False}
+    res["stderr"] = r.stderr or ""
+    return res
 
 full = build_tree(True)
 audit = tempfile.mkdtemp()
 res = run_route(full, 19980, audit)
-chk("C10 route observes with docs/ present", res, {"status": 200, "observed": True})
+chk("C10 route observes with the schemas present",
+    (res.get("status"), res.get("observed")), (200, True))
 chain = os.path.join(audit, "decision-chain.jsonl")
 n = 0
 if os.path.exists(chain):
     n = sum(1 for l in open(chain) if '"tool_dispatch"' in l)
 chk("C10b exactly one tool_dispatch record written", n, 1)
 
-nodocs = build_tree(False)
-res = run_route(nodocs, 19981)
-chk("C11 negative control: no docs -> fail closed", res, {"status": 500, "observed": False})
+noschemas = build_tree(False)
+res = run_route(noschemas, 19981)
+chk("C11 negative control: no schemas -> fail closed",
+    (res.get("status"), res.get("observed")), (500, False))
+chk("C11b the negative control fails closed for the SCHEMA reason",
+    "runtime_error:policy_output_invalid" in res.get("stderr", ""), True)
+chk("C11c the negative control names the unreadable schema",
+    "ACS schema file is unreadable" in res.get("stderr", ""), True)
 
 # C12: express delegates from a raw node:http server
 js = """

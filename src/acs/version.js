@@ -2,7 +2,7 @@
 // Pinned upstream versions for the ACS adapter.
 //
 // EVERY ACS-specific constant lives here or is derived from here. A spec
-// bump must touch this file, the vendored schemas under docs/acs/schemas/,
+// bump must touch this file, the vendored schemas under src/acs/schemas/,
 // and the hash table in test/unit/acs/schema-drift.test.js. Nothing else.
 //
 // See docs/acs/VERSION for the human-readable pin and docs/acs/DESIGN.md

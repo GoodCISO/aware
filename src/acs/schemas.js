@@ -1,10 +1,44 @@
 // src/acs/schemas.js
 // Loads the vendored ACS JSON Schema documents.
 //
-// The schemas are vendored under docs/acs/schemas/ so the adapter validates
+// The schemas are vendored under src/acs/schemas/ so the adapter validates
 // against the PINNED spec, not against whatever is on the network. Their
 // provenance and licences are in docs/acs/VENDORED.md, and their SHA-256
 // hashes are asserted by test/unit/acs/schema-drift.test.js.
+//
+// WHY THEY LIVE UNDER src/ AND NOT docs/ (ADR-094 §2.6, §3 item 4)
+// -------------------------------------------------------------------
+// These files are RUNTIME DATA: the decision engine validates the policy
+// input against them on every evaluation, and `readSchemaFile` throws when
+// one is unreadable — which makes the whole surface fail closed with
+// `runtime_error:policy_output_invalid`. They were vendored under
+// `src/acs/schemas/`, and every deployed image treats `docs/` as
+// non-runtime: the default `Dockerfile` copies only `src` and `scripts`,
+// `Dockerfile.gateway` copies `src/api` but not `docs`, and
+// `Dockerfile.coordinator` copies neither. The route therefore LOADED and
+// then failed closed on every evaluation, in every deployed image.
+//
+// A schema the runtime validates against is code, not documentation.
+// Relocating them under `src/acs/schemas/` removes the class of defect:
+// the schemas now travel with the code that reads them, in every image
+// that ships `src/acs`.
+//
+// WHY THEY LIVE UNDER src/ AND NOT docs/ (ADR-094 §2.6, §3 item 4)
+// -------------------------------------------------------------------
+// These files are RUNTIME DATA: the decision engine validates the policy
+// input against them on every evaluation, and `readSchemaFile` throws when
+// one is unreadable — which makes the whole surface fail closed with
+// `runtime_error:policy_output_invalid`. They were vendored under
+// `src/acs/schemas/`, and every deployed image treats `docs/` as
+// non-runtime: the default `Dockerfile` copies only `src` and `scripts`,
+// `Dockerfile.gateway` copies `src/api` but not `docs`, and
+// `Dockerfile.coordinator` copies neither. The route therefore LOADED and
+// then failed closed on every evaluation, in every deployed image.
+//
+// A schema the runtime validates against is code, not documentation.
+// Relocating them under `src/acs/schemas/` removes the class of defect:
+// the schemas now travel with the code that reads them, in every image
+// that ships `src/acs`.
 
 'use strict';
 
@@ -15,7 +49,7 @@ const path = require('path');
  * The vendored schema directory, resolved relative to this module so the
  * adapter works from an installed package as well as from the repo.
  */
-const SCHEMA_DIR = path.join(__dirname, '..', '..', 'docs', 'acs', 'schemas');
+const SCHEMA_DIR = path.join(__dirname, 'schemas');
 
 /**
  * The schema files this adapter loads, and the role each one plays.

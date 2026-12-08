@@ -32,18 +32,28 @@
 
 'use strict';
 
-// NOTE: this module is consumed by the ESM coordinator at
-// src/coordinator/index.js (named imports: `classify`, `redact`,
-// `buildDecisionRecord`, `CLASSIFIER_VERSION`). Per the prior coder
-// run (83d40f4) the host dynamic-import test passed because Node
-// treats `.js` as ESM under the project's `"type": "module"` package
-// boundary — but the *in-image* load failed because the runtime
-// package.json (`{"type":"module","name":"aware-coordinator",...}`,
-// written by Dockerfile line 196) re-classifies the module as ESM,
-// rejecting `module.exports = {...}`. Use ESM `export` syntax so the
-// same source satisfies both load paths.
+// NOTE: this module is consumed BOTH ways, and must satisfy both:
+//
+//   - the ESM coordinator at src/coordinator/index.js, which imports the
+//     named exports `classify`, `redact`, `buildDecisionRecord` and
+//     `CLASSIFIER_VERSION`;
+//   - the CJS observation proxy at src/policies/tool-observation-proxy.js,
+//     which does `require('./credential-classifier')`.
+//
+// It used to be written in ESM `export` syntax to serve the first path.
+// That broke the second one once src/policies was scoped CommonJS (see
+// src/policies/package.json): under a CommonJS scope, ESM syntax is a
+// parse error, and under the coordinator image's `{"type":"module"}`
+// runtime package.json, ESM syntax made the CJS `require()` return an
+// EMPTY namespace.
+//
+// The dual-load form is CommonJS with named exports written so that Node's
+// cjs-module-lexer can SEE them: `exports.NAME = ...` assignments (not only
+// a `module.exports = {...}` object), because the lexer cannot statically
+// read names out of an object literal. Measured: the ESM named import of
+// this file resolves, and `require()` of it returns the same four names.
 
-export const CLASSIFIER_VERSION = '0.0.0-stub';
+const CLASSIFIER_VERSION = '0.0.0-stub';
 
 /**
  * Classify a tool-output payload for credential-bearing content.
@@ -51,7 +61,7 @@ export const CLASSIFIER_VERSION = '0.0.0-stub';
  * @param {*} _payload
  * @returns {{ classifications: Array<{ kind: string, span: [number, number] }>, version: string }}
  */
-export function classify(_payload) {
+function classify(_payload) {
   return { classifications: [], version: CLASSIFIER_VERSION };
 }
 
@@ -62,7 +72,7 @@ export function classify(_payload) {
  * @param {*} payload
  * @returns {*}
  */
-export function redact(payload) {
+function redact(payload) {
   return payload;
 }
 
@@ -73,6 +83,14 @@ export function redact(payload) {
  * @param {Object} _actor
  * @returns {Object|null}
  */
-export function buildDecisionRecord(_finding, _actor) {
+function buildDecisionRecord(_finding, _actor) {
   return null;
 }
+
+// Named exports, written as `exports.NAME = ...` so Node's cjs-module-lexer
+// can detect them. That is what lets the ESM coordinator import them by
+// name from this CommonJS file.
+exports.CLASSIFIER_VERSION = CLASSIFIER_VERSION;
+exports.classify = classify;
+exports.redact = redact;
+exports.buildDecisionRecord = buildDecisionRecord;

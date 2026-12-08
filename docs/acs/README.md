@@ -214,7 +214,7 @@ src/acs/
   host-adapter.js    the AGT-shaped host adapter
   index.js           the public surface
 src/api/routes/acs.js  the HTTP transport
-docs/acs/schemas/       the vendored schemas
+src/acs/schemas/       the vendored schemas
 ```
 
 Nothing outside `src/acs/` and the one mounted router imports an ACS

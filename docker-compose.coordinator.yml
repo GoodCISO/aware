@@ -75,6 +75,23 @@ volumes:
 
   aware-2-audit-data:
     name: aware-2-audit-data
+  # ADR-094 §2.7 / §3 item 6: the TOOL-OBSERVATION log sink.
+  #
+  # The tool log is a DIFFERENT sink from the decision chain: the chain
+  # lives in aware-2-audit-data (mounted read-write in the coordinator,
+  # read-only in the gateway), and the tool log lives here. The tool log's
+  # sink used to be hardcoded to `/aware/logs/audit`, which exists in NO
+  # deployed container and cannot be created there (the containers run as
+  # the non-root `aware` user and `/` is not writable). The write failure
+  # was swallowed, so the coordinator printed `[AUDIT] TOOL_OBSERVATION:`
+  # to stdout for records that were never written.
+  #
+  # The gateway does NOT mount this volume. ADR-094 §3 item 6 gives the
+  # tool log a writable sink in the COORDINATOR (the container that hosts
+  # the observation), and C-step finding #16's read-only audit mount in
+  # the gateway is preserved untouched — that property is load-bearing.
+  aware-2-tool-logs:
+    name: aware-2-tool-logs
   # aware-2-ollama-models REMOVED [date-redacted]: Ollama sidecar deprecated.
   # Coordinator now runs AWARE_MODE=online on the primary LLM provider only. See ADR (internal)
   # amendment at the bottom of that file. The named volume can be
@@ -370,6 +387,13 @@ services:
       # aware_conversations. Default 2555 days = 7 years (DORA Art.26
       # baseline). See scripts/audit-retention-cleanup.js + docs/sop/audit-retention.md
       - AWARE_AUDIT_RETENTION_DAYS=${AWARE_AUDIT_RETENTION_DAYS:-2555}
+      # ADR-094 §3 item 6: the tool-observation log sink. It is a
+      # named volume, not the image's ephemeral writable layer, so the
+      # observation log survives a container recreate. The path is
+      # configurable (AWARE_TOOL_LOG_DIR) precisely so the negative
+      # control can point it at an unwritable directory and prove the
+      # failure is still detectable.
+      - AWARE_TOOL_LOG_DIR=/data/tool-logs/audit
     # The upstream LLM API key is intentionally NOT hardcoded. The
     # compose file reads the env var from a credential-store file
     # whose path is operator-supplied via the `AWARE_CREDENTIALS_FILE`
@@ -424,6 +448,9 @@ services:
       - aware-2-audit-data:/data/audit
       # Compliance state volume, shared read-write with the gateway.
       - aware-2-compliance-data:/data/compliance
+      # ADR-094 §3 item 6: the tool-observation log sink. Coordinator-only,
+      # read-write. The gateway's read-only audit mount is unchanged.
+      - aware-2-tool-logs:/data/tool-logs
     depends_on:
       postgres:
         condition: service_healthy

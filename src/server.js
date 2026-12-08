@@ -9,7 +9,42 @@ const app = express();
 const PORT = process.env.PORT || 8080;
 
 // Middleware
-app.use(cors());
+
+// CORS posture (C-step finding — same class as the v2 gateway finding #15
+// and the v1 API posture).
+//
+// The previous `cors()` with no options defaulted to
+// `Access-Control-Allow-Origin: *` — wildcard, which removes the
+// browser-side defense for a user who happens to be logged in to a
+// malicious site, and wildcard together with `credentials: true` is
+// forbidden by the CORS spec anyway. src/api/index.js:94 and
+// src/gateway/server.js:154 already use an explicit allowlist; this
+// brings the demo dashboard backend to the same posture.
+//
+// Allowed origins:
+//   - `ALLOWED_ORIGINS` (comma-separated env var)
+//   - `FRONTEND_URL` (single origin, for parity with v1)
+//   - `http://localhost:3001` (development default)
+//
+// The allowlist is re-read on every access so tests and operators can
+// change it without restarting the process. Like other env-driven
+// config in this file, it falls back to a safe local-dev default when
+// no env var is set.
+function getAllowedOrigins() {
+  const fromList = process.env.ALLOWED_ORIGINS?.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (fromList && fromList.length > 0) return fromList;
+  const single = process.env.FRONTEND_URL?.trim();
+  if (single) return [single];
+  return ['http://localhost:3001'];
+}
+
+app.use(cors({
+  origin: getAllowedOrigins(),
+  credentials: true,
+  optionsSuccessStatus: 200,
+}));
 app.use(helmet());
 app.use(express.json());
 
@@ -610,4 +645,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app };
+module.exports = { app, getAllowedOrigins };

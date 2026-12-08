@@ -185,12 +185,18 @@ The register's 1.7.8 entry is updated to describe exactly what now exists and ex
 > **1.7.8 Post-action verification (local, first-party, diagnostic)** — observes whether an authorised action had the effect it was expected to have
 > **PARTIALLY IMPLEMENTED**
 > `src/policies/effect-verifier.js` fingerprints the state a tool call affected, before and after, and reports the difference as evidence in the decision chain (`action.type = 'effect_verification'`, with the delta, the direction, and the per-side `types_total` / `types_truncated` in `action.parameters`). It is **diagnostic and fail-open**: it never blocks the call, and a broken observer produces no claim rather than a false one. The fingerprint is bounded and structural and carries **no content** — an audit record must not become a copy of the data the policy engine was protecting.
-> **The wiring is present in `src/policies/tool-observation-proxy.js` §5z, but the proxy has no runtime caller** — the same status ADR-080 records for the AST06/ATLAS annotation path. Nothing constructs it in the deployed entry points today, so the capability is implemented and NOT YET EXERCISED IN PRODUCTION.
+> **The wiring is present in `src/policies/tool-observation-proxy.js` §5z, and the proxy now HAS a runtime caller**: `src/policies/tool-observation-runtime.js` constructs it once per process and the ACS tool-call intervention points (`POST /api/acs/evaluate` with `pre_tool_call` / `post_tool_call`) route through it. The `tool_dispatch` chain record it writes is the event shape the AST10 and ATLAS mappers key their rules on, so the annotation branch is reachable at runtime for the first time.
+>
+> **The observation is ADVISORY.** It records and annotates; it never denies and never changes the ACS engine's verdict. The gateway's `observeAndForward` — which denies an unregistered tool — is a separate path and is not what the runtime uses. The reason is ADR-040: the observer fails OPEN, and a second hidden gate would be a design change that needs its own ADR.
+>
+> **The effect verification still needs a caller-supplied `observeState`.** Without an observer there is nothing to compare, and the verification reports `NOT_APPLICABLE` rather than guessing — so the capability is exercised in production for the DISPATCH path (the record, the shadow detection, the credential classification, the annotations) but the BEFORE/AFTER comparison itself only produces evidence for a host that supplies an observer. The default-image API gateway has no tool executor of its own, so it has nothing to observe: AWARE observes the call, not the target's state.
 > **This is NOT target-side enforcement (1.7.3) and NOT independent execution verification (1.7.4).** Both remain ROADMAP. It reads state the caller already has access to; it does not ask the target to attest and does not confirm anything with a third party.
 
-### 4.1 On the proxy having no runtime caller
+### 4.1 The proxy's runtime caller (RESOLVED 2026-12-08)
 
-The effect verification is implemented, tested and wired into the observation proxy — and the observation proxy is not yet instantiated anywhere in the deployed path. ADR-080 recorded the same for the annotation hooks.
+> **Status: RESOLVED.** The proxy now has a runtime caller. The text below is kept because it records HOW the gap was closed and WHY the gap existed — a reader who wants to know whether the capability is exercised must be able to check the wiring rather than take this ADR's word for it.
+
+The effect verification was implemented, tested and wired into the observation proxy — and the observation proxy was not instantiated anywhere in the deployed path. ADR-080 recorded the same for the annotation hooks.
 
 "Deployed path" needs to be enumerated, because the repository builds more than one image and the entry points differ in what they reach. The images and their commands are:
 
@@ -213,6 +219,48 @@ The default image's entry point does reach the module: `src/api/index.js` requir
 This is pre-existing and it is **not** a reason to withdraw the capability: the code is correct, the tests exercise it directly, and the proxy is the designated observation point for exactly this kind of evidence. But it **is** a reason the register must not say the gateway is doing it. Hence the second paragraph above.
 
 Wiring the proxy into a runtime path is a separate piece of work, and it is not this ADR's job.
+
+### 4.2 How the gap was closed (2026-12-08, card t_b1914e16)
+
+Three pieces, and the reasoning behind each:
+
+**1. `src/policies/tool-observation-runtime.js` — the owner of the proxy.**
+The runtime constructs ONE `ToolObservationProxy` per process. One, because the proxy holds shadow-detection state (the per-agent call history and the unregistered-call counters) and an audit logger; a per-request construction would lose the state and would write to a different sink than the one the chain is read from. It also supplies the three things the proxy's own factory defaults get wrong for a real deployment:
+
+| Component | The proxy's default | What the runtime supplies | Why it matters |
+|---|---|---|---|
+| Tool registry | `getTool` → `null` for every tool | the real `getToolCatalog()` | the default makes EVERY call an unregistered tool — every call a shadow candidate |
+| Shadow detector | a no-op stub | the real `getShadowDetector()` | the default records nothing, so the shadow path is unreachable |
+| Audit logger | implements `logToolObservation` / `logToolExecution` only | a composed sink that ALSO implements `logDecision` | the default cannot write a chain record, so the effect verification's evidence would be silently dropped |
+
+**2. The ADVISORY observation path (`observeToolCall` / `observeToolCompletion`).**
+The proxy already had `observeAndForward`, which EXECUTES the tool and returns `allowed: false` for an unregistered tool or an anomalous pattern. That is the right posture for a component that owns the decision — but AWARE does not own the decision at an ACS intervention point: the ACS engine does, and it has already decided by the time the observation runs. Wiring `observeAndForward` in would have made the observation a SECOND gate, and a second gate that fails open is a gate nobody can reason about. ADR-040 says the observer fails OPEN.
+
+So the advisory path is separate, and it:
+- records the observation in the tool log BEFORE any decision;
+- consults the catalogue and the shadow detector, and reports what it finds as a **finding** rather than a denial;
+- writes a `tool_dispatch` chain record — the event shape the AST10 and ATLAS mappers key their rules on — carrying the caller's own verdict, so the AST10 `denied-before-dispatch` rule (AST09) can fire on a call the caller denied;
+- runs the AST10 / ATLAS mappers over that record when their rollout toggles are on (`AWARE_AST10_ANNOTATION_ENABLED`, `AWARE_ATLAS_ANNOTATION_ENABLED`, both default OFF per ADR-048 §7.2/§7.3).
+
+**3. The runtime path: the ACS tool-call intervention points.**
+`POST /api/acs/evaluate` with `intervention_point` = `pre_tool_call` or `post_tool_call` IS a tool-call dispatch. The route now observes it. The observation is a side effect: the verdict the ACS engine produced is returned exactly as it was, and the observation's findings ride alongside it in the response.
+
+**Which deployed entry point takes the proxy, and why the others cannot.**
+
+| image | `CMD` | entry point | takes the proxy? |
+|---|---|---|---|
+| `Dockerfile` (default) | `npm start` → `node src/api/index.js` | `src/api/index.js` | **yes** — the ACS router is mounted at `/api/acs` (`src/api/index.js:335`), and the route requires the runtime directly |
+| `Dockerfile.gateway` | `node src/gateway/server.js` | `src/gateway/server.js` | **no** — it is a byte-for-byte passthrough proxy to the coordinator and mounts no policy router |
+| `Dockerfile.coordinator` | `node src/coordinator/http-server.js` | `src/coordinator/http-server.js` | **not yet** — it serves `/coordinate`, which is a REASONING call, not a tool dispatch. The coordinator has no tool-executor surface, so there is no tool call to observe there. It does already write `coordinate` records to the chain. |
+
+**The finding the card asked for.** The card says: *"If there is NO runtime tool-dispatch path at all, that is the finding — report it, because then the right fix is to BUILD the dispatch path, not to wire a proxy into nothing."* Measured: **AWARE has no tool EXECUTOR.** The `ToolCatalog` describes tools (`http_request:GET`, `file:read`, `exec:bash`, …) and the policy engine evaluates calls to them, but nothing in `src/` executes one — there is no `executeTool`, no tool registry dispatch, and no route that takes a tool call and performs it. The gateway is a passthrough proxy and the coordinator is a reasoning service.
+
+So the honest scope of this change is: **AWARE now OBSERVES tool calls that arrive at its ACS intervention points; it does not execute them, and the executor lives in the host.** That is the shape the ACS adapter was built for (`src/acs/host-adapter.js` — "This module never executes a tool. It returns what the host must do."), so the observation lands on the surface that was designed for it.
+
+**What this does NOT change.**
+- The effect verification still needs a caller-supplied `observeState`. Without an observer there is nothing to compare and the verification reports `NOT_APPLICABLE`. AWARE observes the CALL; it does not attest to the TARGET's state.
+- 1.7.3 (target-side enforcement) and 1.7.4 (independent execution verification) remain ROADMAP.
+- The annotation toggles remain OFF by default. The dispatch record is written regardless — that is what makes the toggle a ROLLOUT switch rather than a WIRING switch.
 
 ---
 

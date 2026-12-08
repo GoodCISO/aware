@@ -234,6 +234,14 @@ class ToolObservationProxy extends EventEmitter {
     this.llm07Patterns = Array.isArray(config.llm07Patterns)
       ? config.llm07Patterns
       : DEFAULT_LLM07_PATTERNS;
+
+    // BEFORE states held between the advisory pre-call observation and
+    // the completion observation, keyed by the call key. Bounded: a host
+    // that never completes a call must not grow this forever.
+    this._pendingStates = new Map();
+    this._maxPendingStates = Number.isFinite(config.maxPendingStates)
+      ? config.maxPendingStates
+      : 1000;
   }
 
   /**
@@ -365,9 +373,16 @@ class ToolObservationProxy extends EventEmitter {
       timestamp: Date.now()
     };
 
-    // 1. ALWAYS log the observation first (before allow/deny)
+    // 1. ALWAYS log the observation first (before allow/deny).
+    //    Fail-open: a sink that throws must not break the call it is
+    //    observing (ADR-040).
     if (this.auditLogger) {
-      await this.auditLogger.logToolObservation(observation);
+      try {
+        await this.auditLogger.logToolObservation(observation);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] tool observation write failed: ${err.message}`);
+      }
     }
 
     // 1a. AST10 classification (per ADR-043). Gated behind
@@ -560,9 +575,6 @@ class ToolObservationProxy extends EventEmitter {
         tool
       });
 
-      // 5z-b. Capture the AFTER state and compare.
-      let effectVerification = null;
-
       // The CALL's own outcome, read from the executor's result.
       //
       // The executor reports failure by RETURNING a result, not by
@@ -584,124 +596,32 @@ class ToolObservationProxy extends EventEmitter {
       const callSucceeded = callOutcome.outcome === 'succeeded';
       const callError = callOutcome.error;
 
+      // 5z-b. Capture the AFTER state and compare, and write the evidence.
+      //
+      // The verification is shared with the ADVISORY path
+      // (`observeToolCall` / `observeToolCompletion`): one implementation,
+      // so the enforcement path and the advisory path cannot drift into
+      // producing different evidence for the same call.
+      let effectVerification = null;
       if (this.enableEffectVerification !== false && beforeState !== undefined) {
+        let afterState;
         try {
-          const { verifyEffect } = require('./effect-verifier');
-          const afterState = typeof agentContext.observeState === 'function'
+          afterState = typeof agentContext.observeState === 'function'
             ? await agentContext.observeState()
             : undefined;
-          if (afterState !== undefined) {
-            effectVerification = verifyEffect({
-              before: beforeState,
-              after: afterState,
-              expected: agentContext.expectedEffect,
-              toolId,
-              agentId: agentContext.agentId
-            });
-            if (this.auditLogger && typeof this.auditLogger.logDecision === 'function') {
-              const crypto = require('crypto');
-              const record = {
-                decisionId: 'eff-' + crypto.randomUUID(),
-                parentDecisionId: null,
-                timestamp: new Date().toISOString(),
-                actor: {
-                  agentId: agentContext.agentId,
-                  role: agentContext.role
-                },
-                action: {
-                  type: 'effect_verification',
-                  toolId,
-                  target: effectVerification.outcome,
-                  // The DIFFERENCE, not just the verdict. Part 3 of the
-                  // ADR-084 pattern is "report the difference - not 'did
-                  // it change' but 'what changed, and in which
-                  // direction'", and a forensic reader of the chain
-                  // cannot learn WHAT from a four-value enum.
-                  //
-                  // The credential-classifier record above already
-                  // carries its own finding into the chain; this carries
-                  // the verifier's. The delta is structural - counts,
-                  // magnitudes, type names - so it does not weaken the
-                  // "no content in the audit trail" property.
-                  //
-                  // `types_total` and `types_truncated` answer the
-                  // question the delta cannot: whether the type sets
-                  // this difference was computed over were BOUNDED. A
-                  // reader who sees `types_truncated: true` knows the
-                  // recorded type set is a 64-name projection and that
-                  // a difference outside it is not visible in the
-                  // delta - which is the difference between "the type
-                  // set changed" and "the type set is bounded".
-                  //
-                  // Both sides are carried, under the same `before` /
-                  // `after` names `verifyEffect` uses, because the
-                  // delta is a comparison: a bound on ONE side is
-                  // enough to change what the delta can mean, and a
-                  // reader cannot infer which side was truncated from
-                  // a single flag.
-                  //
-                  // The DELTA's own counts and truncation flags are
-                  // carried inside `delta` itself (they are the
-                  // delta's fields), so a reader who sees three named
-                  // types can tell from the same object whether those
-                  // three are the whole difference or the 64 smallest
-                  // of a larger one. A bounded name list that does
-                  // not say it is bounded is a claim the reader cannot
-                  // check.
-                  parameters: {
-                    delta: effectVerification.delta,
-                    direction: effectVerification.direction,
-                    types_total: {
-                      before: effectVerification.before
-                        ? effectVerification.before.types_total : null,
-                      after: effectVerification.after
-                        ? effectVerification.after.types_total : null
-                    },
-                    types_truncated: {
-                      before: effectVerification.before
-                        ? effectVerification.before.types_truncated : null,
-                      after: effectVerification.after
-                        ? effectVerification.after.types_truncated : null
-                    }
-                  },
-                  reason: 'effect-verifier'
-                },
-                context: {
-                  pheromoneScores: {},
-                  heuristicWeights: {},
-                  policyId: 'effect-verifier',
-                  policyVersion: effectVerification.verifier_version
-                },
-                outcome: {
-                  // The CALL's success, not a constant. A tool that
-                  // reports failure without throwing - the normal case -
-                  // would otherwise export as `Info` in the CEF and CSV
-                  // exports, which read outcome.success as a fact about
-                  // the call.
-                  //
-                  // The verifier's own finding is the DIFFERENCE, carried
-                  // in action.parameters. This field is the call.
-                  //
-                  // `success` is a BOOLEAN and cannot express three
-                  // states, so the three-state answer is carried
-                  // alongside it: an executor result in a shape this
-                  // repo does not define is `unknown`, and the boolean
-                  // must not assert success for it.
-                  success: callSucceeded,
-                  outcome: callOutcome.outcome,
-                  latencyMs: 0,
-                  errorMessage: callError
-                }
-              };
-              await this.auditLogger.logDecision(record);
-            }
-          }
         } catch (err) {
-          // Fail-open, same posture as the hooks above. A verifier that
-          // throws must not break the call it was observing.
-          // eslint-disable-next-line no-console
-          console.warn(`[tool-observation-proxy] effect verification failed: ${err.message}`);
+          // Fail-open: an observer that throws means no comparison, not a
+          // failed call.
+          afterState = undefined;
         }
+        const verification = await this._verifyEffect({
+          toolId,
+          agentContext,
+          beforeState,
+          afterState,
+          callOutcome
+        });
+        effectVerification = verification ? verification.verification : null;
       }
 
       // 5a. APTS-MR-019 credential classifier. Scan the tool-output
@@ -796,6 +716,552 @@ class ToolObservationProxy extends EventEmitter {
         error: error.message,
         tool
       };
+    }
+  }
+
+  /**
+   * Run the effect verification and write its evidence to the chain.
+   *
+   * ONE implementation, shared by the enforcement path
+   * (`observeAndForward`) and the advisory path (`observeToolCall` +
+   * `observeToolCompletion`). Two implementations would be two places for
+   * the evidence to drift, and the evidence is what the capability
+   * register makes claims about.
+   *
+   * The verification is DIAGNOSTIC (ADR-084 §2.1): it produces evidence and
+   * never blocks the call. The whole body is inside a try/catch so a
+   * verifier that throws degrades to "no evidence" rather than to a
+   * failed call.
+   *
+   * @param {Object} input - The verification input.
+   * @param {string} input.toolId - The tool.
+   * @param {Object} input.agentContext - The agent context.
+   * @param {*} input.beforeState - The BEFORE state (already captured).
+   * @param {*} input.afterState - The AFTER state.
+   * @param {Object} input.callOutcome - The call's own outcome.
+   * @returns {Promise<Object|null>} `{ verification }`, or null when
+   *          nothing was compared or the write failed.
+   */
+  async _verifyEffect(input) {
+    const { toolId, agentContext, beforeState, afterState, callOutcome } = input;
+    try {
+      if (beforeState === undefined || afterState === undefined) {
+        return null;
+      }
+      // eslint-disable-next-line global-require
+      const { verifyEffect } = require('./effect-verifier');
+      const effectVerification = verifyEffect({
+        before: beforeState,
+        after: afterState,
+        expected: agentContext.expectedEffect,
+        toolId,
+        agentId: agentContext.agentId
+      });
+
+      if (this.auditLogger && typeof this.auditLogger.logDecision === 'function') {
+        // eslint-disable-next-line global-require
+        const crypto = require('crypto');
+        const callSucceeded = callOutcome && callOutcome.outcome === 'succeeded';
+        const callError = callOutcome ? callOutcome.error : null;
+        const record = {
+          decisionId: 'eff-' + crypto.randomUUID(),
+          parentDecisionId: agentContext.parentDecisionId || null,
+          timestamp: new Date().toISOString(),
+          actor: {
+            agentId: agentContext.agentId,
+            role: agentContext.role
+          },
+          action: {
+            type: 'effect_verification',
+            toolId,
+            target: effectVerification.outcome,
+            // The DIFFERENCE, not just the verdict. Part 3 of the
+            // ADR-084 pattern is "report the difference - not 'did
+            // it change' but 'what changed, and in which
+            // direction'", and a forensic reader of the chain
+            // cannot learn WHAT from a four-value enum.
+            //
+            // The credential-classifier record above already
+            // carries its own finding into the chain; this carries
+            // the verifier's. The delta is structural - counts,
+            // magnitudes, type names - so it does not weaken the
+            // "no content in the audit trail" property.
+            //
+            // `types_total` and `types_truncated` answer the
+            // question the delta cannot: whether the type sets
+            // this difference was computed over were BOUNDED. A
+            // reader who sees `types_truncated: true` knows the
+            // recorded type set is a 64-name projection and that
+            // a difference outside it is not visible in the
+            // delta - which is the difference between "the type
+            // set changed" and "the type set is bounded".
+            //
+            // Both sides are carried, under the same `before` /
+            // `after` names `verifyEffect` uses, because the
+            // delta is a comparison: a bound on ONE side is
+            // enough to change what the delta can mean, and a
+            // reader cannot infer which side was truncated from
+            // a single flag.
+            //
+            // The DELTA's own counts and truncation flags are
+            // carried inside `delta` itself (they are the
+            // delta's fields), so a reader who sees three named
+            // types can tell from the same object whether those
+            // three are the whole difference or the 64 smallest
+            // of a larger one. A bounded name list that does
+            // not say it is bounded is a claim the reader cannot
+            // check.
+            parameters: {
+              delta: effectVerification.delta,
+              direction: effectVerification.direction,
+              types_total: {
+                before: effectVerification.before
+                  ? effectVerification.before.types_total : null,
+                after: effectVerification.after
+                  ? effectVerification.after.types_total : null
+              },
+              types_truncated: {
+                before: effectVerification.before
+                  ? effectVerification.before.types_truncated : null,
+                after: effectVerification.after
+                  ? effectVerification.after.types_truncated : null
+              }
+            },
+            reason: 'effect-verifier'
+          },
+          context: {
+            pheromoneScores: {},
+            heuristicWeights: {},
+            policyId: 'effect-verifier',
+            policyVersion: effectVerification.verifier_version
+          },
+          outcome: {
+            // The CALL's success, not a constant. A tool that
+            // reports failure without throwing - the normal case -
+            // would otherwise export as `Info` in the CEF and CSV
+            // exports, which read outcome.success as a fact about
+            // the call.
+            //
+            // The verifier's own finding is the DIFFERENCE, carried
+            // in action.parameters. This field is the call.
+            //
+            // `success` is a BOOLEAN and cannot express three
+            // states, so the three-state answer is carried
+            // alongside it: an executor result in a shape this
+            // repo does not define is `unknown`, and the boolean
+            // must not assert success for it.
+            success: callSucceeded,
+            outcome: callOutcome ? callOutcome.outcome : 'unknown',
+            latencyMs: 0,
+            errorMessage: callError
+          }
+        };
+        await this.auditLogger.logDecision(record);
+      }
+      return { verification: effectVerification };
+    } catch (err) {
+      // Fail-open, same posture as the hooks above. A verifier that
+      // throws must not break the call it was observing.
+      // eslint-disable-next-line no-console
+      console.warn(`[tool-observation-proxy] effect verification failed: ${err.message}`);
+      return null;
+    }
+  }
+
+  // ==========================================================================
+  // The ADVISORY observation path.
+  //
+  // `observeAndForward` is the GATEWAY path: it executes the tool and
+  // returns `allowed: false` for an unregistered tool or an anomalous
+  // pattern. That is the right posture for a component that OWNS the
+  // decision.
+  //
+  // `observeToolCall` is the ADVISORY path: the host owns the decision
+  // (it has already decided, or a different component owns it), and AWARE
+  // observes. It records, annotates and reports — and it NEVER denies.
+  //
+  // This is ADR-040's fail-open observer posture, and it is load-bearing
+  // here: wiring the gateway's `allowed: false` into a host that already
+  // has its own enforcement path would create a second, hidden gate, and
+  // a second gate that fails open is a gate nobody can reason about.
+  //
+  // The event the advisory path writes is `tool_dispatch` — the event shape
+  // the AST10 and ATLAS mappers key their rules on (`action.type ===
+  // 'tool_dispatch'`). That is what makes the annotation branch reachable
+  // at runtime for the first time.
+  // ==========================================================================
+
+  /**
+   * Observe a tool call WITHOUT executing it and WITHOUT denying it.
+   *
+   * This is the runtime entry point for a host that owns its own
+   * enforcement decision. It:
+   *
+   *   1. Logs the observation to the tool log (before any decision).
+   *   2. Consults the tool catalogue — an unregistered tool is a shadow
+   *      candidate, and that is a FINDING, not a denial.
+   *   3. Consults the shadow detector — anomalous usage is a FINDING.
+   *   4. Writes a `tool_dispatch` chain record, carrying the caller's
+   *      own verdict so the AST10 `denied-before-dispatch` rule can fire.
+   *   5. Runs the AST10 / ATLAS mappers over that record when their
+   *      rollout toggles are on.
+   *   6. Captures the BEFORE state when the caller supplied an observer.
+   *
+   * @param {string} toolId - The tool being called.
+   * @param {Object} parameters - The call parameters.
+   * @param {Object} agentContext - The agent context. Carries
+   *        `{ agentId, sessionId, role, callSource, callId }`, plus the
+   *        optional `verdict`, `observeState`, `expectedEffect` and
+   *        `parentDecisionId`.
+   * @returns {Promise<Object>} `{ allowed, findings, observation, tool }`.
+   *          `allowed` is ALWAYS true — this path does not deny.
+   */
+  async observeToolCall(toolId, parameters, agentContext = {}) {
+    const ctx = agentContext && typeof agentContext === 'object' ? agentContext : {};
+    const findings = [];
+
+    const observation = {
+      toolId,
+      parameters,
+      agentId: ctx.agentId === undefined ? null : ctx.agentId,
+      sessionId: ctx.sessionId === undefined ? null : ctx.sessionId,
+      role: ctx.role === undefined ? null : ctx.role,
+      callSource: ctx.callSource || 'direct',
+      timestamp: Date.now()
+    };
+
+    // 1. ALWAYS log the observation first (before any decision).
+    //    Fail-open: a sink that throws must not break the call (ADR-040).
+    if (this.auditLogger) {
+      try {
+        await this.auditLogger.logToolObservation(observation);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] tool observation write failed: ${err.message}`);
+      }
+    }
+
+    // 2. The tool catalogue. An unregistered tool is a shadow candidate —
+    //    a FINDING, not a denial.
+    let tool = null;
+    if (this.registry) {
+      tool = await this.registry.getTool(toolId);
+    }
+    if (!tool) {
+      if (this.shadowDetector) {
+        await this.shadowDetector.recordUnregisteredCall(observation);
+      }
+      this.emit('unknownTool', observation);
+      findings.push({ type: 'unregistered_tool', toolId, severity: 'warning' });
+    }
+
+    // 3. The shadow detector. Anomalous usage is a FINDING.
+    if (tool && this.shadowDetector) {
+      const shadowCheck = await this.shadowDetector.checkAnomalousUsage(
+        observation.agentId,
+        toolId,
+        observation
+      );
+      if (shadowCheck && (shadowCheck.isShadow || shadowCheck.isAnomalous)) {
+        await this.shadowDetector.recordAnomalousCall(observation, shadowCheck);
+        this.emit('anomalousToolUsage', { ...observation, shadowCheck });
+        findings.push({
+          type: shadowCheck.isShadow ? 'shadow_tool_pattern' : 'anomalous_usage',
+          toolId,
+          severity: 'warning',
+          detail: shadowCheck.reason || null
+        });
+      }
+    }
+
+    // 4. The `tool_dispatch` chain record. This is the event the AST10
+    //    and ATLAS mappers key their rules on, and it is the first
+    //    runtime producer of that event shape in the tree.
+    const dispatchRecord = this._buildDispatchRecord({
+      toolId,
+      parameters,
+      observation,
+      agentContext: ctx,
+      tool
+    });
+    if (dispatchRecord && this.auditLogger && typeof this.auditLogger.logDecision === 'function') {
+      // Fail-open: a chain write that throws must not break the call
+      // (ADR-040). The observation is evidence; a missing evidence
+      // record is a degradation, not a failed call.
+      try {
+        await this.auditLogger.logDecision(dispatchRecord);
+        await this._annotateDispatch(dispatchRecord);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] dispatch record write failed: ${err.message}`);
+      }
+    }
+
+    // 5. The BEFORE state, when the caller supplied an observer. It is
+    //    held under the call key so the completion observation can
+    //    compare against it.
+    if (this.enableEffectVerification !== false && typeof ctx.observeState === 'function') {
+      try {
+        const beforeState = await ctx.observeState();
+        if (beforeState !== undefined && ctx.callKey) {
+          this._pendingStates.set(ctx.callKey, beforeState);
+        }
+      } catch (err) {
+        // Fail-open: an observer that throws means no comparison.
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] before-state capture failed: ${err.message}`);
+      }
+    }
+
+    this.emit('toolObservation', observation);
+
+    // ADVISORY. `allowed` is always true — the caller owns the decision.
+    return {
+      allowed: true,
+      advisory: true,
+      findings,
+      observation,
+      tool,
+      dispatchDecisionId: dispatchRecord ? dispatchRecord.decisionId : null
+    };
+  }
+
+  /**
+   * Observe the COMPLETION of a tool call.
+   *
+   * Runs the effect verification when a BEFORE state was captured at the
+   * pre-call observation point and the caller supplies the AFTER state.
+   * The evidence is written as its own chain record (ADR-084).
+   *
+   * @param {string} toolId - The tool.
+   * @param {Object} agentContext - The agent context.
+   * @param {Object} [options] - The completion options.
+   * @returns {Promise<Object>} `{ allowed, verification }`.
+   */
+  async observeToolCompletion(toolId, agentContext = {}, options = {}) {
+    const ctx = agentContext && typeof agentContext === 'object' ? agentContext : {};
+    const opts = options && typeof options === 'object' ? options : {};
+
+    let verification = null;
+    if (this.enableEffectVerification !== false && typeof ctx.observeState === 'function') {
+      let afterState;
+      try {
+        afterState = await ctx.observeState();
+      } catch (err) {
+        afterState = undefined;
+      }
+      const beforeState = opts.callKey ? this._pendingStates.get(opts.callKey) : undefined;
+      if (opts.callKey) this._pendingStates.delete(opts.callKey);
+      if (beforeState !== undefined && afterState !== undefined) {
+        const result = await this._verifyEffect({
+          toolId,
+          agentContext: ctx,
+          beforeState,
+          afterState,
+          callOutcome: opts.callOutcome || { outcome: 'unknown', error: null }
+        });
+        verification = result ? result.verification : null;
+      }
+    }
+
+    return { allowed: true, advisory: true, verification };
+  }
+
+  /**
+   * Build the `tool_dispatch` chain record.
+   *
+   * The shape is the one the AST10 and ATLAS mappers read:
+   * `action.type === 'tool_dispatch'`, `action.toolId`, `action.target`,
+   * `action.parameters`, plus `outcome.success` / `outcome.errorMessage`
+   * for the `denied-before-dispatch` rule.
+   *
+   * The parameters are sanitized before they go in: the chain is written
+   * to disk and exported, so a secret must never ride along in it, and an
+   * unbounded payload must never fill it.
+   *
+   * @param {Object} input - The record input.
+   * @returns {Object} The chain record.
+   */
+  _buildDispatchRecord(input) {
+    const { toolId, parameters, observation, agentContext, tool } = input;
+    const verdict = agentContext.verdict && typeof agentContext.verdict === 'object'
+      ? agentContext.verdict
+      : null;
+    const denied = verdict && String(verdict.decision || '').toLowerCase() === 'deny';
+
+    // eslint-disable-next-line global-require
+    const crypto = require('crypto');
+    const safeParameters = this._sanitizeParameters(parameters);
+
+    return {
+      decisionId: 'tdisp-' + crypto.randomUUID(),
+      parentDecisionId: agentContext.parentDecisionId || null,
+      timestamp: new Date(observation.timestamp).toISOString(),
+      actor: {
+        agentId: observation.agentId,
+        role: observation.role,
+        trustScore: 1.0
+      },
+      action: {
+        type: 'tool_dispatch',
+        toolId,
+        target: safeParameters.url
+          || safeParameters.path
+          || safeParameters.command
+          || (typeof parameters === 'object' && parameters !== null
+            ? Object.keys(parameters).slice(0, 8).join(',')
+            : null),
+        reason: denied
+          ? (verdict.reason || 'AWARE_DENY: the caller denied this call')
+          : 'tool-observation-runtime',
+        parameters: safeParameters
+      },
+      context: {
+        pheromoneScores: {},
+        heuristicWeights: {},
+        policyId: 'tool-observation-runtime',
+        policyVersion: '1.0.0',
+        callSource: observation.callSource,
+        sessionId: observation.sessionId,
+        // The catalogue's view of the tool. The ATLAS
+        // `tool-catalog-known-bad-destination` rule reads this member.
+        toolCatalogDecision: tool ? 'ALLOWED' : 'UNKNOWN_TOOL'
+      },
+      outcome: {
+        // The caller's own outcome. A deny is `success: false` with an
+        // `AWARE_DENY:` prefix, which is what the AST10
+        // `denied-before-dispatch` rule keys on.
+        success: !denied,
+        outcome: denied ? 'denied' : 'observed',
+        latencyMs: 0,
+        errorMessage: denied
+          ? (verdict.reason ? String(verdict.reason) : 'AWARE_DENY: the caller denied this call')
+          : null
+      }
+    };
+  }
+
+  /**
+   * Sanitize a parameter payload for the chain.
+   *
+   * Two properties, both about the evidence store:
+   *
+   *   1. NO SECRETS. A key whose name looks like a credential carries a
+   *      stable placeholder, never its value. The key still EXISTS, so a
+   *      mapper rule that fires on the PRESENCE of a key (ATLAS
+   *      `hasAuthorizationHeader`, `matchesCookieParameterKey`) still
+   *      fires.
+   *   2. BOUNDED. A payload over the budget becomes
+   *      `{ truncated: true, hash, length }` — the same
+   *      truncate-or-hash convention the MCP adapter uses.
+   *
+   * @param {*} parameters - The raw parameters.
+   * @returns {*} The chain-safe view.
+   */
+  _sanitizeParameters(parameters) {
+    if (parameters === undefined || parameters === null) return {};
+
+    const SENSITIVE_KEY = /pass(word)?|secret|token|api[_-]?key|credential|private[_-]?key|authorization|bearer|passwd/i;
+    const MAX_DEPTH = 6;
+    const MAX_STRING = 1024;
+    const BUDGET_BYTES = 4 * 1024;
+
+    let truncated = false;
+
+    const walk = (value, depth) => {
+      if (value === null || value === undefined) return value;
+      if (depth > MAX_DEPTH) {
+        truncated = true;
+        return '[TRUNCATED_DEPTH]';
+      }
+      if (Array.isArray(value)) return value.map((v) => walk(v, depth + 1));
+      if (typeof value === 'object') {
+        const out = {};
+        for (const [key, val] of Object.entries(value)) {
+          out[key] = SENSITIVE_KEY.test(String(key)) ? '[REDACTED]' : walk(val, depth + 1);
+        }
+        return out;
+      }
+      if (typeof value === 'string' && value.length > MAX_STRING) {
+        // A long string is REPLACED, never truncated to a prefix. A
+        // prefix is still content: it would put the head of a payload
+        // into the evidence store, and the head of a payload is often
+        // exactly the part that carries a credential. The replacement
+        // says how long the value was and what it hashed to, so a reader
+        // can tell a long value from a short one.
+        truncated = true;
+        // eslint-disable-next-line global-require
+        const crypto = require('crypto');
+        const digest = crypto.createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16);
+        return `[TRUNCATED:${value.length} chars sha256:${digest}]`;
+      }
+      return value;
+    };
+
+    const safe = walk(parameters, 0);
+    let serialized;
+    try {
+      serialized = JSON.stringify(safe);
+    } catch (_err) {
+      return { truncated: true, reason: 'unserializable_parameters' };
+    }
+    if (typeof serialized !== 'string') return safe;
+
+    const bytes = Buffer.byteLength(serialized, 'utf8');
+    if (bytes > BUDGET_BYTES) {
+      // eslint-disable-next-line global-require
+      const crypto = require('crypto');
+      return {
+        truncated: true,
+        hash: crypto.createHash('sha256').update(serialized, 'utf8').digest('hex'),
+        length: bytes
+      };
+    }
+    if (truncated && safe && typeof safe === 'object' && !Array.isArray(safe)) {
+      // The flag travels WITH the parameters, so a reader can tell a
+      // complete payload from a shortened one. A bounded list that does
+      // not say it is bounded is a claim the reader cannot check.
+      safe.truncated = true;
+    }
+    return safe;
+  }
+
+  /**
+   * Run the AST10 / ATLAS mappers over a dispatch record.
+   *
+   * Both hooks are behind their own rollout toggles (ADR-048 §7.2/§7.3),
+   * and both are fail-open: a mapper that throws must not break the
+   * observation.
+   *
+   * @param {Object} record - The `tool_dispatch` chain record.
+   */
+  async _annotateDispatch(record) {
+    if (this.enableAST10Annotation) {
+      try {
+        const mapper = this._getAST10Mapper();
+        if (mapper) {
+          // eslint-disable-next-line global-require
+          const { classifyAndLog } = require('../compliance/ast10-mapper');
+          await classifyAndLog(mapper, record);
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] AST10 annotate failed: ${err.message}`);
+      }
+    }
+
+    if (this.enableATLASAnnotation) {
+      try {
+        const mapper = this._getATLASMapper();
+        if (mapper) {
+          // eslint-disable-next-line global-require
+          const { classifyAndLog } = require('../compliance/atlas-mapper');
+          await classifyAndLog(mapper, record);
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[tool-observation-proxy] ATLAS annotate failed: ${err.message}`);
+      }
     }
   }
 

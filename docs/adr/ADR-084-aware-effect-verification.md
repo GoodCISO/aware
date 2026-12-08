@@ -67,9 +67,9 @@ A fingerprint is a **summary**, not a copy:
 | `count` | how many items the state holds |
 | `magnitude` | the sum of the numeric magnitudes found, sampled |
 | `types` | the sorted, de-duplicated set of type names, **bounded to 64** — the projection |
-| `types_total` | how many distinct type names the state holds, **unbounded** |
-| `types_truncated` | whether `types` is a projection — that is, whether `types_total > 64` |
-| `digest` | SHA-256 over `count`, `magnitude`, the **full** type set and `types_total` |
+| `types_total` | how many distinct type names the **sampled** state holds — unbounded by `MAX_TYPES` (64), but bounded by the `MAX_ITEMS` (512) sample, so it counts the types seen in the first 512 items, not every type in the state |
+| `types_truncated` | whether `types` is a projection — that is, whether `types_total > 64`. It reports the **projection's** bound only: it does not report the `MAX_ITEMS` sample bound, so `types_truncated: false` does not mean the state's whole type set was captured |
+| `digest` | SHA-256 over `count`, `magnitude`, the **full sampled** type set (the types of the first 512 items) and `types_total` |
 
 Three constraints follow, and each is a test:
 
@@ -85,7 +85,13 @@ This distinction is load-bearing, and getting it wrong is a defect that reports 
 
 The bound that matters lives in the **record**, not in the detection. The digest stays a fixed-size hash, so the full type set never reaches the chain — only its digest does. This is ADR-085 D2's own rule ("the digest is computed over the full set, not the projection"), adopted here rather than waited for: the v1 record must be honest until v2 lands.
 
-The digest's pre-image also carries `types_total`. It is **redundant** with the full set — the count of distinct types is determined by the set — and it is kept for two reasons that are about the record rather than about collision-resistance: it is the field a reader can check by eye, and it is the count the record's `types_truncated` claim rests on. The load-bearing field is the full set: a pre-image carrying `types_total` alone would still collide, because the count does not identify the set.
+The digest's pre-image also carries `types_total`. It is **redundant** with the full set — the count of distinct types is determined by the set — and it is kept for two reasons that are about the record rather than about collision-resistance: it is the field a reader can check by eye, and it puts the count in the same pre-image as the set it describes, so anyone recomputing a digest by hand does not have to count the set themselves. The load-bearing field is the full set: a pre-image carrying `types_total` alone would still collide, because the count does not identify the set.
+
+Redundancy is not the same as harmlessness, and the distinction matters to anyone reading this table. Removing `types_total` from the pre-image does **not** weaken the digest's ability to tell two states apart — two states with different **sampled** type sets still cannot collide — so no collision-covering test fails. It **does** change every digest value, so a digest written under one pre-image is not reproducible under the other. That makes `types_total` part of the **version boundary** recorded in §7.1, and it is why it cannot be dropped from an already-published version.
+
+The "sampled" qualifier is load-bearing, not a caveat. The type set is collected over the first `MAX_ITEMS` (512) items only (§2.2's `types_total` row), so "the full type set" here means **the full type set of that sample**. Two states whose type sets differ *only beyond item 512* have the same sampled set, the same `types_total`, and therefore the same digest: the sample window, not the count, is what can make them collide. That blindness is pre-existing and is owned by `t_ddae3fc0` (fingerprint v2 deletes `MAX_ITEMS`); it is not introduced here, and it is not what `types_total` contributes to.
+
+Note what the record does *not* rest on: the record carries `types_total` and `types_truncated` **directly**, per side (§2.2.2), so the count's and the flag's visibility to a reader never depended on the pre-image. The pre-image's copy of the count is a convenience for recomputation, and — because the field is a version boundary — it cannot simply be dropped.
 
 ### 2.2.2 The chain record carries the truncation flags
 
@@ -347,7 +353,7 @@ The `isFinding` predicate has its own section, because the predicate is what dec
 
 The covering test for the defect itself is the unmet-expectation case: an unmet expectation on an unchanged state yields `EXPECTED_CHANGE_DID_NOT_HAPPEN` **and** `isFinding(v) === true`.
 
-**The truncation must not decide what "unchanged" means.** The fingerprint's type set is bounded to 64 names, and the digest is computed over the **full** set, so two states with the same 64-name projection but different type sets cannot collide. The tests build their fixtures in **digest order**, not name order, because the type set holds digests of the discriminator values — a name that sorts late by name may sort early by digest, so a fixture that picks names by name order does not get the projection it thinks it gets. Two fixtures are used, and they answer different questions:
+**The truncation must not decide what "unchanged" means.** The fingerprint's type set is bounded to 64 names, and the digest is computed over the **full** set — the full set *of the sample* (§2.2's `types_total` row; the sample window is `t_ddae3fc0`'s to remove), so two states with the same 64-name projection but different sampled type sets cannot collide. The tests build their fixtures in **digest order**, not name order, because the type set holds digests of the discriminator values — a name that sorts late by name may sort early by digest, so a fixture that picks names by name order does not get the projection it thinks it gets. Two fixtures are used, and they answer different questions:
 
 - one holds the type **count** constant and varies only the types **beyond** the projection (so only the full set can tell the states apart), and
 - one varies the type **count** (so `types_total` differs), which is the shape the defect was reported in.
@@ -381,6 +387,11 @@ The fix was **mutation-tested**. Nine mutations were applied to the committed tr
 9. **The verification can be turned off.**
 
 The full unit suite was run before and after: **no new failures**. The 73 pre-existing failures are unchanged and unrelated (CORS allowlist, and others), and none of them is in the files this ADR touches.
+
+**Two further claims are covered by tests of their own**, because both are prose a reader can act on and both are the kind that go stale silently:
+
+- **The sample window.** `types_total` counts the types of the SAMPLE, not of the state (§2.2's row). The test `types_total counts the SAMPLED types, so it is bounded by the sample window` pins the window to the literal 512 — to the literal, not to the imported constant, so that moving the cap turns the suite RED rather than letting the ADR's row drift. When `t_ddae3fc0` removes the cap (fingerprint v2), the test SKIPS and the ADR's row is the thing that has to be re-stated.
+- **The digest's VALUE depends on `types_total`.** The test `removing types_total from the pre-image changes the digest VALUE` reconstructs the pre-image and checks it against the module's OWN digest, so it goes RED if the pre-image stops carrying the count; its second half asks the module to fingerprint two states that only the full sampled type set can tell apart, so the "the count is redundant for discriminating" claim is checked against the module rather than against a second local reconstruction.
 
 ---
 

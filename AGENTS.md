@@ -8,6 +8,18 @@ agent-side subset.
 
 ## Hard rules
 
+0. **`github` is the shipping remote. `origin` is a dev mirror.**
+   A commit merged into `origin/main` is NOT published. It ships only when
+   it is also an ancestor of `github/main`. Check with:
+   ```bash
+   scripts/ci/check-mirror-divergence.sh \
+       --mirror-ref origin/main --publish-ref github/main
+   ```
+   This is enforced, not conventional: on 2026-12-06 the wildcard-CORS fix
+   sat on the mirror while the shipping remote kept `app.use(cors())`, for a
+   day, caught only by a human audit. See
+   `docs/security/branch-discipline.md`.
+
 1. **Never commit a file that would fail `scripts/pre-commit-check.sh`.**
    The check is the gate. If it fails, fix the underlying problem; do
    not bypass with `--no-verify`. The check enforces:

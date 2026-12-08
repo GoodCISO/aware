@@ -80,7 +80,13 @@ os.chmod(pf, 0o644)
 os.chmod(ro, 0o555)  # make the audit dir read-only AFTER the probe file is written
 env = dict(os.environ, AUDIT_DIR=ro)
 out = subprocess.run(["node", pf], capture_output=True, text=True, env=env, cwd=REPO).stdout.strip().splitlines()
-res = json.loads(out[-1]) if out else {}
+res = {}
+for line in reversed(out):
+    try:
+        res = json.loads(line)
+        break
+    except Exception:
+        continue
 chk("C8 read-only mount still yields a dispatch id", bool(res.get("id")), True)
 chk("C9 no record written under read-only mount", res.get("bytes"), 0)
 
@@ -135,8 +141,12 @@ const app=express();app.use(express.json());app.post('/x',(q,s)=>s.json({ok:true
 const srv=http.createServer((q,s)=>app(q,s));srv.listen(19979,async()=>{const r=await fetch('http://127.0.0.1:19979/x',{method:'POST',body:'{}'});console.log(r.status);srv.close();});
 """ % REPO
 open("/tmp/vc12.js", "w").write(js)
+def last_line(out):
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    return lines[-1] if lines else "<no output>"
+
 chk("C12 express delegates from raw node:http",
-    subprocess.run(["node", "/tmp/vc12.js"], capture_output=True, text=True).stdout.strip().splitlines()[-1], "200")
+    last_line(subprocess.run(["node", "/tmp/vc12.js"], capture_output=True, text=True).stdout), "200")
 
 # C13: ESM -> CJS router bridge
 js = """
@@ -146,7 +156,7 @@ try { require('%s/src/api/routes/acs'); console.log('OK'); } catch(e){ console.l
 """ % REPO
 open("/tmp/vc13.mjs", "w").write(js)
 chk("C13 ESM reaches the CJS router via createRequire",
-    subprocess.run(["node", "/tmp/vc13.mjs"], capture_output=True, text=True).stdout.strip().splitlines()[-1], "OK")
+    last_line(subprocess.run(["node", "/tmp/vc13.mjs"], capture_output=True, text=True).stdout), "OK")
 
 print()
 if fails:

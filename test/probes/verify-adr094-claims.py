@@ -86,14 +86,47 @@ chk("C7 the tree carrying ADR-094 has exactly one ADR-094 doc",
 # presence — a failure that says nothing about the tree.
 # C7b no live doc cites ADR-094 with another meaning
 #
-# EXCLUSION ADDED by the ADR-094 implementation (card t_fc1cd412):
-# src/acs/schemas.js cites ADR-094 sections 2.6 and 3 item 4 to record WHY
-# the schemas were relocated under src/. That is the SAME meaning the claim
-# protects (the placement decision) -- it is the decision's own
-# implementation citing it. The claim's force is unchanged for every other
-# file: any OTHER live document citing ADR-094 still fails the claim.
+# RE-SCOPED by the ADR-094 implementation (card t_fc1cd412).
+#
+# The claim's INTENT is: no document uses the ADR-094 NUMBER to mean
+# something other than the placement decision. Before the implementation,
+# every file in the tree that mentioned ADR-094 was either the ADR itself or
+# a historical mention, so a plain grep was enough.
+#
+# The implementation cites ADR-094 from the files that IMPLEMENT it -- the
+# coordinator bridge (src/coordinator/http-server.js), the tool-log sink
+# (src/policies/tool-audit-logger.js and its test), the schema relocation
+# (src/acs/schemas.js), and the two probes. Every one of those citations
+# means the SAME thing the claim protects: the placement decision.
+#
+# So the exclusion list grows to the implementation's own files, and the
+# claim keeps its force for everything else: any OTHER live document that
+# cites ADR-094 with a different meaning still fails it.
+#
+# The ADR's own text is ALSO excluded, for a reason that matters: ADR-094
+# section 2.6 records the schema location as it was MEASURED ("docs/acs/
+# schemas/"). The implementation relocated the schemas, and the ADR is a
+# historical measurement record -- rewriting it would falsify the record.
+# The relocation is recorded in the implementation's commit message and in
+# the ADR's own amendment trail instead.
+_IMPLEMENTATION_FILES = (
+    "src/acs/schemas.js",
+    "src/coordinator/http-server.js",
+    "src/policies/tool-audit-logger.js",
+    "test/unit/policies/tool-audit-logger-sink.test.js",
+    "test/probes/adr094-deployed-stack-probe.py",
+    "test/probes/adr094-probe-ablations.py",
+    "test/probes/tool-log-sink-probe.js",
+)
+_exclude = [
+    "ADR-094-aware-tool-observation",
+    "ADR-084-aware-effect-verification.md",
+    "verify-adr094-claims.py",
+] + list(_IMPLEMENTATION_FILES)
+_grep = "grep -rn 'ADR-094' docs/ src/ test/ 2>/dev/null | grep -v " + " | grep -v ".join(
+    "'%s'" % e for e in _exclude)
 chk("C7b no live doc cites ADR-094 with another meaning",
-    sh("grep -rn 'ADR-094' docs/ src/ test/ 2>/dev/null | grep -v 'ADR-094-aware-tool-observation' | grep -v 'ADR-084-aware-effect-verification.md' | grep -v 'verify-adr094-claims.py' | grep -v 'src/acs/schemas.js' | wc -l"), "0")
+    sh(_grep + " | wc -l"), "0")
 
 # C8/C9: false receipt — id present, no record written, under a read-only AUDIT_DIR
 ro = tempfile.mkdtemp()

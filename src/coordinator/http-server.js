@@ -47,6 +47,52 @@ function getDecisionLogger() {
   return _decisionLoggerRequire('../audit/decision-logger.js');
 }
 
+// The tool-observation runtime wiring (t_d5ca01a0).
+//
+// These modules are CJS and `src/coordinator/http-server.js` is ESM, so
+// they are bridged the same way the decision logger is: via
+// `createRequire`, NOT `await import()` (which would put
+// `module.exports` under `.default`).
+//
+// The observer is loaded EAGERLY, not lazily, because the point of the
+// wiring is that the proxy is CONSTRUCTED AT STARTUP. A lazy require
+// would defer construction to the first announced tool call, and the
+// capability would still be "reachable but never constructed" on a
+// coordinator that never sees an announcement — which is exactly the
+// defect this card exists to close.
+const {
+  observeAnnouncedToolCall,
+  getRuntimeToolObserver,
+} = _decisionLoggerRequire('../policies/runtime-tool-observer.js');
+const {
+  parseToolAnnouncementDetail,
+} = _decisionLoggerRequire('../policies/tool-announcement.js');
+const {
+  resolveCatalogueToolName,
+} = _decisionLoggerRequire('../policies/tool-identity.js');
+
+// CONSTRUCT THE PROXY AT STARTUP, not on the first announcement.
+//
+// The card is explicit: "Construct the proxy ONCE, at startup, not per
+// request. It holds shadow-detection state and an audit logger." A lazy
+// construction — on the first announced tool call — would leave the
+// capability "reachable but never constructed" on any coordinator that
+// never sees an announcement, which is precisely the defect this wiring
+// exists to close. Constructing it here makes the construction itself
+// part of the deployed entry point's startup.
+//
+// The construction is fail-open: if any component cannot be built the
+// coordinator still boots, because an observation path that cannot be
+// constructed must not take the service down with it. The failure is
+// logged loudly, because a silently-absent observer is the same defect
+// wearing a different hat.
+try {
+  getRuntimeToolObserver();
+} catch (err) {
+  // eslint-disable-next-line no-console
+  console.warn('[aware-coordinator] tool-observation proxy unavailable:', err.message);
+}
+
 async function logDecisionFireAndCodert(decision) {
   let logDecision;
   try {
@@ -861,6 +907,51 @@ async function handleCoordinate(req, res, router, coordinateFn, requestId, judge
   // for K resolution. Unknown keys are silently dropped; bad
   // shapes are logged on the envelope but don't break the call.
   const pluginConfig = body.pluginConfig;
+
+  // ── Tool-call observation (t_d5ca01a0) ────────────────────────────────
+  //
+  // The host announces the tool it is about to call. The coordinator
+  // receives that announcement — `context.intercepted_tool`, or the
+  // `[intercepted <tool>]` prefix on `problem` — and this is where AWARE
+  // finally OBSERVES it.
+  //
+  // BEFORE this wiring, the announcement reached the coordinator and was
+  // DROPPED: `intercepted_tool` appeared nowhere in AWARE's src/. The
+  // ToolObservationProxy — and everything behind it (the AST10 and ATLAS
+  // annotation hooks, the shadow-tool detection path, the effect
+  // verification) — was structurally correct and unreachable.
+  //
+  // THE CONTRACT, and it is deliberately narrow:
+  //
+  //   - The announcement is OBSERVED, never executed. The host executed
+  //     the tool; the coordinator only records that it was announced.
+  //   - The observation NEVER denies and NEVER blocks. `observeToolCall`
+  //     returns `allowed: true` unconditionally, and this block does not
+  //     read a verdict at all. The host remains the enforcement authority
+  //     (ADR-040).
+  //   - The observation NEVER delays or alters the response. It is
+  //     awaited here so the evidence is produced, but every failure inside
+  //     it is swallowed by `observeAnnouncedToolCall`, and the result is
+  //     not consulted.
+  //
+  // WHY IT IS HERE AND NOT IN THE GATEWAY
+  // -------------------------------------
+  // The gateway is a thin BFF with a READ-ONLY audit mount (see
+  // docker-compose.coordinator.yml: `aware-2-audit-data:/data/audit:ro`),
+  // so it cannot write the observation evidence. The coordinator mounts
+  // that volume read-write and is the service the host actually talks to.
+  // The gateway's tool surface is a transparent byte-for-byte passthrough
+  // to the coordinator, so observing at the coordinator observes exactly
+  // the same announcements. Wiring it in the gateway as well would be a
+  // second observer writing to a volume it cannot write.
+  const announcement = parseToolAnnouncementDetail(body);
+  if (announcement) {
+    await observeAnnouncedToolCall({
+      toolId: resolveCatalogueToolName(announcement.toolId),
+      parameters: announcement.parameters,
+      agentContext: announcement.agentContext,
+    });
+  }
 
   // T0: race the work against a wall-clock deadline
   let result;

@@ -65,10 +65,19 @@ class ShadowDetector extends EventEmitter {
     agentData.count++;
     agentData.tools.add(toolId);
 
-    // Check if threshold exceeded
-    if (agentData.count >= this.shadowThreshold) {
+    // Check if threshold exceeded.
+    //
+    // ALERT ON TRANSITION, NOT ON EVERY CALL (2026-12-04, t_d5ca01a0).
+    // This used to create a NEW alert on every call once the threshold was
+    // reached. The path was unreachable, so the map never grew. The moment
+    // the proxy is wired into a runtime path, an agent that calls an
+    // unregistered tool 10,000 times would create 10,000 alert objects in
+    // an in-memory Map that is only ever pruned by an explicit DELETE.
+    // One alert per agent, raised on the transition, is the same evidence
+    // with a bounded footprint.
+    if (agentData.count >= this.shadowThreshold && !agentData.confirmedShadow) {
       const alert = {
-        id: `shadow-${agentId}-${Date.now()}`,
+        id: `shadow-${agentId}-${timestamp}`,
         type: 'CONFIRMED_SHADOW',
         agentId,
         tools: Array.from(agentData.tools),

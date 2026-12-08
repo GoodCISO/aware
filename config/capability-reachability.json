@@ -1,0 +1,79 @@
+{
+  "$comment": [
+    "AWARE capability-reachability manifest.",
+    "",
+    "Each entry names a capability that this repo ships and that a reader",
+    "might reasonably believe is active at runtime. The checker",
+    "scripts/check-capability-reachability.mjs walks the module graph from",
+    "the DEPLOYED entry points (derived from the Dockerfile CMD lines, the",
+    "compose command: lines and package.json scripts.start) and reports",
+    "whether the capability's call symbol is actually invoked.",
+    "",
+    "Three states are legal:",
+    "  - no 'unwired_reason'  -> the capability MUST be reachable. The",
+    "                            check fails if it is not.",
+    "  - 'unwired_reason' set -> the capability is deliberately not wired,",
+    "                            and the reason is recorded here with an",
+    "                            owner and a reference. This is the state",
+    "                            that makes the gap VISIBLE instead of",
+    "                            silent.",
+    "",
+    "Adding a capability here is cheap. Leaving a capability OUT of this",
+    "manifest is the failure mode: the census cannot see what it does not",
+    "know about. When you add a shipped capability that is claimed to be",
+    "active, add it here in the same change."
+  ],
+  "capabilities": [
+    {
+      "id": "tool-observation-proxy",
+      "title": "ToolObservationProxy \u2014 gateway-level observation of every tool call",
+      "symbols": [
+        "createToolObservationProxy",
+        "observeToolCall"
+      ],
+      "owner": "architect",
+      "reference": "docs/adr/ADR-080-aware-decision-chain-depth-metric.md \u00a73.2",
+      "note": "WIRED (2026-12-04, t_d5ca01a0). The coordinator constructs the proxy AT STARTUP (src/coordinator/http-server.js calls getRuntimeToolObserver() at module scope) and routes every ANNOUNCED tool call through ToolObservationProxy.observeToolCall. The announcement arrives on the existing seam: the OpenClaw plugin sends the tool's identity on every intercepted tool call (context.intercepted_tool, plus the '[intercepted <tool>]' prefix on problem), and the coordinator \u2014 which previously DROPPED that field \u2014 now observes it. The observation is OBSERVATIONAL and fail-open per ADR-040: observeToolCall returns allowed:true unconditionally, never executes anything, and never blocks the request; the host that announced the call remains the enforcement authority. See docs/adr/ADR-086-aware-tool-observation-runtime-wiring.md.",
+      "not_wired": {
+        "symbols": [
+          "observeAndForward",
+          "wrapExecutor"
+        ],
+        "reason": "These are the HOST-INTEGRATION choke point and they remain UNREACHED, correctly. AWARE has no host: no deployed path executes a tool (the gateway is a thin BFF that proxies HTTP, the coordinator routes model calls, /api/tools/evaluate returns a permission decision without executing anything). Wiring observeAndForward into a service that executes nothing would fabricate calls that never happened. Whether AWARE integrates with an external host via src/acs/host-adapter.js or grows its own executor is a DESIGN decision tracked on t_10b88799, not decided here."
+      }
+    },
+    {
+      "id": "effect-verification",
+      "title": "Effect verification \u2014 did the authorised action do what it was meant to?",
+      "symbols": [
+        "verifyEffect",
+        "enableEffectVerification"
+      ],
+      "owner": "architect",
+      "reference": "docs/adr/ADR-084-aware-effect-verification.md",
+      "unwired_reason": "WIRED BUT CONDITIONAL (2026-12-04, t_d5ca01a0). The verifier is reached through the tool-observation proxy, which the coordinator now constructs at startup, so the code path IS live. The verification produces a finding only when the CALLER supplies an `observeState` function: without a state observer there is nothing to compare and the verifier correctly reports NOT_APPLICABLE rather than guessing. The coordinator's announcement path supplies no state \u2014 the host executed the tool, not AWARE \u2014 so the coordinator produces the observation evidence but NOT an effect-verification finding. A finding requires a host that supplies before/after state, which is the same host-seam decision tracked on t_10b88799."
+    },
+    {
+      "id": "mcp-adapter-observe",
+      "title": "MCP adapter \u2014 JSON-RPC protocol parsing and mcp_message source events",
+      "symbols": [
+        "observeMcpMessage",
+        "emitMessage"
+      ],
+      "owner": "architect",
+      "reference": "docs/adr/ADR-080-aware-decision-chain-depth-metric.md \u00a73.1",
+      "unwired_reason": "The adapter is a parser with no transport, by design (ADR-051). observeMcpMessage is exported from src/coordinator/index.js but has no caller in src/ outside test/, and MCPAdapter.emitMessage is reachable only through it. The coordinator has no MCP ingress route, so no MCP traffic reaches the adapter. The same defect class as tool-observation-proxy was: a producer-capable site that never produces."
+    },
+    {
+      "id": "sandbox-decision-emitter",
+      "title": "AST06 sandbox-policy decision source-event emitter",
+      "symbols": [
+        "createSandboxDecisionEmitter",
+        "recordSandboxDecision"
+      ],
+      "owner": "architect",
+      "reference": "docs/adr/ADR-048-aware-ast10-coverage.md",
+      "unwired_reason": "The emitter is designed to be called by a sandbox-policy module (Docker seccomp profile, namespace gate, gVisor runtime). AWARE ships no sandbox-policy module and hosts none, so nothing calls it. It is a producer for an external caller, like the proxy."
+    }
+  ]
+}

@@ -24,7 +24,21 @@ class ToolAuditLogger extends EventEmitter {
    */
   constructor(config = {}) {
     super();
-    this.logDir = config.logDir || '/aware/logs/audit';
+    // The default log directory.
+    //
+    // CHANGED 2026-12-04 (t_d5ca01a0): was a hard-coded `/aware/logs/audit`.
+    // That path does not exist in the deployed coordinator container, whose
+    // only writable trees are `/data`, `/tmp` and `/home/aware`. Worse, the
+    // container runs as the unprivileged `aware` user (uid 100), so
+    // `mkdir -p /aware/logs/audit` cannot create `/aware` — the write
+    // failed and the observation evidence went nowhere. The directory is
+    // now derived from the same `AUDIT_DIR` the decision logger uses (the
+    // shared audit volume, mounted READ-WRITE on the coordinator and
+    // READ-ONLY on the gateway), and it can be overridden with
+    // `AWARE_TOOL_AUDIT_DIR`.
+    this.logDir = config.logDir
+      || process.env.AWARE_TOOL_AUDIT_DIR
+      || path.join(process.env.AUDIT_DIR || '/data/audit', 'tools');
     this.retentionDays = config.retentionDays || 90;
     this.enableConsole = config.enableConsole !== false;
 
@@ -39,6 +53,14 @@ class ToolAuditLogger extends EventEmitter {
 
     // Start flush timer
     this.flushTimer = setInterval(() => this.flush(), this.flushIntervalMs);
+    // UNREF the timer (2026-12-04, t_d5ca01a0). A `setInterval` keeps the
+    // event loop alive, so a process that merely constructed the logger —
+    // a test, a CLI, a script — would never exit. `unref()` makes the
+    // timer not hold the loop open; the logger still flushes while the
+    // process is alive for other reasons.
+    if (typeof this.flushTimer.unref === 'function') {
+      this.flushTimer.unref();
+    }
   }
 
   /**

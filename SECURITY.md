@@ -112,6 +112,55 @@ container image) can be reproduced from the tagged git commit using the
 recipes in `docs/build-reproducibility.md`. Internal compliance and
 attestation flows are out of scope for this public document.
 
+## Cryptographic Vulnerabilities (in scope)
+
+The following are **in scope** for reporting. They are listed separately because they are the
+class of defect that a post-quantum migration is most likely to expose, and because a report in
+this class is useful even where it is not yet exploitable.
+
+1. **Weak or non-approved primitives.** Use of an algorithm that is not NIST-approved for the
+   purpose, or use of a primitive that is deprecated, broken, or not in the FIPS-approved set.
+2. **Absence of encryption** where confidentiality is claimed — for example a transport, channel,
+   store or export path that is documented as protected but transmits or persists in the clear.
+3. **Hash collisions.** Any weakness in the digest used for the audit hash chain, the disclosure
+   chain, credential hashing, or any content-addressed structure, that would let two distinct
+   inputs produce the same digest.
+4. **Signature forgery or verification bypass.** Any path that accepts a token, signature or
+   attestation **without verifying it**, or that verifies it with a weaker check than the caller
+   was promised (for example, decoding without verification).
+5. **Non-canonical or malleable signature acceptance.** Any path that accepts two distinct byte
+   strings as the same valid signature.
+6. **Key separation failures.** Any path where compromising one secret (for example a
+   deployment-wide signing key) yields the ability to forge credentials, tokens or attestations
+   belonging to a different principal than the one compromised.
+7. **Verification that trusts an assertion.** Any verifier that returns a "valid", "verified" or
+   "unbroken" result based on a value the record itself supplies, rather than recomputing it.
+8. **Downgrade.** Any path where a peer, client or stored configuration can cause the system to
+   fall back to a weaker algorithm, key size, protocol or verification mode than the one configured.
+
+**Why this is listed explicitly.** AWARE's audit and disclosure integrity properties rest on a
+SHA-256 hash chain and on PBKDF2-SHA512 credential hashing. Those are sound today. A weakness in
+either — or in the signature scheme that protects agent identity — is a defect in the product's
+central claim, not a hardening suggestion.
+
+The migration path away from classical primitives is in progress. The agent identity path now
+reaches its signing and verification through `jose`, which carries ML-DSA (FIPS 204); see
+`docs/adr/ADR-085-aware-jose-pqc-adoption.md` and `src/agents/pqc-capability.js`. Reports in this
+class are welcome whether or not a given migration has landed.
+
+**Where to look.** `src/agents/agent-token-verifier.js` (the single place an agent token's
+signature is decided), `src/agents/identity-provider.js` and `src/agents/identity-provider-v2.js`
+(agent identity), `src/agents/attestation-service.js` (attestation verification),
+`src/agents/pqc-capability.js` (the post-quantum capability probe), `src/audit/decision-logger.js`
+(the hash chain and `verifyChain`), `src/disclosure/disclosure-record.js` (the independently
+recomputable chain window), `src/api/models/Agent.js` and `src/api/models/User.js` (credential
+storage), `src/api/middleware/auth.js` (human session tokens), and `src/acs/receipt.js` (receipts
+written into the chain).
+
+**Out of scope, but reported anyway:** a cryptographic weakness that requires an already-compromised
+host, a privileged operator account, or physical access is still worth reporting. It will be
+triaged as informational, not rejected.
+
 ## Out-of-Scope Reports
 
 The following are not security vulnerabilities and should be filed as

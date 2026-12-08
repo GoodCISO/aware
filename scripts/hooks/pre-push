@@ -91,65 +91,213 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     # New branch (no remote SHA yet) — compare against the most recent
     # ancestor that already exists on the remote (so we don't re-scan
     # every file in the tree for a new tag).
+    # The empty tree is used AS A REVISION so the range is
+    # "empty-tree..LOCAL_SHA" rather than "HEAD..LOCAL_SHA": the empty tree
+    # has no parent, so the diff covers every tracked file of the pushed tree.
+    #
+    # NOTE ON GIT SEMANTICS, because this has been got wrong before: a
+    # leading ".." is NOT the working tree. "..SHA" resolves to git's default
+    # A-side, i.e. "..SHA" == "HEAD..SHA" — a two-dot range between two
+    # COMMITS. The working tree is only reachable as `git diff <rev>` (a
+    # single revision, no ".."), which is a different argument form.
+    #
+    # Measured, with a dirty tracked file and an untracked file both present:
+    #   git diff --name-only ..SHA   -> listed NEITHER of them
+    #   git diff --name-only SHA     -> listed the dirty tracked file
+    # An earlier version of this comment asserted the opposite (that "..SHA"
+    # sweeps in uncommitted working-tree changes), and that false statement
+    # shipped into main.
+    #
+    # WHAT THE 14-FILE SYMPTOM ACTUALLY WAS. A clean five-file push reported
+    # 14 changed files, and the public-boundary check then failed with
+    # "read failed: ENOENT" for a file the mirror never contained. Reproduced:
+    # the extra files were COMMITTED files on the base branch that the pushed
+    # commit did not descend from — "HEAD..SHA" spans a DIVERGED history, so
+    # it also lists everything main gained after the branch point. In the
+    # reproduction: 5 branch files + 9 files main gained = 14. No
+    # uncommitted content was involved at all.
+    #
+    # And the file the checker could not read was DELETED in the pushed tree,
+    # not untracked: it was tracked on the base commit and removed in the
+    # pushed commit, so the mirror (built from the pushed tree) does not
+    # contain it. A deleted file is a legitimately different file set, and
+    # it is handled by the mirror's own existence check — not by the range.
+    EMPTY_TREE_SHA="$(git hash-object -t tree /dev/null 2>/dev/null || true)"
+    [[ -z "$EMPTY_TREE_SHA" ]] && EMPTY_TREE_SHA="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # well-known empty-tree SHA
+
     if [[ -z "$REMOTE_SHA" || "$REMOTE_SHA" =~ ^0+$ ]]; then
         # Find the most recent commit reachable from LOCAL_SHA that exists
         # on any remote-tracking ref. Use that as the diff base.
-        DIFF_BASE="$(git merge-base --octopus "$LOCAL_SHA" $(git for-each-ref --format='%(objectname)' refs/remotes/ 2>/dev/null) 2>/dev/null | head -1 || true)"
-        if [[ -z "$DIFF_BASE" || "$DIFF_BASE" =~ ^0+$ ]]; then
-            # No common ancestor with any remote (fully new repo / first push).
-            # Fall back to the diff vs an empty tree — this WILL scan every
-            # tracked file. Acceptable for a bootstrap push.
-            # The empty-tree SHA must be used AS A REVISION. "..$LOCAL_SHA"
-            # is NOT the empty tree to the commit: git parses a leading
-            # ".." as "the WORKING TREE to SHA", so the diff then includes
-            # every UNCOMMITTED working-tree change. That produced a false
-            # block on a clean five-file push - the hook reported 14
-            # changed files including an UNTRACKED script that was not in
-            # the commit, and the public-boundary check then failed with
-            # "read failed: ENOENT" for a file the mirror never contained.
-            EMPTY_TREE_SHA="$(git hash-object -t tree /dev/null 2>/dev/null || true)"
-            [[ -z "$EMPTY_TREE_SHA" ]] && EMPTY_TREE_SHA="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # well-known empty-tree SHA
+        #
+        # The remote-ref list MUST be non-empty before it is passed to
+        # `git merge-base`. With an empty list the command degenerates to
+        # the single-argument form `git merge-base LOCAL_SHA`, which returns
+        # LOCAL_SHA ITSELF — so the range becomes "SHA..SHA", which has no
+        # files, and the scan reports PASS having looked at NOTHING. That is
+        # the false pass this hook exists to prevent, measured on a repo
+        # with no remote-tracking refs: a commit containing a known-blockable
+        # host-path leak pushed cleanly through the filter.
+        REMOTE_REF_SHAS="$(git for-each-ref --format='%(objectname)' refs/remotes/ 2>/dev/null || true)"
+        DIFF_BASE=""
+        if [[ -n "$REMOTE_REF_SHAS" ]]; then
+            DIFF_BASE="$(git merge-base --octopus "$LOCAL_SHA" $REMOTE_REF_SHAS 2>/dev/null | head -1 || true)"
+        fi
+        # A base equal to the pushed commit is degenerate for the same
+        # reason: the range is empty and the scan would be a no-op.
+        if [[ -z "$DIFF_BASE" || "$DIFF_BASE" =~ ^0+$ || "$DIFF_BASE" == "$LOCAL_SHA" ]]; then
+            # No usable common ancestor with any remote (fully new repo /
+            # first push / no remote-tracking refs). Fall back to the diff vs
+            # an empty tree — this WILL scan every tracked file. Acceptable
+            # for a bootstrap push.
             RANGE_OR_TREE="$EMPTY_TREE_SHA..$LOCAL_SHA"
-            RANGE_LABEL="(new ref: $LOCAL_REF, full diff vs empty tree)"
+            RANGE_LABEL="(new ref: $LOCAL_REF, full diff vs empty tree: no usable common ancestor with any remote)"
         else
             RANGE_OR_TREE="$DIFF_BASE..$LOCAL_SHA"
             RANGE_LABEL="(new ref: $LOCAL_REF, base=$DIFF_BASE)"
         fi
     else
         RANGE_OR_TREE="$REMOTE_SHA..$LOCAL_SHA"
-        RANGE_LABEL="($REMOTE_REF..$LOCAL_REF)"
+        if [[ "$REMOTE_SHA" == "$LOCAL_SHA" ]]; then
+            # The remote tip already IS the pushed commit: a no-op ref update.
+            # There is genuinely nothing new to scan, but that must be an
+            # explicit decision, not an accident of the range arithmetic.
+            RANGE_LABEL="($REMOTE_REF..$LOCAL_REF, no-op update: the remote tip already equals the pushed commit — nothing new to scan)"
+        else
+            RANGE_LABEL="($REMOTE_REF..$LOCAL_REF)"
+        fi
     fi
 
     echo "    -> $LOCAL_REF $RANGE_LABEL"
 
-    # Get the list of changed files in this range
-    CHANGED_FILES="$(git diff --name-only "$RANGE_OR_TREE" 2>/dev/null || true)"
-
-    if [[ -z "$CHANGED_FILES" ]]; then
+    # ── The changed-file list ──────────────────────────────────────────
+    #
+    # A FAILED diff must not look like an empty diff: `git diff` writes to
+    # stderr and returns non-zero, but the `|| true` that swallows it would
+    # leave the list empty — indistinguishable from "nothing to scan" — and
+    # the hook would report PASS having looked at nothing. Capture the
+    # status separately and fail closed on a diff error.
+    #
+    # THE PATH BYTES COME FROM `git diff --raw -z`, NEVER FROM `--name-only`.
+    #
+    # `git diff --name-only` QUOTES any path that contains a non-ASCII byte
+    # or a control character:
+    #
+    #     $ git diff --name-only <range>
+    #     "bad\nname.js"
+    #
+    # and the quoted form is NOT a path git can resolve:
+    #
+    #     $ git cat-file -e 'HEAD:"bad\nname.js"'
+    #     fatal: path '"bad\nname.js"' does not exist in 'HEAD'   rc=128
+    #
+    # The hook fed that quoted form to `git cat-file -e`, the check failed,
+    # and the file was `continue`d — so its blob was NEVER materialised into
+    # the scan mirror and was NEVER scanned. Silently. The file was still
+    # counted in the scan scope, so the log claimed it had been looked at.
+    #
+    # Measured: a leak in a file whose NAME git quotes passed the filter
+    # that exists to block it, while the SAME leak in an ASCII-named file
+    # was blocked. A filter that passes what it was built to block is worse
+    # than no filter, because it is trusted.
+    #
+    # `-z` disables quoting entirely and NUL-delimits the output, so every
+    # path arrives as its exact bytes. `--raw` additionally reports the file
+    # mode and the status per record, which is what lets the hook tell a
+    # DELETED file (no blob in the pushed tree — legitimately excluded)
+    # from a file it merely failed to resolve (a hole in the filter — never
+    # silent). `--no-renames` guarantees exactly ONE path per record, so
+    # the records can be read as fixed pairs.
+    REF_INDEX=$((REF_INDEX + 1))
+    RAW_FILE="$TMP_ROOT/diff-$REF_INDEX.raw"
+    DIFF_ERR="$TMP_ROOT/diff-$REF_INDEX.err"
+    rm -f "$RAW_FILE" "$DIFF_ERR"
+    if ! git diff --raw -z --no-renames "$RANGE_OR_TREE" >"$RAW_FILE" 2>"$DIFF_ERR"; then
+        echo ""
+        echo "✗ pre-push blocked: could not compute the diff range $RANGE_OR_TREE ($LOCAL_REF)."
+        echo "  Failing closed: a diff that cannot be computed must not report as a clean scan."
+        sed 's/^/    /' "$DIFF_ERR"
+        FAILED=1
         continue
     fi
 
+    if [[ ! -s "$RAW_FILE" ]]; then
+        # Nothing new in this ref. Legitimate for a no-op update (the remote
+        # tip already equals the pushed commit) and for a ref whose tree is
+        # byte-identical to its base. Say so explicitly so an operator
+        # reading the log can tell "nothing to scan" from "the scan was
+        # skipped by accident".
+        echo "    -> nothing to scan for $LOCAL_REF (0 changed file(s) in $RANGE_LABEL)"
+        continue
+    fi
+
+    # Each `--raw -z` record is TWO NUL-terminated fields: the metadata
+    # (":<srcmode> <dstmode> <srcsha> <dstsha> <status>") and the path.
+    # An ODD number of fields means the stream is not the pairs this hook
+    # reads, and reading it as pairs would silently drop a file.
+    RAW_FIELDS="$(tr -cd '\0' <"$RAW_FILE" | wc -c | tr -d ' ')"
+    if [[ $((RAW_FIELDS % 2)) -ne 0 ]]; then
+        echo ""
+        echo "✗ pre-push blocked: the changed-file list for $LOCAL_REF is malformed ($RAW_FIELDS fields)."
+        echo "  Failing closed: a file list that cannot be read in full must not report as a clean scan."
+        FAILED=1
+        continue
+    fi
+    RAW_COUNT=$((RAW_FIELDS / 2))
+
     # Per-ref temp mirror of the pushed blobs.
-    REF_INDEX=$((REF_INDEX + 1))
     TMP_DIR="$TMP_ROOT/ref-$REF_INDEX"
     mkdir -p "$TMP_DIR"
 
     # ── Materialise the pushed blobs ───────────────────────────────────
     # Everything scanned from here on is the content that will be pushed.
-    while IFS= read -r f; do
-        [[ -z "$f" ]] && continue
-        # A file deleted in this diff has no blob to scan.
-        if ! git cat-file -e "$LOCAL_SHA:$f" 2>/dev/null; then
+    #
+    # The scan SCOPE is printed unconditionally (not only when gitleaks is
+    # installed), so the file set the filter actually looked at is visible in
+    # the log — and assertable by a test — on every machine.
+    echo "    -> scan scope: $RAW_COUNT changed file(s) in $RANGE_OR_TREE"
+
+    # The paths actually MATERIALISED (i.e. present in the pushed tree as a
+    # blob). NUL-delimited, because a path may contain a newline.
+    SCAN_FILE="$TMP_ROOT/scan-$REF_INDEX.list"
+    : >"$SCAN_FILE"
+
+    meta=""
+    while IFS= read -r -d '' meta && IFS= read -r -d '' f; do
+        # meta = ":<srcmode> <dstmode> <srcsha> <dstsha> <status>"
+        read -r _src_mode _dst_mode _src_sha _dst_sha _status <<<"$meta"
+        # A file DELETED in this diff has no blob in the pushed tree. That is
+        # a legitimate exclusion, not a hole in the filter.
+        if [[ "$_status" == D* ]]; then
+            continue
+        fi
+        # A gitlink (mode 160000) is a submodule: the pushed tree carries a
+        # commit id, not file content. There is nothing to scan.
+        if [[ "$_dst_mode" == "160000" ]]; then
             continue
         fi
         TMP_F="$TMP_DIR/$f"
         mkdir -p "$(dirname "$TMP_F")"
-        if ! git show "$LOCAL_SHA:$f" > "$TMP_F" 2>/dev/null; then
-            echo "    ✗ $f — could not read blob from the pushed tree; treating as a failure."
+        if ! git show "$LOCAL_SHA:$f" >"$TMP_F" 2>/dev/null; then
+            # NEVER silently skipped. A file the diff listed but the filter
+            # could not read is a hole in a security filter: it must be
+            # NAMED and the push BLOCKED.
+            printf '    ✗ %q — could not read blob from the pushed tree; treating as a failure.\n' "$f"
             FAILED=1
             continue
         fi
-    done <<< "$CHANGED_FILES"
+        printf '%s\0' "$f" >>"$SCAN_FILE"
+    done <"$RAW_FILE"
+
+    # Every path that is present in the pushed tree must have been
+    # materialised. A file that was listed but not scanned is a hole, and
+    # the ONLY way it can happen is if the blob could not be read — which
+    # already set FAILED above. Say what was scanned, so the log does not
+    # claim a scope it did not cover.
+    MATERIALISED="$(tr -cd '\0' <"$SCAN_FILE" | wc -c | tr -d ' ')"
+    echo "    -> materialised $MATERIALISED blob(s) into the scan mirror"
+    if [[ "$MATERIALISED" -lt "$RAW_COUNT" ]]; then
+        echo "    -> the remaining $((RAW_COUNT - MATERIALISED)) entr(ies) carry no blob in the pushed tree (deleted in this diff, or a submodule gitlink)"
+    fi
 
     # ── gitleaks over the pushed content ───────────────────────────────
     # gitleaks 8.x ignores stdin-paths and always scans --source (or `.`)
@@ -161,7 +309,7 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     # a relative-path --source would cause gitleaks to match its own rule
     # definitions against themselves.
     if command -v gitleaks >/dev/null 2>&1; then
-        FILE_COUNT="$(echo "$CHANGED_FILES" | wc -l | tr -d ' ')"
+        FILE_COUNT="$MATERIALISED"
         echo "    -> gitleaks detect ($FILE_COUNT changed file(s), content from the pushed tree)"
         # ONE scan of the temp mirror, not one scan per file.
         #
@@ -194,12 +342,52 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
         # and LAN-IP regex patterns - a relative-path --source would
         # cause gitleaks to match its own rule definitions against
         # themselves.
+        # The report path lives OUTSIDE the scanned mirror: $TMP_DIR is the
+        # --source root, and a report file written inside it would be a file
+        # gitleaks had not scanned (it is written after the scan) and would
+        # make the mirror's contents depend on the scan's own output.
+        GITLEAKS_REPORT="$TMP_ROOT/gitleaks-report-$REF_INDEX.json"
+        rm -f "$GITLEAKS_REPORT"
         if ! gitleaks detect --no-git \
                 --source "$TMP_DIR" \
                 --config "$REPO_ROOT/.gitleaks.toml" \
-                --redact --no-banner --exit-code 1 >/dev/null 2>&1; then
+                --redact --no-banner --exit-code 1 \
+                --report-format json --report-path "$GITLEAKS_REPORT" >/dev/null 2>&1; then
             echo ""
             echo "✗ pre-push blocked: gitleaks found a pattern in the pushed content ($LOCAL_REF)."
+            # NAME THE OFFENDING FILES. The per-file scan this replaced could
+            # say "gitleaks found a pattern in $f"; one whole-mirror scan
+            # cannot, so without this the operator is told only that SOMEWHERE
+            # in the pushed content there is a pattern, and has to bisect it
+            # by hand. The report carries the file, the line and the rule.
+            if [[ -s "$GITLEAKS_REPORT" ]]; then
+                while IFS= read -r leak_line; do
+                    [[ -z "$leak_line" ]] && continue
+                    echo "    ✗ $leak_line"
+                done < <(node -e '
+const fs = require("fs");
+// With `node -e SCRIPT arg1 arg2`, argv is [node, arg1, arg2] — there is
+// no script path, so the first user argument is argv[1], not argv[2].
+const a = process.argv.slice(1);
+const report = a[0];
+const root = a[1] || "";
+let data = null;
+try { data = JSON.parse(fs.readFileSync(report, "utf8")); } catch (e) { process.exit(0); }
+if (!Array.isArray(data)) process.exit(0);
+const seen = new Set();
+for (const r of data) {
+  if (!r || typeof r.File !== "string") continue;
+  let f = r.File;
+  if (root && f.indexOf(root + "/") === 0) f = f.slice(root.length + 1);
+  // A path may contain a NEWLINE (that is the whole point of the -z fix),
+  // so printing it raw would split one finding across two lines and the
+  // operator could not tell where the file name ends. JSON.stringify makes
+  // the control characters visible without losing the path.
+  const line = JSON.stringify(f) + ":" + (r.StartLine || 0) + " (" + (r.RuleID || "rule") + ")";
+  if (!seen.has(line)) { seen.add(line); console.log(line); }
+}
+' "$GITLEAKS_REPORT" "$TMP_DIR" 2>/dev/null || true)
+            fi
             echo "  See .gitleaks.toml for the rule that fired."
             FAILED=1
         fi
@@ -207,8 +395,10 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
 
     # ── Content rules (mirrors the A1 CI lint jobs) ────────────────────
     # Run against the pushed blob, not the file on disk.
-    while IFS= read -r f; do
-        [[ -z "$f" ]] && continue
+    #
+    # The path list is NUL-delimited (a path may contain a newline), so it
+    # is read with `read -d ''` — never with a line-oriented `read -r f`.
+    while IFS= read -r -d '' f; do
         TMP_F="$TMP_DIR/$f"
         [[ -f "$TMP_F" ]] || continue
 
@@ -243,7 +433,7 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
                 FAILED=1
             fi
         fi
-    done <<< "$CHANGED_FILES"
+    done <"$SCAN_FILE"
     # ── Public-boundary check (operator-internal deploy/recover scripts) ──
     # Catches scripts that bind to the operator's stack topology, org name, or
     # secrets paths — the class of leak the [date-redacted] audit flagged.
@@ -257,8 +447,7 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     # Use an ARRAY, not a space-joined string: repo paths can contain spaces,
     # and an unquoted expansion would word-split them into separate args.
     SCRIPT_BLOBS_IN_REF=()
-    while IFS= read -r f; do
-        [[ -z "$f" ]] && continue
+    while IFS= read -r -d '' f; do
         case "$f" in
             scripts/*)
                 # Only a file the push CARRIES can be checked. The comment
@@ -275,7 +464,7 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
                 [[ -f "$TMP_DIR/$f" ]] && SCRIPT_BLOBS_IN_REF+=("$TMP_DIR/$f")
                 ;;
         esac
-    done <<< "$CHANGED_FILES"
+    done <"$SCAN_FILE"
     if [[ ${#SCRIPT_BLOBS_IN_REF[@]} -gt 0 && -f "$PUBLIC_BOUNDARY_CHECK" ]]; then
         echo ""
         echo "==> [Layer 2/3] public-boundary check on changed scripts/ ($LOCAL_REF)"

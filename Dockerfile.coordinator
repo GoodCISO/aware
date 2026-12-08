@@ -196,6 +196,11 @@ RUN mkdir -p /data/awareness-pairs && mkdir -p /data/audit && chown -R aware:awa
 # The tool log is kept OUT of the shared audit volume: that volume is
 # mounted read-only into the gateway, and the gateway must not be able to
 # write the evidence trail (C-step finding #16).
+#
+# Creating the directory here (with the right owner) means the coordinator
+# can write it on a cold start even before the named volume is attached;
+# the volume mount then takes over the same path. Without this the first
+# write on a cold start depends on mkdir succeeding at runtime.
 RUN mkdir -p /data/tool-logs/audit && chown -R aware:aware /data/tool-logs
 # Carry the Modal training config (baked in the build stage) into the
 # runtime image. The build stage's `COPY config/modal-training.json

@@ -88,6 +88,13 @@ ENV NODE_ENV=production \
 # the gateway (which runs as uid 100 'aware') cannot write to it —
 # "touch: /data/compliance/.wtest: Permission denied".
 RUN mkdir -p /data/compliance && chown -R aware:aware /data
+# ADR-094 §3 item 6: the tool-observation log sink default. The
+# coordinator is where the observation lands (ADR-094 §3), and the
+# coordinator mounts a named volume at this path; the gateway does
+# NOT mount it (its audit mount stays read-only per C-step finding
+# #16), so for the gateway this is the ephemeral writable layer -
+# local-only, and the gateway is not the ADR-094 host anyway.
+RUN mkdir -p /data/tool-logs/audit && chown -R aware:aware /data/tool-logs
 
 USER aware
 

@@ -64,6 +64,201 @@ async function logDecisionFireAndCodert(decision) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// ADR-094: the ACS intervention surface, hosted by the COORDINATOR.
+//
+// WHAT THIS IS
+// ------------
+// `src/api/routes/acs.js` is the SAME module the v1 API mounts at
+// `/api/acs` — required, not forked, so there is one implementation and one
+// behaviour. The coordinator hosts it because the coordinator OWNS the
+// decision chain: the gateway mounts the audit volume READ-ONLY (C-step
+// finding #16), so a route mounted on the gateway could not write the
+// `tool_dispatch` record it reports, and the receipt it returned would
+// resolve to nothing (ADR-094 sections 2.1 and 2.2).
+//
+// THE GATE IS THE COORDINATOR'S, NOT THE V1 API'S
+// -----------------------------------------------
+// The router carries NO authentication of its own — its own header says it
+// inherits whatever the mount point provides ("mounted behind the existing
+// `authenticateToken` middleware in src/api/index.js"). That inheritance is
+// a property of the MOUNT POINT, not of the router, and ADR-094 moves the
+// mount point to a host whose gate is not inherited automatically.
+//
+// ADR-094 section 2.8 MEASURED the three possible placements against one
+// unauthenticated POST /api/acs/evaluate:
+//   A. gate -> delegate (delegation INSIDE the gated branch)   -> 401  OK
+//   B. delegate -> gate (the "copy mountAudit()" transplant)    -> 200  FAIL
+//   C. separate listener (the handler never sees the request)  -> 200  FAIL
+// B and C would leave an unauthenticated, write-capable intervention surface
+// on a port published as 0.0.0.0:18081.
+//
+// So the delegation below happens INSIDE the gated branch of the raw handler,
+// AFTER `isAuthorizedCoordinatorRequest(req)`. The gate that protects this
+// route is the COORDINATOR'S bearer gate (`isAuthorizedCoordinatorRequest` +
+// `PUBLIC_ROUTES`) — NOT the v1 API's `authenticateToken`.
+//
+// THE BRIDGE IS ONE LINE, PLUS A CONTRACT
+// ---------------------------------------
+// The delegation itself is `app(req, res)` — an express app reachable from a
+// raw node:http server (ADR-094 section 2.5 measured it). Around it sit
+// three normalisations, because the coordinator's contract is a JSON error
+// envelope `{error, kind, request_id}` and express's defaults are NOT that:
+//
+//   1. express's default error handler renders an HTML page containing a
+//      body-parser stack trace — including the container's absolute
+//      node_modules paths. A malformed body would leak it.
+//   2. express's default 404 is an HTML page.
+//   3. The route answers a body-less request 200 with `observed: true` and a
+//      receipt carrying a hardcoded `intervention_point: "agent_startup"` —
+//      the shape a caller reads as a real observation.
+//
+// None of that is the route's fault: the route is the v1 API's route and
+// the v1 API mounts it behind its own middleware. It is the HOST's job to
+// give a delegated surface the host's contract.
+const _acsRequire = createRequire(import.meta.url);
+
+/**
+ * The delegated express app, built on first use.
+ *
+ * Built lazily so a coordinator that never receives an ACS request does not
+ * pay for it, and so a missing module surfaces as a request-scoped error
+ * rather than a boot failure.
+ *
+ * @returns {Function} The express app.
+ */
+function getAcsBridgeApp() {
+  if (_acsBridgeApp) return _acsBridgeApp;
+  const express = _acsRequire('express');
+  const acsRouter = _acsRequire('../api/routes/acs.js');
+
+  const app = express();
+  // The body parser is scoped to the ACS mount, and it is what turns a
+  // malformed body into a thrown error — which the error handler below
+  // turns into the coordinator's JSON envelope instead of express's HTML.
+  app.use('/api/acs', express.json({ limit: '1mb' }));
+
+  // The request-shape guard. It runs BEFORE the router, and only for the
+  // evaluation endpoint (the router's other endpoints are GETs and carry no
+  // body). A body-less or non-JSON-object body is a REQUEST error (4xx), not
+  // a 200 with a deny verdict and `observed: true`.
+  app.post('/api/acs/evaluate', (req, res, next) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return sendJson(res, 400, {
+        error: 'invalid request body',
+        kind: 'request',
+        request_id: bridgeRequestId(req),
+      });
+    }
+    // Without an intervention point the engine's receipt carries a
+    // hardcoded default (`agent_startup`), which reads as a real
+    // observation of a point that was never named. Reject it instead.
+    if (typeof body.intervention_point !== 'string' || body.intervention_point.length === 0) {
+      return sendJson(res, 400, {
+        error: 'intervention_point is required',
+        kind: 'request',
+        request_id: bridgeRequestId(req),
+      });
+    }
+    return next();
+  });
+
+  app.use('/api/acs', acsRouter);
+
+  // The coordinator's JSON 404 for anything under /api/acs the router does
+  // not serve. express's default is an HTML page.
+  app.use('/api/acs', (req, res) => sendJson(res, 404, {
+    error: 'not found',
+    kind: 'request',
+    request_id: bridgeRequestId(req),
+  }));
+
+  // The coordinator's JSON error envelope. This is the error handler
+  // (four arguments), so express routes body-parser failures here instead
+  // of rendering its HTML error page. The message is the error's own
+  // message; the STACK is never included, because the stack carries the
+  // container's absolute paths.
+  app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+    const status = err && err.status && Number.isInteger(err.status) ? err.status : 400;
+    return sendJson(res, status, {
+      error: (err && err.message) || 'failed to read request body',
+      kind: 'request',
+      request_id: bridgeRequestId(req),
+    });
+  });
+
+  _acsBridgeApp = app;
+  return app;
+}
+
+let _acsBridgeApp = null;
+
+/**
+ * The coordinator's request id, as seen by the delegated app.
+ *
+ * The raw handler owns the request id (it generates one, or accepts a
+ * client-supplied UUID v4). The bridge reads it back off the request so
+ * the delegated surface's envelopes carry the SAME id as the coordinator's
+ * own — otherwise a client correlating a 400 from the bridge with the
+ * coordinator's logs would find two different ids.
+ *
+ * @param {Object} req - The request.
+ * @returns {string|null} The request id.
+ */
+function bridgeRequestId(req) {
+  const header = req && req.headers ? req.headers['x-request-id'] : null;
+  return typeof header === 'string' && header.length > 0 ? header : null;
+}
+
+/**
+ * Delegate one request to the ACS express app.
+ *
+ * Called ONLY from inside the gated branch of the raw handler.
+ *
+ * @param {Object} req - The request.
+ * @param {Object} res - The response.
+ * @returns {Promise<void>} Resolves when the response has been sent.
+ */
+async function handleAcsRequest(req, res) {
+  let app;
+  try {
+    app = getAcsBridgeApp();
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[aware-coordinator] ACS bridge unavailable:', err.message);
+    return sendJson(res, 500, {
+      error: 'the ACS intervention surface is unavailable',
+      kind: 'internal',
+      request_id: bridgeRequestId(req),
+    });
+  }
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    res.on('finish', finish);
+    res.on('close', finish);
+    try {
+      app(req, res);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[aware-coordinator] ACS bridge fault:', err.message);
+      if (!res.headersSent) {
+        sendJson(res, 500, {
+          error: 'the ACS intervention surface failed',
+          kind: 'internal',
+          request_id: bridgeRequestId(req),
+        });
+      }
+      finish();
+    }
+  });
+}
+
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB — coordinator inputs are prompts, not file uploads
 
 // SEC-002: Bearer-token auth
@@ -394,6 +589,18 @@ export async function startServer(opts = {}) {
           kind: 'auth',
           request_id: requestId,
         });
+      }
+      // ADR-094 section 3 item 1: the ACS intervention surface, delegated
+      // INSIDE the gated branch -- after the coordinator's bearer check,
+      // never before it and never on a separate listener. Section 2.8
+      // MEASURED that delegating before the gate (or on its own listener)
+      // answers an unauthenticated POST /api/acs/evaluate with 200 on a
+      // port published as 0.0.0.0:18081.
+      if (req.url.startsWith('/api/acs')) {
+        // The delegated surface reports the coordinator's request id, so
+        // hand it down rather than letting it mint a second one.
+        req.headers['x-request-id'] = requestId;
+        return await handleAcsRequest(req, res);
       }
       // SC-MOD-001: rate limit /coordinate only (skip /health,
       // /version, /budget/status — those are cheap liveness/introspection

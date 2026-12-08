@@ -17,7 +17,7 @@ Agent Control Specification (ACS) and Agent Hooks
   Licensed under the MIT License
 
   AWARE includes copies of JSON Schema documents from these projects under
-  docs/acs/schemas/. They are unmodified. The full MIT licence text is at
+  src/acs/schemas/. They are unmodified. The full MIT licence text is at
   docs/acs/LICENSE.acs, and the provenance of every vendored file — with
   its upstream path, commit and SHA-256 — is recorded in docs/acs/VENDORED.md.
 

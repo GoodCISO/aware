@@ -619,7 +619,7 @@ class AcsDecisionEngine {
    * Build the ACS receipt for one evaluation.
    *
    * The receipt schema is the Agent Hooks interception-record schema
-   * (docs/acs/schemas/interception-record.schema.json).
+   * (src/acs/schemas/interception-record.schema.json).
    *
    * @param {Object} verdict - The ACS verdict.
    * @param {Object} input - The evaluation input.

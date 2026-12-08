@@ -7,7 +7,7 @@
 // "MAY derive an audit record from each evaluation", and points at
 // AGENT-HOOKS-0.1 section 10.3 for the record shape. That shape is the
 // Agent Hooks INTERCEPTION RECORD, vendored at
-// docs/acs/schemas/interception-record.schema.json.
+// src/acs/schemas/interception-record.schema.json.
 //
 // THE RECEIPT IS PAYLOAD-FREE
 // ---------------------------

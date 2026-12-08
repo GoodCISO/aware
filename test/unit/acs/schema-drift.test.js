@@ -22,7 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const SCHEMA_DIR = path.join(__dirname, '..', '..', '..', 'docs', 'acs', 'schemas');
+const SCHEMA_DIR = path.join(__dirname, '..', '..', '..', 'src', 'acs', 'schemas');
 
 /**
  * The pinned SHA-256 of every vendored schema.

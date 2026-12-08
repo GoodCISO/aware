@@ -106,6 +106,40 @@ COPY scripts/chain-depth-census.js ./scripts/chain-depth-census.js
 # keeps each tree independent of the others' file lists.
 COPY src/policies ./src/policies
 COPY db ./db
+# ADR-094 §3 items 1 and 3: the COORDINATOR hosts the ACS intervention
+# surface (src/api/routes/acs.js), so the image must ship the route's WHOLE
+# dependency closure. Measured against the running image before this change
+# (docker exec aware-2-coordinator ls /app/src):
+#     audit  budget  config  coordinator  db  policies  trainer
+# -- none of src/acs, src/api, src/compliance, src/election or src/kill-switch.
+#
+# The closure, and why each tree is here:
+#   src/acs         the adapter: decision engine, approval seam, receipt,
+#                   validator -- and the PINNED SCHEMAS (src/acs/schemas/),
+#                   which the engine reads AT REQUEST TIME and without which
+#                   every evaluation fails closed (ADR-094 §2.6)
+#   src/api         the ACS ROUTER itself (src/api/routes/acs.js)
+#   src/compliance  the AST10 / ATLAS mappers the tool_dispatch record is
+#                   keyed on (src/policies/tool-observation-proxy.js)
+#   src/election    required by src/kill-switch (RevocationEntry)
+#   src/kill-switch RevocationService, required by src/acs/decision-engine.js
+#   src/monitoring  required by src/compliance/evidence-collector.js
+#
+# src/policies/tool-observation-runtime.js is REQUIRED by the route
+# (src/api/routes/acs.js) and calls it at line 154; it was missing from the
+# image, which is a different failure from the schema one -- the route would
+# not MOUNT at all. It ships with the rest of src/policies above.
+#
+# The per-tree package.json files are part of the closure and are copied
+# WITH their trees: they carry the {"type":"commonjs"} scope markers the
+# coordinator image needs (see the MODULE SCOPES comment in the runtime
+# stage). COPY of a directory copies its files, including package.json.
+COPY src/acs ./src/acs
+COPY src/api ./src/api
+COPY src/compliance ./src/compliance
+COPY src/election ./src/election
+COPY src/kill-switch ./src/kill-switch
+COPY src/monitoring ./src/monitoring
 # Bake the Modal training config into the image so the trainer's
 # default `config.trainer.configPath` (`config/modal-training.json`,
 # resolved to /app/config/modal-training.json) is always readable.
@@ -145,6 +179,24 @@ RUN mkdir -p /opt/aware/weights/active && chown -R aware:aware /opt/aware
 # tries to open the JSONL file. Pre-creating + chowning here means
 # the first write succeeds without operator intervention.
 RUN mkdir -p /data/awareness-pairs && mkdir -p /data/audit && chown -R aware:aware /data
+# ADR-094 §3 item 6 / §2.7: the tool-observation log needs a WRITABLE sink.
+#
+# src/policies/tool-audit-logger.js defaults logDir to '/aware/logs/audit'.
+# That path does not exist and cannot be created in the container
+# (mkdir: can't create directory '/aware/': Permission denied), and
+# ensureLogDir SWALLOWS the failure -- so every tool-log write failed
+# silently. Measured: "Failed to flush audit log: ENOENT ... open
+# '/aware/logs/audit/observations-<date>.jsonl'".
+#
+# The sink lives under /data, which the coordinator owns read-write, and the
+# path is exported so the logger is configured from the coordinator's
+# environment rather than hardcoded to the unwritable default. The DECISION
+# CHAIN is a DIFFERENT sink (AUDIT_DIR=/data/audit) and is unaffected.
+#
+# The tool log is kept OUT of the shared audit volume: that volume is
+# mounted read-only into the gateway, and the gateway must not be able to
+# write the evidence trail (C-step finding #16).
+RUN mkdir -p /data/tool-logs/audit && chown -R aware:aware /data/tool-logs
 # Carry the Modal training config (baked in the build stage) into the
 # runtime image. The build stage's `COPY config/modal-training.json
 # ./config/modal-training.json` lands the file at
@@ -163,6 +215,29 @@ COPY --from=build --chown=aware:aware /build/config/rlm.schema.json /app/config/
 RUN mkdir -p /src && ln -s /app/rl-pipeline /src/rl-pipeline
 
 # Minimal package.json so ESM is honored (coordinator source is .js with ESM syntax)
+#
+# MODULE SCOPES (ADR-094 implementation, card t_fc1cd412)
+# ---------------------------------------------------------
+# This file says {"type":"module"}, which makes EVERY .js file under /app
+# ESM unless a nearer package.json says otherwise. The coordinator's own
+# trees (src/coordinator, src/db, src/budget, src/trainer) ARE ESM and are
+# unaffected.
+#
+# The trees the ACS route needs are CommonJS (module.exports). Under this
+# package.json they were re-classified as ESM, and the failure is SILENT:
+# `require('/app/src/policies/tool-observation-proxy.js')` returned an EMPTY
+# namespace object -- `{}` -- with no error. Measured in the running
+# container before this change:
+#     docker exec aware-2-coordinator node -e "console.log(Object.keys(require('/app/src/policies/tool-observation-proxy.js')))"
+#     -> []
+# A module that "loads" and exports nothing is the worst shape of this
+# defect: the route would mount and then fail at call time.
+#
+# The fix is the per-tree {"type":"commonjs"} marker that ships with each
+# of those trees (src/acs, src/api, src/compliance, src/election,
+# src/kill-switch, src/monitoring, src/policies). src/audit/package.json
+# already does exactly this for the decision logger -- the marker is the
+# repo's existing idiom for this, not a new one.
 RUN echo '{"type":"module","name":"aware-coordinator","private":true}' > /app/package.json
 
 USER aware
@@ -177,7 +252,13 @@ EXPOSE 8080
 # coordinator publicly MUST set COORDINATOR_HOST=0.0.0.0 explicitly and
 # place an authenticating reverse proxy in front.
 #
-ENV COORDINATOR_HOST=127.0.0.1 \
+# AWARE_TOOL_LOG_DIR: the tool-observation log's writable sink (ADR-094
+# §3 item 6). The logger's default is '/aware/logs/audit', which does not
+# exist in the container and cannot be created by the non-root 'aware' user,
+# so every tool-log write failed silently. This points it at a path the
+# coordinator owns.
+ENV AWARE_TOOL_LOG_DIR=/data/tool-logs/audit \
+    COORDINATOR_HOST=127.0.0.1 \
     COORDINATOR_PORT=8080 \
     AWARE_REQUEST_TIMEOUT_MS=120000 \
     AWARE_REQUEST_COST_CAP_USD=1.0 \

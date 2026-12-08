@@ -61,8 +61,13 @@ chk("C7 ADR-094 namespace was free before the introducing commit",
 chk("C7 the tree carrying ADR-094 has exactly one ADR-094 doc",
     sh("git ls-tree -r --name-only HEAD | grep -c 'ADR-094' || true"),
     "1")
+# Scope: C7b asks whether any LIVE DOCUMENT cites ADR-094 with another
+# meaning. The probe directory is excluded wholesale, because a probe
+# necessarily NAMES the ADR it verifies: a scratch copy of this file
+# (e.g. a negative control) would otherwise make C7b fail on its own
+# presence — a failure that says nothing about the tree.
 chk("C7b no live doc cites ADR-094 with another meaning",
-    sh("grep -rn 'ADR-094' docs/ src/ test/ 2>/dev/null | grep -v 'ADR-094-aware-tool-observation' | grep -v 'ADR-084-aware-effect-verification.md' | grep -v 'verify-adr094-claims.py' | wc -l"), "0")
+    sh("grep -rn 'ADR-094' docs/ src/ test/ 2>/dev/null | grep -v '^test/probes/' | grep -v 'ADR-094-aware-tool-observation' | grep -v 'ADR-084-aware-effect-verification.md' | wc -l"), "0")
 
 # C8/C9: false receipt — id present, no record written, under a read-only AUDIT_DIR
 ro = tempfile.mkdtemp()

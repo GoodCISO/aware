@@ -176,6 +176,61 @@ function seedCleanBaseline() {
   return git(['rev-parse', 'origin/main'], REPO);
 }
 
+/**
+ * A SECOND repo fixture, with NO remote configured and NO remote-tracking
+ * refs at all.
+ *
+ * This is the shape that broke the hook: with `refs/remotes/` empty, the
+ * `git merge-base --octopus "$LOCAL_SHA" $(git for-each-ref ... refs/remotes/)`
+ * call degenerated to the single-argument form `git merge-base LOCAL_SHA`,
+ * which returns LOCAL_SHA ITSELF. The range became "SHA..SHA" — no files —
+ * and the hook reported "✓ Layer 2 (pre-push) passed." having scanned
+ * NOTHING, on a commit containing a known-blockable host-path leak.
+ *
+ * The shared REPO fixture has an `origin` remote and a populated
+ * `refs/remotes/origin/main`, so it CANNOT exercise that path.
+ */
+let BARE_REPO = null;
+
+function makeBareRepo() {
+  const dir = path.join(TMP, 'no-remote-refs');
+  fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
+  // The hook needs the repo's scripts/ and .gitleaks.toml to exist.
+  fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
+
+  const hookDest = path.join(dir, '.git/hooks/pre-push');
+  fs.copyFileSync(HOOK_SRC, hookDest);
+  fs.chmodSync(hookDest, 0o755);
+
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+
+  return dir;
+}
+
+/** Run the hook against the no-remote-refs repo, for a NEW branch. */
+function runHookNewRef(repo, localSha) {
+  try {
+    const out = execFileSync(
+      'bash',
+      [path.join(repo, '.git/hooks/pre-push'), 'origin', 'https://example.invalid/x.git'],
+      {
+        cwd: repo,
+        // A zero REMOTE_SHA is what git passes for a ref that does not yet
+        // exist on the remote.
+        input: `refs/heads/feature/leak ${localSha} refs/heads/feature/leak ${'0'.repeat(40)}\n`,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      }
+    );
+    return { code: 0, out };
+  } catch (e) {
+    return { code: e.status === undefined ? -1 : e.status, out: `${e.stdout || ''}${e.stderr || ''}` };
+  }
+}
+
 test('hook file exists and is executable-as-bash', () => {
   assert.ok(fs.existsSync(HOOK_SRC), 'scripts/hooks/pre-push must exist');
   const src = fs.readFileSync(HOOK_SRC, 'utf8');
@@ -308,6 +363,62 @@ test('the hook reports the ref it blocked, so an operator knows which push faile
   const { code, out } = runHookExpectingFailure(local, remote);
   assert.notStrictEqual(code, 0);
   assert.match(out, /refs\/heads\/main/, 'block message must name the offending ref');
+});
+
+test('FALSE PASS is fixed: with NO remote-tracking refs the hook still scans the pushed tree and BLOCKS a leak', { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // The defect this pins: the hook computed its diff base with
+  //   git merge-base --octopus "$LOCAL_SHA" $(git for-each-ref ... refs/remotes/)
+  // With an EMPTY refs/remotes/ list that degenerates to the single-argument
+  // form `git merge-base LOCAL_SHA`, which returns LOCAL_SHA ITSELF. The range
+  // became "SHA..SHA" — zero files — and the hook printed
+  //   "✓ Layer 2 (pre-push) passed."
+  // having scanned NOTHING, on a commit carrying a known-blockable pattern.
+  //
+  // The assertion is on the OUTPUT as well as the exit code: the original bug
+  // exited 0, so an exit-code-only assertion would have passed against the
+  // broken hook.
+  BARE_REPO = makeBareRepo();
+
+  // Only the leak file is committed. The fixture's scripts/ and
+  // .gitleaks.toml exist on disk but are deliberately NOT committed, so the
+  // pushed tree contains exactly one file — the leak.
+  fs.writeFileSync(path.join(BARE_REPO, 'leak.js'), LEAK);
+  git(['add', 'leak.js'], BARE_REPO);
+  git(['commit', '-qm', 'leak on a branch with no remote-tracking refs'], BARE_REPO);
+
+  // Assert the PRECONDITION the bug depends on: no remote-tracking refs.
+  const remoteRefs = git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/'], BARE_REPO);
+  assert.strictEqual(remoteRefs, '', 'fixture must have no remote-tracking refs');
+
+  const local = git(['rev-parse', 'HEAD'], BARE_REPO);
+  const { code, out } = runHookNewRef(BARE_REPO, local);
+
+  assert.notStrictEqual(code, 0,
+    `pre-push must block a leak when there is no remote-tracking ref (got exit ${code})\n${out}`);
+  assert.match(out, /pre-push blocked/, 'output must explain the block');
+  // The gitleaks step must actually have RUN, not been skipped.
+  assert.match(out, /gitleaks detect \(\d+ changed file\(s\)/,
+    `the gitleaks scan must have run over the pushed tree\n${out}`);
+  // It must have scanned the leak, i.e. it did not fall back to an empty range.
+  assert.match(out, /full diff vs empty tree/,
+    `the hook must fall back to the empty-tree range when there is no usable base\n${out}`);
+});
+
+test('the hook says so explicitly when there is genuinely nothing to scan', () => {
+  // A no-op ref update (the remote tip already equals the pushed commit) is a
+  // legitimate "nothing to scan". That must be an EXPLICIT decision, visible
+  // in the log — not an accident of the range arithmetic that looks
+  // identical to the false-pass case above.
+  const remote = seedCleanBaseline();
+  const local = git(['rev-parse', 'HEAD'], REPO);
+
+  const { code, out } = runHookExpectingFailure(local, local);
+  assert.match(out, /no-op update/,
+    `a no-op ref update must be labelled as such\n${out}`);
+  assert.match(out, /nothing to scan/,
+    `the hook must say it scanned nothing\n${out}`);
+  assert.strictEqual(code, 0,
+    `a no-op update is not a failure\n${out}`);
 });
 
 test('public-boundary checker supports --root so blob paths report repo-relative', () => {

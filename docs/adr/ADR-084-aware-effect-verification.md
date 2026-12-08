@@ -214,11 +214,11 @@ The default image's entry point does reach the module: `src/api/index.js` requir
 
 (The npm package's own `main`, `src/index.js`, also reaches the module — it requires `src/api/index.js` — but it is a library entry point, not an image command.)
 
-**Loading the module is not instantiating it.** The default image loads `tool-observation-proxy.js` into the module cache, but nothing in `src/` ever constructs the proxy: the only construction sites in the tree are the factory `createToolObservationProxy` (`src/policies/tool-observation-proxy.js:1401`), which has no caller in `src/`, and the `new ToolObservationProxy(...)` calls in `test/`. So the conclusion is unchanged — the capability is implemented and **NOT YET EXERCISED IN PRODUCTION** — but the reason is precisely "never instantiated", not "never reached".
+**Loading the module is not instantiating it.** *(SUPERSEDED 2026-12-08 — see §4.2. The paragraph below records the state as of this ADR's writing; the proxy now HAS a runtime caller, and the capability IS exercised in production. The reasoning is kept because it is what the gap was, and how it was found.)* The default image loads `tool-observation-proxy.js` into the module cache, but nothing in `src/` ever constructs the proxy: the only construction sites in the tree are the factory `createToolObservationProxy` (`src/policies/tool-observation-proxy.js:1401`), which has no caller in `src/`, and the `new ToolObservationProxy(...)` calls in `test/`. So the conclusion is unchanged — the capability is implemented and **NOT YET EXERCISED IN PRODUCTION** — but the reason is precisely "never instantiated", not "never reached".
 
 This is pre-existing and it is **not** a reason to withdraw the capability: the code is correct, the tests exercise it directly, and the proxy is the designated observation point for exactly this kind of evidence. But it **is** a reason the register must not say the gateway is doing it. Hence the second paragraph above.
 
-Wiring the proxy into a runtime path is a separate piece of work, and it is not this ADR's job.
+Wiring the proxy into a runtime path is a separate piece of work, and it is not this ADR's job. *(DONE — §4.2, card t_b1914e16, 2026-12-08.)*
 
 ### 4.2 How the gap was closed (2026-12-08, card t_b1914e16)
 

@@ -603,6 +603,148 @@ test('the digest carries types_total, so a changed type COUNT is detected', () =
   assert.notStrictEqual(three.digest, two.digest);
 });
 
+test('types_total counts the SAMPLED types, so it is bounded by the sample window', (t) => {
+  // ADR-084 §2.2's field table used to call `types_total` "unbounded".
+  // It is not: the type set is collected over the first `MAX_ITEMS`
+  // items only, so the count is bounded by the SAMPLE, not by the
+  // state. This test is the falsifiable control for that row.
+  //
+  // Two cases, both measured:
+  //
+  //   1000 items, 1000 distinct types  -> types_total = 512
+  //   600 items, first 512 all 'common',
+  //          last 88 distinct 'lateN'    -> types_total = 1
+  //
+  // The second case is the one that matters: the state holds 89
+  // distinct types, but the count says 1 - and `types_truncated` is
+  // FALSE, because the projection bound was not reached. A reader
+  // taking `types_total: 1` as "the state holds one type" is wrong,
+  // and the flag does not warn them.
+  //
+  // WHAT THIS TEST CONSTRAINS: the ADR's §2.2 row, which states the
+  // sample window as the literal 512. The expectation is pinned to
+  // that LITERAL - not to the imported `MAX_ITEMS` - because an
+  // assertion that reads the constant it is measuring tracks whatever
+  // the constant is, and pins nothing. If `MAX_ITEMS` moves, this test
+  // goes RED and the ADR's row has to be re-stated to match.
+  //
+  // `t_ddae3fc0` (fingerprint v2) DELETES the cap. This test must not
+  // obstruct that: when `MAX_ITEMS` is gone the sampled-types claim
+  // this card makes no longer describes the module, so the test skips
+  // and the ADR's row is the thing that has to change.
+  if (MAX_ITEMS === undefined) {
+    t.skip('the sample cap has been removed (fingerprint v2) - the ADR row must be re-stated');
+    return;
+  }
+
+  const SAMPLE = 512;
+  assert.strictEqual(MAX_ITEMS, SAMPLE,
+    'the sample window the ADR states as 512 must not move without the ADR being re-stated');
+
+  const many = Array.from({ length: 1000 }, (_, i) => ({ kind: `t${i}` }));
+  assert.strictEqual(fingerprint(many).types_total, SAMPLE,
+    'the count must be bounded by the sample window, not by the state');
+
+  const late = [];
+  for (let i = 0; i < SAMPLE; i += 1) late.push({ kind: 'common' });
+  for (let i = 0; i < 88; i += 1) late.push({ kind: `late${i}` });
+
+  const fp = fingerprint(late);
+  assert.strictEqual(fp.types_total, 1,
+    'the types beyond the sample window must not be counted');
+  assert.strictEqual(fp.types_truncated, false,
+    'the projection bound was not reached, so the flag stays false even ' +
+    'though the sample window was');
+
+  // The state really does hold 89 distinct types - the count is not
+  // measuring the state, it is measuring the sample.
+  const distinct = new Set(late.map((item) => item.kind));
+  assert.strictEqual(distinct.size, 89,
+    'the fixture must hold more distinct types than the count reports');
+});
+
+test('removing types_total from the pre-image changes the digest VALUE', () => {
+  // The NEGATIVE CONTROL for the `digestOf` comment, which used to say
+  // that removing `types_total` from the pre-image "changes no digest
+  // and fails no test". The first half of that was false: the mutation
+  // re-hashes every state, so a digest written under one pre-image is
+  // not reproducible under the other.
+  //
+  // The comment now claims two separate things:
+  //
+  //   1. the digest VALUE changes (this test), and
+  //   2. the digest's ability to tell two states apart does not.
+  //
+  // HALF 1 is discharged here. The pre-image is reconstructed so the
+  // VALUE claim can be checked against the module's OWN digest - if the
+  // pre-image ever stops carrying the count, `hash(preImage(true))`
+  // stops equalling `fp.digest` and this test goes RED.
+  //
+  // HALF 2 is discharged by the module's own digest, NOT by comparing
+  // two locally reconstructed hashes. An earlier version of this test
+  // compared two reconstructions, so the module's digest was never an
+  // operand: the assertion could not fail for the reason it named
+  // (it stayed green even with the digest computed over the
+  // PROJECTION). The assertion below therefore asks the MODULE to
+  // fingerprint two states that only the FULL type set can tell apart.
+  const crypto = require('node:crypto');
+  const state = [{ kind: 'a' }, { kind: 'b' }];
+  const fp = fingerprint(state);
+
+  assert.ok(fp.types.length <= MAX_TYPES,
+    'the fixture must hold fewer types than the projection bound, so the ' +
+    'summary carries the FULL type set');
+
+  const preImage = (withTotal) => JSON.stringify({
+    count: fp.count,
+    magnitude: fp.magnitude,
+    types: fp.types,
+    ...(withTotal ? { types_total: fp.types_total } : {})
+  });
+  const hash = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
+  // The reconstruction must be FAITHFUL: the module's own digest has to
+  // be the hash of the pre-image WITH types_total. If the pre-image's
+  // shape ever changes, this fails here rather than silently passing a
+  // comparison between two reconstructions that are both wrong.
+  assert.strictEqual(hash(preImage(true)), fp.digest,
+    'the digest must be the hash of the pre-image that carries types_total');
+
+  // THE CLAIM. Removing `types_total` from the pre-image changes the
+  // digest's VALUE.
+  assert.notStrictEqual(hash(preImage(false)), fp.digest,
+    'removing types_total from the pre-image must change the digest value - ' +
+    'if this ever passes, the digest is not carrying the count');
+
+  // And the SECOND half of the comment's claim, which is the one that
+  // makes the field REDUNDANT: without the count, two states with
+  // different SAMPLED type sets still do not collide. The full set is
+  // what discriminates, not the count.
+  //
+  // This asks the MODULE. The fixture is built in digest order so the
+  // 64-name projection is identical on both sides while the type sets
+  // beyond it differ: if the digest were computed over the projection
+  // (the defect PR #41 fixed), the module would return the SAME digest
+  // for both states and this assertion would fail.
+  const ordered = namesByDigestOrder(136);
+  const base = ordered.slice(0, MAX_TYPES);
+  const extrasA = ordered.slice(MAX_TYPES, 100);
+  const extrasB = ordered.slice(100, 136);
+
+  const a = fingerprint([...base, ...extrasA].map(kind => ({ kind })));
+  const b = fingerprint([...base, ...extrasB].map(kind => ({ kind })));
+
+  // The fixture must be a collision candidate for the cheap fields, or
+  // the assertion below would pass for the wrong reason.
+  assert.deepStrictEqual(a.types, b.types, 'the projection must be identical');
+  assert.strictEqual(a.types_total, b.types_total, 'the type count must be identical');
+  assert.strictEqual(a.count, b.count, 'the item count must be identical');
+
+  assert.notStrictEqual(a.digest, b.digest,
+    'only the FULL sampled type set can tell these two states apart - ' +
+    'the count does not');
+});
+
 test('the fingerprint says whether the type set was truncated', () => {
   const many = Array.from({ length: 100 }, (_, i) => ({ kind: `kind-${i}` }));
   const fp = fingerprint(many);

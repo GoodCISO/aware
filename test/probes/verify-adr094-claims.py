@@ -1,4 +1,4 @@
-import os, json, subprocess, tempfile, shutil, urllib.request, urllib.error
+import os, sys, json, subprocess, tempfile, shutil, urllib.request, urllib.error
 
 # The repo root is derived from this file's own location, so the probe
 # carries no host-specific path (the pre-commit gitleaks rule
@@ -37,9 +37,30 @@ occ = sh("grep -rn 'executeTool' src/ | grep -v node_modules")
 chk("C6 executeTool appears only in a comment",
     "yes" if "host-adapter.js" in occ and ":19://" in occ else "no", "yes")
 
-# C7: ADR-094 free across every ref
-chk("C7 no ADR-094 doc on any ref",
-    sh("git log --all --oneline --diff-filter=A -- '*ADR-094*' | wc -l"), "0")
+# C7: ADR-094 was FREE before the commit that introduced it.
+#
+# The original claim ("no ADR-094 doc on any ref", asserted with
+# `git log --all --diff-filter=A -- '*ADR-094*' | wc -l == 0`) is FALSE on
+# any tree that carries ADR-094, because the commit that ADDS the probe is
+# the commit that ADDS the document.  The claim is re-scoped to the tree it
+# was actually for: the ADR-094 namespace was unused BEFORE the introducing
+# commit.  Measured on the introducing commit 61b69b3b: its parent tree has
+# 0 ADR-094 paths, and exactly one commit across every ref adds one.
+ADR094_GLOB = "*ADR-094*"
+_introducers = sh("git log --all --oneline --diff-filter=A -- '%s'" % ADR094_GLOB)
+_introducer_list = [l for l in _introducers.splitlines() if l.strip()]
+chk("C7 exactly one commit across every ref introduces an ADR-094 doc",
+    len(_introducer_list), 1)
+_introducer_sha = _introducer_list[0].split()[0] if len(_introducer_list) == 1 else ""
+# NOTE: `git ls-tree -- '*ADR-094*'` does NOT match a nested path
+# (docs/adr/ADR-094-....md) — the glob is matched against the full path.
+# Count with grep over the flat path list instead.
+chk("C7 ADR-094 namespace was free before the introducing commit",
+    sh("git ls-tree -r --name-only %s^ | grep -c 'ADR-094' || true" % _introducer_sha),
+    "0")
+chk("C7 the tree carrying ADR-094 has exactly one ADR-094 doc",
+    sh("git ls-tree -r --name-only HEAD | grep -c 'ADR-094' || true"),
+    "1")
 chk("C7b no live doc cites ADR-094 with another meaning",
     sh("grep -rn 'ADR-094' docs/ src/ test/ 2>/dev/null | grep -v 'ADR-094-aware-tool-observation' | grep -v 'ADR-084-aware-effect-verification.md' | grep -v 'verify-adr094-claims.py' | wc -l"), "0")
 
@@ -128,4 +149,8 @@ chk("C13 ESM reaches the CJS router via createRequire",
     subprocess.run(["node", "/tmp/vc13.mjs"], capture_output=True, text=True).stdout.strip().splitlines()[-1], "OK")
 
 print()
-print("ALL CLAIMS VERIFIED" if not fails else f"FAILED: {fails}")
+if fails:
+    print(f"FAILED: {fails}")
+    sys.exit(1)
+print("ALL CLAIMS VERIFIED")
+sys.exit(0)

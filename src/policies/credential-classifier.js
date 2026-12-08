@@ -86,10 +86,15 @@ function redact(payload) {
 function buildDecisionRecord(_finding, _actor) {
   return null;
 }
-
 // Named exports, written as `exports.NAME = ...` so Node's cjs-module-lexer
 // can detect them. That is what lets the ESM coordinator import them by
 // name from this CommonJS file.
+//
+// The `module.exports = { ... }` object form is NOT enough on its own: the
+// lexer cannot statically read names out of an object literal, so the ESM
+// named import (`import { classify } from './credential-classifier.js'` in
+// src/coordinator/index.js) would not resolve. Measured: the
+// `exports.NAME = ...` form yields the four names to BOTH load paths.
 exports.CLASSIFIER_VERSION = CLASSIFIER_VERSION;
 exports.classify = classify;
 exports.redact = redact;

@@ -44,6 +44,27 @@ stages (4 + 5) live behind the `--profile training` compose profile.
 
 ---
 
+## Which remote ships
+
+| Remote | Ships? |
+|---|---|
+| `origin` (internal gitea) | No — dev mirror |
+| `github` (GoodCISO/aware) | **Yes — the shipping remote** |
+
+A commit on `origin/main` is not published until it is also an ancestor of
+`github/main`. The two remotes have already diverged once in anger
+(2026-12-06: the wildcard-CORS fix lived only on the mirror while the
+shipping remote kept the vulnerable `app.use(cors())` for a day). Check
+before you assume a merge shipped:
+
+```bash
+git fetch origin main && git fetch github main
+scripts/ci/check-mirror-divergence.sh \
+    --mirror-ref origin/main --publish-ref github/main
+```
+
+Full discipline: [docs/security/branch-discipline.md](docs/security/branch-discipline.md).
+
 ## Setup (5 commands)
 
 ```bash

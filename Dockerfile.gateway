@@ -62,6 +62,7 @@ COPY --chown=aware:aware src/api          ./src/api
 COPY --chown=aware:aware src/config       ./src/config
 COPY --chown=aware:aware src/audit        ./src/audit
 COPY --chown=aware:aware src/agents       ./src/agents
+COPY --chown=aware:aware src/acs          ./src/acs
 COPY --chown=aware:aware src/compliance   ./src/compliance
 COPY --chown=aware:aware src/election     ./src/election
 COPY --chown=aware:aware src/kill-switch  ./src/kill-switch

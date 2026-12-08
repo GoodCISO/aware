@@ -60,8 +60,9 @@ const EventEmitter = require('events');
 /**
  * Classify an executor's RESULT as succeeded, failed, or unknown.
  *
- * A tool call can fail in several shapes, and this repo defines more
- * than one of them. The classifier knows the repo's own conventions:
+ * A tool call can fail in several shapes. The classifier knows the
+ * repo's own conventions, plus ONE generic gateway shape that this
+ * repo does not itself produce (marked below):
  *
  *   { success: false, ... }                    - the generic shape
  *   { ok: false, ... }                         - the coordinator's
@@ -69,11 +70,19 @@ const EventEmitter = require('events');
  *   { error: ... } with no success/ok          - this proxy's own
  *                                                 defaultExecutor, and
  *                                                 any other error result
- *   { status: 'error', ... }                   - a gateway shape
+ *   { status: 'error', ... }                   - a GENERIC gateway
+ *                                                 shape, not produced
+ *                                                 by this repo
  *
  * Anything else is UNKNOWN. Unknown is not success: the chain's
  * `outcome.success` is read by the CEF and CSV exports as a fact about
  * the call, so an unrecognised shape must not be reported as one.
+ *
+ * The `status: 'error'` shape is the ONE entry above that this repo
+ * does not itself produce (see the gate's own test). It is kept as a
+ * defensive guard for a generic upstream gateway envelope, and it is
+ * labelled as such so it is not read as one of this repo's own
+ * conventions.
  *
  * The error text is reduced to a short string because the raw error
  * object may be structured, and it travels into an audit record.
@@ -578,7 +587,8 @@ class ToolObservationProxy extends EventEmitter {
       // The CALL's own outcome, read from the executor's result.
       //
       // The executor reports failure by RETURNING a result, not by
-      // throwing, and this repo defines several failure shapes:
+      // throwing, and this repo defines several failure shapes, plus
+      // one generic gateway shape it does not itself produce:
       //
       //   { success: false, error }                     - the generic shape
       //   { error: 'NO_EXECUTOR_CONFIGURED', toolId }   - this proxy's own
@@ -587,7 +597,10 @@ class ToolObservationProxy extends EventEmitter {
       //                                                    run AT ALL
       //   { ok: false, error: {type, message} }         - the coordinator's
       //                                                    own convention
-      //   { status: 'error', statusCode: 502 }          - a gateway shape
+      //   { status: 'error', statusCode: 502 }          - a GENERIC gateway
+      //                                                    shape, not
+      //                                                    produced by this
+      //                                                    repo
       //
       // An unrecognised shape is UNKNOWN, not success. "true" was a
       // claim the code could not support, and the CEF and CSV exports

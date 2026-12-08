@@ -416,6 +416,68 @@ test('the chain records the coordinator own ok:false convention as a failure', a
   assert.match(record.outcome.errorMessage, /the model API failed/);
 });
 
+test('the chain records the GENERIC gateway status:error shape as a failure', async () => {
+  // { status: 'error', statusCode: 502 } is NOT a shape this repo
+  // produces - it is a generic upstream gateway envelope, kept as a
+  // defensive guard. It must still be detected as a failure, and it
+  // must be COVERED: removing the `rawResult.status === 'error'`
+  // clause has to turn this test red (see the ablation in the card).
+  //
+  // Asserted on the VALUE (outcome.outcome === 'failed', outcome
+  // .success === false), not on the presence of a key.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ status: 'error', statusCode: 502 })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record, 'the verification must be recorded');
+  assert.strictEqual(record.outcome.outcome, 'failed',
+    "the generic gateway shape must be classified as a failure");
+  assert.strictEqual(record.outcome.success, false,
+    'the record must not assert the call succeeded when it did not');
+  assert.match(record.outcome.errorMessage, /status 502/,
+    'the record must carry the gateway status code');
+});
+
+test('a NEGATIVE CONTROL: a status that is not "error" is not a failure', async () => {
+  // The status:error guard must key on the VALUE 'error', not on the
+  // mere presence of a `status` key. Without this, widening the guard
+  // to "any status" (or narrowing the classifier wholesale) would
+  // still pass the test above.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ status: 'completed', statusCode: 200 })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record);
+  assert.notStrictEqual(record.outcome.outcome, 'failed',
+    "a non-'error' status must not be classified as a failure");
+  assert.strictEqual(record.outcome.success, false,
+    "an unrecognised shape is unknown, and unknown must not assert success");
+});
+
 test('an UNRECOGNISED result shape is unknown, not a success', async () => {
   // The honest answer for a shape this repo does not define. The CEF
   // and CSV exports read outcome.success as a fact about the call, so

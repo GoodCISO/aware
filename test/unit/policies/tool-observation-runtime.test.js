@@ -142,6 +142,24 @@ test('runtime: a tool call writes a tool_dispatch chain record', async () => {
   assert.ok(record.decisionId, 'the record carries a decision id');
 });
 
+test('runtime: the dispatch record id reaches the caller', async () => {
+  // The chain write is fail-open, so a caller cannot tell from the
+  // verdict whether a record was written. The id is what makes the
+  // observation CORRELATABLE with the record it produced.
+  const { rt, sink } = runtimeWith();
+  const result = await rt.observeToolCall({
+    toolId: 'web_fetch',
+    parameters: { url: 'https://example.test/page' },
+    agentId: 'agent-1'
+  });
+  const record = sink.decisions.find((d) => d.action.type === 'tool_dispatch');
+  assert.ok(record, 'a tool_dispatch record was written');
+  assert.ok(result.dispatchDecisionId,
+    'the runtime must propagate the dispatch record id to the caller');
+  assert.strictEqual(result.dispatchDecisionId, record.decisionId,
+    'the propagated id must be the id of the record that was written');
+});
+
 test('runtime: the tool_dispatch record is the shape the AST10 mapper keys on', async () => {
   const { rt, sink } = runtimeWith();
   await rt.observeToolCall({

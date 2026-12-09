@@ -182,9 +182,13 @@ let s = fs.readFileSync(p, 'utf8');
 const before = s;
 
 // Drop `name: ctrl.name` from the FCA_AI_AGENTS mapper branch.
+// Drop the `name: ctrl.name` line from the FCA_AI_AGENTS mapper branch.
+// The comment block between `category: ctrlId,` and `name: ctrl.name,`
+// is matched loosely so the mutation does not depend on the comment's
+// wording (P177: a mutation that fails to apply is a false green).
 s = s.replace(
-  /(\n\s+category: ctrlId,\n)(\s+)name: ctrl\.name,\n(\s+categoryName: ctrl\.name,)/,
-  '$1$3');
+  /(\n\s+category: ctrlId,\n(?:\s*\/\/[\s\S]*?\n)?\s+)name: ctrl\.name,\n(\s+categoryName: ctrl\.name,)/,
+  '$1$2');
 
 if (s === before) { console.error('abl3: no replacement made'); process.exit(2); }
 fs.writeFileSync(p, s);
@@ -495,9 +499,13 @@ const p = process.argv[2];
 let s = fs.readFileSync(p, 'utf8');
 const before = s;
 
+// The scanned field set is now the shared GUARDED_CONTROL_FIELDS constant
+// (the union of both branches' field sets, t_46868563). Remove
+// 'regulatoryContext' from it, so the catalogue scan stops covering the
+// field the re-review's critical finding (C1) was about.
 s = s.replace(
-  /    const fields = \['name', 'description', 'regulatoryContext'\];/,
-  `    const fields = ['name', 'description'];`);
+  /const GUARDED_CONTROL_FIELDS = Object\.freeze\(\[\n  'name',\n  'description',\n  'paragraphTheme',\n  'regulatoryContext'\n\]\);/,
+  `const GUARDED_CONTROL_FIELDS = Object.freeze([\n  'name',\n  'description',\n  'paragraphTheme'\n]);`);
 
 if (s === before) { console.error('abl13: no replacement made'); process.exit(2); }
 fs.writeFileSync(p, s);
@@ -598,20 +606,19 @@ const before = s;
 //
 // The mutation is done by INDEX, not by regex (P177: a mutation that
 // fails to apply is a false green).
-const ANCHOR = '      assertScopeNoteIsDisclaimer(';
+// The disclaimer assertion at LOAD now lives in
+// `assertFrameworkDisclaimer` (t_46868563: the regulator's disclaimer
+// moved to `sourceCaveat`). Remove the CALL, so the assertion exists
+// and is never invoked — the exact state the reviewer measured.
+const ANCHOR = '      assertFrameworkDisclaimer(framework, framework.id);';
 const start = s.indexOf(ANCHOR);
 if (start === -1) {
   console.error('abl17: anchor not found');
   process.exit(2);
 }
-const end = s.indexOf(');', start);
-if (end === -1) {
-  console.error('abl17: could not delimit the call');
-  process.exit(2);
-}
 s = s.slice(0, start) +
-  '      // ablated: the load-time scope-note disclaimer assertion is removed' +
-  s.slice(end + 2);
+  '      // ablated: the load-time disclaimer assertion is removed' +
+  s.slice(start + ANCHOR.length);
 
 if (s === before) { console.error('abl17: no replacement made'); process.exit(2); }
 fs.writeFileSync(p, s);
@@ -683,9 +690,12 @@ const p = process.argv[2];
 let s = fs.readFileSync(p, 'utf8');
 const before = s;
 
+// The sanitiser's disclaimer assertion is now `assertFrameworkDisclaimer`
+// (the disclaimer moved to `sourceCaveat`, t_46868563). Remove the CALL:
+// the assertion exists and is never invoked at the point of emission.
 s = s.replace(
-  /  if \(typeof framework\.scopeNote === 'string' && framework\.scopeNote\.length > 0\) \{\n    assertScopeNoteIsDisclaimer\(\n      framework\.scopeNote,\n      `\$\{framework\.id\}\.scopeNote`\n    \);\n  \}\n/,
-  '  // ablated: the sanitiser scope-note disclaimer assertion is removed\n');
+  /  assertFrameworkDisclaimer\(framework, framework\.id\);/,
+  '  // ablated: the sanitiser disclaimer assertion is removed');
 
 if (s === before) { console.error('abl20: no replacement made'); process.exit(2); }
 fs.writeFileSync(p, s);

@@ -103,6 +103,74 @@ const BINDING_LANGUAGE_PATTERN =
   /\b(required|must|mandatory|shall|obligat\w*|non-?compliant|breach(?:es)?|binding)\b/i;
 
 /**
+ * The REGULATORY-CLAIM layer — a SECOND, narrower pattern.
+ *
+ * MEASURED (t_b52e6306, 2026-12-07). The base pattern covers the
+ * ADJECTIVE forms — `required`, `mandatory`, `must`, `shall`, `obligat*`,
+ * `non-compliant`, `breach`. It does NOT cover:
+ *
+ *   - the NOUN `requirement` / `requirements`;
+ *   - the VERB `require` / `requires` in the third person.
+ *
+ * The verb is deliberately NOT added wholesale: "consumers can require the
+ * agent to explain itself" is legitimate good-practice prose and carries
+ * no regulatory requirement on the firm. Adding `require\w*` would trade
+ * a silent false-negative for a loud false-positive.
+ *
+ * This layer therefore requires the REQUIREMENT to be attributed to a
+ * REGULATOR or to a REGULATORY/COMPLIANCE regime. "a regulatory
+ * requirement", "a compliance obligation" and "the regulator requires"
+ * have no benign reading in a control description: they are precisely
+ * the false compliance claim this guard exists to catch.
+ *
+ * `duty` is DELIBERATELY NOT included: "duty of care" is a legal concept
+ * that appears in benign governance prose.
+ *
+ * @type {RegExp}
+ */
+const REGULATORY_CLAIM_PATTERN =
+  /\b(regulator(?:y|s)?\s+requires?|regulatory\s+(?:requirement|obligation)s?|compliance\s+(?:requirement|obligation)s?|statutory\s+requirement)\b/i;
+
+/**
+ * The `binding` values that put a framework in scope for this guard.
+ *
+ * The guard is in scope by DECLARATION, never by framework id: a
+ * framework is Tier D when it declares `binding: 'advisory'`. That is
+ * the same marker ADR-089 §D4 / R-D1.2 uses, so the next advisory
+ * framework inherits this guard by setting one field — there is no
+ * second place to forget to update. (t_b52e6306.)
+ *
+ * @type {ReadonlySet<string>}
+ */
+const ADVISORY_BINDING_VALUES = Object.freeze(new Set(['advisory', 'non-binding']));
+
+/**
+ * The per-control fields this guard scans.
+ *
+ * `name`, `description` and `paragraphTheme` are the fields a control
+ * view renders on its own; `paragraphTheme` characterises what a
+ * regulator paragraph says, so it is subject to the same drift.
+ * `regulatoryContext` is a per-control string that reaches the operator
+ * in a control view, and it was the field the re-review's critical
+ * finding (C1) was about.
+ *
+ * The class-level guard (t_b52e6306) contributed `paragraphTheme` and
+ * `regulatoryContext`; the FCA-specific guard contributed the
+ * clause-level scan and the `relatedObligations` handling. The merged
+ * field set is the UNION — the card's instruction was "do not weaken
+ * any scan to make the merge easy", and a field set that is not the
+ * union is exactly that.
+ *
+ * @type {ReadonlyArray<string>}
+ */
+const GUARDED_CONTROL_FIELDS = Object.freeze([
+  'name',
+  'description',
+  'paragraphTheme',
+  'regulatoryContext'
+]);
+
+/**
  * The status-shaped term an advisory control may carry.
  *
  * ADR-089 §D4: no status in an advisory framework may be rendered as a
@@ -167,9 +235,30 @@ function isAdvisoryFramework(framework) {
  * @param {string} text
  * @returns {Array<{term: string, index: number}>}
  */
-function scanBindingLanguage(text) {
+function scanBindingLanguage(text, options = {}) {
   const findings = [];
   if (typeof text !== 'string' || text.length === 0) return findings;
+
+  // The REGULATORY-CLAIM layer is opt-out for DISCLAIMER fields.
+  //
+  // MEASURED (t_46868563, 2026-12-09): the layer's noun form
+  // (`regulatory obligations`) matches the FCA-D2 §1 status sentence,
+  // which NAMES obligations precisely in order to DENY them ("...replace
+  // firms' responsibility to meet their legal and regulatory
+  // obligations"). The clause-level scan exempts the clause the
+  // disclaimer shape covers, but the D2 §1 sentence spans THREE
+  // sentences and the noun sits in the third, so the negation scope does
+  // not reach it and the sentence scans as a finding.
+  //
+  // The class-level guard never hit this because it never ran the
+  // regulatory-claim layer against a disclaimer field — it used the
+  // layer on CONTROL fields and matched the scope note by SHAPE.
+  //
+  // So the layer is switched off for the framework's disclaimer field,
+  // where it is a false positive by construction, and stays ON
+  // everywhere else — including every control field, where it was
+  // measured to catch real false-compliance claims.
+  const includeRegulatoryClaim = options.includeRegulatoryClaim !== false;
 
   // A non-global regex with explicit index tracking: `matchAll` needs the
   // /g flag, and a shared global regex carries lastIndex between calls.
@@ -179,6 +268,20 @@ function scanBindingLanguage(text) {
     findings.push({ term: m[0], index: m.index });
     if (m.index === re.lastIndex) re.lastIndex += 1; // zero-width safety
   }
+
+  // The REGULATORY-CLAIM layer (t_b52e6306). Its terms (`regulatory
+  // requirement`, `compliance obligation`, `the regulator requires`) are
+  // not in the base pattern's vocabulary, so the two passes cannot
+  // double-count.
+  if (includeRegulatoryClaim) {
+    const reg = new RegExp(REGULATORY_CLAIM_PATTERN.source, 'gi');
+    while ((m = reg.exec(text)) !== null) {
+      findings.push({ term: m[0], index: m.index });
+      if (m.index === reg.lastIndex) reg.lastIndex += 1; // zero-width safety
+    }
+  }
+
+  findings.sort((a, b) => a.index - b.index);
   return findings;
 }
 
@@ -241,9 +344,12 @@ function assertCatalogueAdvisoryVocabulary(controls, options = {}) {
   for (const [controlId, control] of Object.entries(controls)) {
     if (!idPattern.test(controlId)) continue;
 
-    // `regulatoryContext` joins the scanned set: see the C1 note above.
-    const fields = ['name', 'description', 'regulatoryContext'];
-    for (const field of fields) {
+    // The scanned field set is the UNION of both branches' field sets
+    // (t_46868563): `name`, `description`, `regulatoryContext` from the
+    // FCA-specific guard, plus `paragraphTheme` from the class-level
+    // guard (t_b52e6306). A field set that is not the union is a
+    // weakened scan.
+    for (const field of GUARDED_CONTROL_FIELDS) {
       const value = control ? control[field] : undefined;
       if (typeof value !== 'string' || value.length === 0) continue;
       for (const f of scanBindingLanguage(value)) {
@@ -346,16 +452,21 @@ function sanitiseAdvisoryFrameworkEntry(framework) {
     );
   }
 
-  // R-D1.2: the scope note is load-bearing, and "the scope note is a
-  // disclaimer" must be a STRUCTURAL fact, not a documentary one.
-  // (reviewer major finding M3: `assertScopeNoteIsDisclaimer` was
-  // exported and never called.)
-  if (typeof framework.scopeNote === 'string' && framework.scopeNote.length > 0) {
-    assertScopeNoteIsDisclaimer(
-      framework.scopeNote,
-      `${framework.id}.scopeNote`
-    );
-  }
+  // R-D1.2: the framework's disclaimer is load-bearing, and "the entry
+  // carries the regulator's own disclaimer" must be a STRUCTURAL fact,
+  // not a documentary one. (reviewer major finding M3:
+  // `assertScopeNoteIsDisclaimer` was exported and never called.)
+  //
+  // The disclaimer lives on `sourceCaveat` (t_46868563 field-name
+  // decision; ADR-089 §D5). The check is RE-POINTED, not loosened: the
+  // same clause-level scan decides.
+  assertFrameworkDisclaimer(framework, framework.id);
+
+  // The scope note is a COVERAGE statement, not a disclaimer. It is
+  // still scanned, because an advisory framework must not make a
+  // regulatory claim from any of its own fields — but it is judged by
+  // the coverage rule, not the disclaimer rule.
+  assertAdvisoryScopeNoteIsCoverage(framework, framework.id);
 
   const sanitised = {};
   for (const field of ADVISORY_FRAMEWORK_EMITTED_FIELDS) {
@@ -372,11 +483,22 @@ function sanitiseAdvisoryFrameworkEntry(framework) {
   // catalogue injected by a test replaces `controls` but not
   // `controlIds`. Falling back to the objects keeps the count TRUE
   // rather than reporting a clean zero.
+  //
+  // The count must describe the catalogue that is ACTUALLY on the
+  // framework, not a stale id list. The guard branch took the id list
+  // first, with the control objects only as a fallback; that ordering
+  // is wrong once a framework carries BOTH (the FCA entry does: 31 ids
+  // and 31 controls), because a test that swaps in a stub catalogue
+  // replaces `controls` and leaves `controlIds` pointing at the real
+  // catalogue — so the count reported 31 for a one-control catalogue.
+  //
+  // The control OBJECTS are the catalogue. The id list is a convenience
+  // projection of them. So the objects are counted first, and the id
+  // list is the fallback for a framework whose objects are absent.
+  const objectCount = Object.keys(framework.controls || {}).length;
   const controlIds = framework.controlIds;
   const idCount = Array.isArray(controlIds) ? controlIds.length : 0;
-  sanitised.controlCount = idCount > 0
-    ? idCount
-    : Object.keys(framework.controls || {}).length;
+  sanitised.controlCount = objectCount > 0 ? objectCount : idCount;
 
   // Structural, not documentary: the sanitised entry must itself carry
   // no binding language.
@@ -750,7 +872,7 @@ const CLAUSE_BOUNDARY_PATTERN =
  *
  * @type {RegExp}
  */
-const OBLIGATION_NOUN_PATTERN = /^obligat(ion|ions)?$/i;
+const OBLIGATION_NOUN_PATTERN = /^(?:[a-z]+\s+)?obligat(ion|ions)?$/i;
 
 /**
  * Split a text into sentences.
@@ -829,8 +951,8 @@ function isDisclaimerClause(clause) {
  * @param {string} clause
  * @returns {boolean}
  */
-function clauseAssertsRequirement(clause) {
-  const hits = scanBindingLanguage(clause);
+function clauseAssertsRequirement(clause, options = {}) {
+  const hits = scanBindingLanguage(clause, options);
   if (hits.length === 0) return false;
   return hits.some((h) => !OBLIGATION_NOUN_PATTERN.test(h.term));
 }
@@ -864,7 +986,7 @@ function clauseAssertsRequirement(clause) {
  * @param {string} [path]
  * @returns {Array<{path: string, term: string, text: string}>}
  */
-function scanTextBindings(text, path = '$') {
+function scanTextBindings(text, path = '$', options = {}) {
   const findings = [];
   if (typeof text !== 'string' || text.length === 0) return findings;
 
@@ -877,7 +999,7 @@ function scanTextBindings(text, path = '$') {
 
     for (const clause of clauses) {
       const index = clauseIndex++;
-      const hits = scanBindingLanguage(clause);
+      const hits = scanBindingLanguage(clause, options);
 
       // A disclaimer clause is exempt, and it opens the negation scope
       // for the clauses it coordinates in this sentence.
@@ -890,7 +1012,7 @@ function scanTextBindings(text, path = '$') {
       if (hits.length === 0) continue;
 
       // Inside a denial, an obligation NOUN is part of the denial.
-      if (negationOpen && !clauseAssertsRequirement(clause)) continue;
+      if (negationOpen && !clauseAssertsRequirement(clause, options)) continue;
 
       // The denial does not reach this clause.
       negationOpen = false;
@@ -942,7 +1064,11 @@ function scanTextBindings(text, path = '$') {
  */
 function isDisclaimerScopeNote(scopeNote) {
   if (typeof scopeNote !== 'string' || scopeNote.length === 0) return false;
-  return scanTextBindings(scopeNote).length === 0;
+  // The regulatory-claim layer is off here: a disclaimer NAMES
+  // obligations and requirements in order to DENY them, and the noun
+  // forms of both are in that layer. See `scanBindingLanguage`'s
+  // options note (t_46868563).
+  return scanTextBindings(scopeNote, '$', { includeRegulatoryClaim: false }).length === 0;
 }
 
 /**
@@ -957,8 +1083,124 @@ function assertScopeNoteIsDisclaimer(scopeNote, subject = 'scopeNote') {
   throw new AdvisoryGateError(
     ADVISORY_ERROR_CODES.VOCABULATION_BREACH,
     `${subject} does not read as a disclaimer; an advisory framework's ` +
-      'scope note must deny that the guidance creates requirements',
+      'disclaimer must deny that the guidance creates requirements',
     { subject }
+  );
+}
+
+/**
+ * The framework field that carries the REGULATOR'S OWN DISCLAIMER.
+ *
+ * FIELD-NAME DECISION (t_46868563, 2026-12-09). The two sides of the FCA
+ * merge each put a DIFFERENT string on `scopeNote`:
+ *
+ *   - the GUARD branch put the regulator's D2 §1 status sentence there;
+ *   - the CATALOGUE put a COVERAGE-SCOPE statement there.
+ *
+ * They do different jobs, so they need two different names. ADR-089 §D5
+ * settles it: its field table names `sourceCaveat` as "the FCA-D2 §1
+ * status sentence, verbatim", and the coverage doc
+ * (docs/compliance/fca-ai-agents.md) already carries it there.
+ *
+ * So the DISCLAIMER contract moves to `sourceCaveat`, and `scopeNote`
+ * keeps the coverage-scope statement.
+ *
+ * The contract is RE-POINTED, not loosened: the same clause-level scan
+ * (`scanTextBindings`) decides, on the same shape, exactly as it did for
+ * `scopeNote`. Nothing was made more permissive. What changed is WHICH
+ * field the regulator's disclaimer must live on.
+ *
+ * `scopeNote` is NOT dropped from the guard: it is still scanned, because
+ * a coverage-scope statement on an advisory framework must not itself
+ * assert a requirement. That check is `assertAdvisoryScopeNoteIsCoverage`,
+ * below — it is a DIFFERENT assertion, because a coverage statement is
+ * not a disclaimer and judging it as one would be the very mistake this
+ * decision fixes.
+ */
+const ADVISORY_DISCLAIMER_FIELD = 'sourceCaveat';
+
+/**
+ * Is this framework's DISCLAIMER field (the regulator's own words) a
+ * disclaimer?
+ *
+ * @param {Object} framework
+ * @returns {boolean}
+ */
+function hasDisclaimerField(framework) {
+  if (!framework || typeof framework !== 'object') return false;
+  const value = framework[ADVISORY_DISCLAIMER_FIELD];
+  return typeof value === 'string' && value.length > 0;
+}
+
+/**
+ * Assert the framework carries the regulator's disclaimer, and that it
+ * reads as one.
+ *
+ * @param {Object} framework
+ * @param {string} [subject]
+ * @throws {AdvisoryGateError}
+ */
+function assertFrameworkDisclaimer(framework, subject = 'framework') {
+  const id = (framework && framework.id) || subject;
+  if (!hasDisclaimerField(framework)) {
+    throw new AdvisoryGateError(
+      ADVISORY_ERROR_CODES.VOCABULATION_BREACH,
+      `${id} carries no ${ADVISORY_DISCLAIMER_FIELD}; an advisory framework ` +
+        'must carry the regulator\'s own disclaimer',
+      { subject: `${id}.${ADVISORY_DISCLAIMER_FIELD}` }
+    );
+  }
+  assertScopeNoteIsDisclaimer(
+    framework[ADVISORY_DISCLAIMER_FIELD],
+    `${id}.${ADVISORY_DISCLAIMER_FIELD}`
+  );
+}
+
+/**
+ * Assert the framework's SCOPE statement does not assert a requirement.
+ *
+ * This is NOT the disclaimer check. A coverage-scope statement describes
+ * what AWARE does and does not cover; the only reason it is scanned at
+ * all is that an advisory framework must not make a regulatory claim from
+ * any of its own fields. A scope statement that said "the firm must
+ * implement every theme" would be a false compliance claim exactly like
+ * a binding-language control description.
+ *
+ * So the scope statement is scanned with the SAME binding-language scan
+ * and the SAME disclaimer exemption — but it is NOT required to be a
+ * disclaimer, because a coverage statement legitimately has no denial
+ * clause to offer.
+ *
+ * @param {Object} framework
+ * @param {string} [subject]
+ * @throws {AdvisoryGateError}
+ */
+function assertAdvisoryScopeNoteIsCoverage(framework, subject = 'framework') {
+  const id = (framework && framework.id) || subject;
+  const note = framework && framework.scopeNote;
+  if (typeof note !== 'string' || note.length === 0) return;
+
+  // `scanTextBindings` applies the disclaimer exemption PER CLAUSE and
+  // returns only the clauses that ASSERT a requirement. So a scope
+  // statement carrying the standing advisory caveat ("Advisory good
+  // practice, not a regulatory requirement") produces NO finding — the
+  // caveat denies a requirement and is exempt — while a scope statement
+  // that said "the firm must implement every theme" produces one.
+  //
+  // The exemption is NOT widened here: it is the same per-clause
+  // exemption the disclaimer check uses, and a caveat sitting NEXT TO a
+  // requirement assertion still does not cover the assertion.
+  const findings = scanTextBindings(note);
+  if (findings.length === 0) return;
+  const offending = findings;
+
+  throw new AdvisoryGateError(
+    ADVISORY_ERROR_CODES.VOCABULATION_BREACH,
+    `${id}.scopeNote asserts a requirement (${offending
+      .map((f) => `"${f.term}"`)
+      .join(', ')}); an advisory framework's scope statement must not ` +
+      'present a coverage boundary as a regulatory obligation',
+    { subject: `${id}.scopeNote`, findings: offending }
   );
 }
 
@@ -1157,6 +1399,9 @@ module.exports = {
   ADVISORY_STATUS_TERM,
   AWARE_MINTED_PROVENANCE,
   BINDING_LANGUAGE_PATTERN,
+  REGULATORY_CLAIM_PATTERN,
+  ADVISORY_BINDING_VALUES,
+  GUARDED_CONTROL_FIELDS,
   ADVISORY_ERROR_CODES,
   ADVISORY_FRAMEWORK_EMITTED_FIELDS,
   AdvisoryGateError,
@@ -1178,6 +1423,10 @@ module.exports = {
   splitClauses,
   scanTextBindings,
   assertScopeNoteIsDisclaimer,
+  ADVISORY_DISCLAIMER_FIELD,
+  hasDisclaimerField,
+  assertFrameworkDisclaimer,
+  assertAdvisoryScopeNoteIsCoverage,
   assertProvenanceOnEmittedIds,
   assertReportCarriesCaveat,
   sanitiseAdvisoryFrameworkEntry

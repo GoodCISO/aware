@@ -61,6 +61,8 @@ const {
   assertTierABAllowed,
   isDisclaimerScopeNote,
   assertScopeNoteIsDisclaimer,
+  assertFrameworkDisclaimer,
+  assertAdvisoryScopeNoteIsCoverage,
   assertProvenanceOnEmittedIds,
   assertReportCarriesCaveat,
   sanitiseAdvisoryFrameworkEntry,
@@ -1632,43 +1634,117 @@ test('M2: the advisory framework still does NOT move the overall compliance scor
 // called, so "the scope note is a disclaimer" was documentary.
 // ---------------------------------------------------------------------------
 
-test('M3: the scope note is asserted to be a disclaimer AT THE POINT OF EMISSION', () => {
+test('M3: the DISCLAIMER is asserted to be a disclaimer AT THE POINT OF EMISSION', () => {
   // The sanitiser is the point of emission, so the assertion is
   // structural there.
+  //
+  // FIELD-NAME (t_46868563): the regulator's own disclaimer lives on
+  // `sourceCaveat`; `scopeNote` is the coverage-scope statement. The
+  // assertion is RE-POINTED at the disclaimer field — same clause-level
+  // scan, same strictness, not loosened.
   const mapper = getFrameworkMapper();
   const framework = mapper.getFramework('FCA_AI_AGENTS');
 
   assert.doesNotThrow(() => sanitiseAdvisoryFrameworkEntry(framework));
 
-  // And an EDITED scope note — one that asserts a requirement — fails
+  // And an EDITED disclaimer — one that asserts a requirement — fails
   // loudly instead of being published.
+  const edited = {
+    ...framework,
+    sourceCaveat: 'The firm must comply with every theme in this framework.'
+  };
+  assert.throws(
+    () => sanitiseAdvisoryFrameworkEntry(edited),
+    (err) => err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
+      // The SUBJECT is what distinguishes the disclaimer assertion from
+      // the generic render scan. Both throw the same error code, so the
+      // code alone pinned nothing — and the ablation proved it: removing
+      // the disclaimer assertion left the suite GREEN because the
+      // generic render scan caught the same string and threw the same
+      // code.
+      err.subject === 'FCA_AI_AGENTS.sourceCaveat',
+    'the refusal must come from the DISCLAIMER assertion, not the generic render scan'
+  );
+});
+
+test('M3: the sanitiser REFUSES a framework with NO disclaimer at all', () => {
+  // The disclaimer must be PRESENT, not merely well-formed when
+  // present. A future refactor that dropped `sourceCaveat` would
+  // otherwise leave the per-control scan as the only guard, and a
+  // consumer rendering a single control would have nothing to surface.
+  const mapper = getFrameworkMapper();
+  const framework = mapper.getFramework('FCA_AI_AGENTS');
+
+  const stripped = { ...framework };
+  delete stripped.sourceCaveat;
+
+  assert.throws(
+    () => sanitiseAdvisoryFrameworkEntry(stripped),
+    (err) => err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
+      err.subject === 'FCA_AI_AGENTS.sourceCaveat',
+    'a framework with no disclaimer must be refused'
+  );
+});
+
+test('M3: the SCOPE statement is judged by the COVERAGE rule, not the disclaimer rule', () => {
+  // The scope note is a coverage statement: what AWARE does and does
+  // not cover. It is NOT a disclaimer, so judging it as one would be
+  // the very mistake the field-name decision fixes. But it is still
+  // scanned, because an advisory framework must not make a regulatory
+  // claim from any of its own fields.
+  const mapper = getFrameworkMapper();
+  const framework = mapper.getFramework('FCA_AI_AGENTS');
+
+  // The real scope note passes the coverage rule.
+  assert.doesNotThrow(() => assertAdvisoryScopeNoteIsCoverage(framework));
+
+  // A scope statement that ASSERTS a requirement is caught.
   const edited = {
     ...framework,
     scopeNote: 'The firm must comply with every theme in this framework.'
   };
   assert.throws(
-    () => sanitiseAdvisoryFrameworkEntry(edited),
+    () => assertAdvisoryScopeNoteIsCoverage(edited),
     (err) => err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
-      // The SUBJECT is what distinguishes the scope-note assertion from
-      // the generic render scan. Both throw the same error code, so the
-      // code alone pinned nothing — and the ablation proved it: removing
-      // the scope-note assertion left the suite GREEN because the
-      // generic render scan caught the same string and threw the same
-      // code.
-      err.subject === 'FCA_AI_AGENTS.scopeNote',
-    'the refusal must come from the SCOPE-NOTE assertion, not the generic render scan'
+      err.subject === 'FCA_AI_AGENTS.scopeNote'
   );
 });
 
-test('M3: an EDITED scope note fails loudly AT LOAD (the mapper constructor)', () => {
-  // The load-time assertion is what makes "the scope note is a
-  // disclaimer" structural rather than documentary. (reviewer major
-  // finding M3: the assertion existed and was called from NOTHING, so
-  // the claim was documentary.)
+test('M3: an EDITED disclaimer fails loudly AT LOAD (the mapper constructor)', () => {
+  // The load-time assertion is what makes "the framework carries the
+  // regulator's disclaimer" structural rather than documentary.
+  // (reviewer major finding M3: the assertion existed and was called
+  // from NOTHING, so the claim was documentary.)
   //
   // The assertion runs in the FrameworkMapper CONSTRUCTOR, so the test
   // builds a mapper over an edited framework entry and asserts the
   // constructor throws.
+  //
+  // FIELD-NAME (t_46868563): the regulator's disclaimer lives on
+  // `sourceCaveat`; `scopeNote` is the coverage statement.
+  const mapperModule = require('../../../src/compliance/framework-mapper');
+  const framework = mapperModule.FRAMEWORKS.FCA_AI_AGENTS;
+  const previous = framework.sourceCaveat;
+
+  framework.sourceCaveat = 'The firm must comply with every theme in this framework.';
+  try {
+    assert.throws(
+      () => new mapperModule.FrameworkMapper(),
+      (err) => err instanceof AdvisoryGateError &&
+        err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
+        err.subject === 'FCA_AI_AGENTS.sourceCaveat',
+      'an edited disclaimer must fail loudly when the mapper is built'
+    );
+  } finally {
+    framework.sourceCaveat = previous;
+  }
+});
+
+test('M3: an EDITED scope statement fails loudly AT LOAD (the mapper constructor)', () => {
+  // The load-time check ALSO judges the coverage statement, by the
+  // coverage rule. A scope statement that asserts a requirement is a
+  // false compliance claim exactly like a binding-language control
+  // description, so it is caught at LOAD too.
   const mapperModule = require('../../../src/compliance/framework-mapper');
   const framework = mapperModule.FRAMEWORKS.FCA_AI_AGENTS;
   const previous = framework.scopeNote;
@@ -1680,10 +1756,31 @@ test('M3: an EDITED scope note fails loudly AT LOAD (the mapper constructor)', (
       (err) => err instanceof AdvisoryGateError &&
         err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
         err.subject === 'FCA_AI_AGENTS.scopeNote',
-      'an edited scope note must fail loudly when the mapper is built'
+      'an edited scope statement must fail loudly when the mapper is built'
     );
   } finally {
     framework.scopeNote = previous;
+  }
+});
+
+test('M3: a framework with NO disclaimer fails loudly AT LOAD', () => {
+  // The disclaimer must be PRESENT at load, not merely well-formed
+  // when present.
+  const mapperModule = require('../../../src/compliance/framework-mapper');
+  const framework = mapperModule.FRAMEWORKS.FCA_AI_AGENTS;
+  const previous = framework.sourceCaveat;
+
+  delete framework.sourceCaveat;
+  try {
+    assert.throws(
+      () => new mapperModule.FrameworkMapper(),
+      (err) => err instanceof AdvisoryGateError &&
+        err.code === ADVISORY_ERROR_CODES.VOCABULATION_BREACH &&
+        err.subject === 'FCA_AI_AGENTS.sourceCaveat',
+      'a framework with no disclaimer must fail loudly when the mapper is built'
+    );
+  } finally {
+    framework.sourceCaveat = previous;
   }
 });
 
@@ -1782,7 +1879,7 @@ test('m2: a MISSING regulatoryContext is ALLOWED (the field is optional)', () =>
 // the next reader does not assume the matrix is exercised.
 // ---------------------------------------------------------------------------
 
-test('m3: the advisory matrix branch is UNREACHABLE on the live mapping today', () => {
+test('m3: the advisory matrix branch carries NO compliance status on the live mapping', () => {
   const mapper = getFrameworkMapper();
 
   // The live mapping as SHIPPED. The `AWARE_COMPONENT_MAPPINGS` table
@@ -1790,6 +1887,20 @@ test('m3: the advisory matrix branch is UNREACHABLE on the live mapping today', 
   // `mapper.mappings` in place to inject an advisory mapping — so
   // `mapper.mappings` cannot be used here to answer "is the branch
   // reachable on the live mapping?".
+  //
+  // CHANGED at the FCA merge (t_46868563, 2026-12-09). The guard
+  // branch shipped with NO component mapped to FCA_AI_AGENTS, so the
+  // matrix branch was unreachable and this test pinned that fact. The
+  // CATALOGUE branch ships TEN components mapped to FCA_AI_AGENTS
+  // (ADR-089 §D3), so the branch is now LIVE and the branch is what
+  // stands between a Tier A/B `status` stamp and an advisory row.
+  //
+  // The assertion therefore INVERTS: rather than pinning "no component
+  // maps here", it pins the property that matters — every advisory row
+  // on the live mapping carries the advisory vocabulary and NO
+  // compliance status. A test that asserted "no component maps here"
+  // would now be asserting a FALSE property and would pass vacuously
+  // the moment the branch stopped being exercised.
   const shipped = require('../../../src/compliance/framework-mapper').AWARE_COMPONENT_MAPPINGS;
   const liveCitations = [];
   for (const [componentId, mapping] of Object.entries(shipped)) {
@@ -1797,12 +1908,33 @@ test('m3: the advisory matrix branch is UNREACHABLE on the live mapping today', 
       liveCitations.push(componentId);
     }
   }
-  assert.deepStrictEqual(
-    liveCitations,
-    [],
-    'if a component now maps to FCA_AI_AGENTS, this reachability note ' +
-      'is stale and the branch IS exercised — update the note'
+  assert.ok(
+    liveCitations.length > 0,
+    'the live mapping MUST carry at least one FCA_AI_AGENTS row; if it ' +
+      'does not, this test is vacuous — the branch would never be exercised'
   );
+
+  // THE property: on the LIVE mapping, the advisory matrix row carries
+  // the advisory vocabulary and never a Tier A/B `status`.
+  const liveMatrix = mapper.generateComplianceMatrix();
+  for (const componentId of liveCitations) {
+    const row = liveMatrix[componentId].FCA_AI_AGENTS;
+    assert.ok(row, `${componentId} must produce an advisory FCA matrix row`);
+    assert.ok(row.advisory, `${componentId}.FCA_AI_AGENTS must be marked advisory`);
+    assert.strictEqual(
+      row.binding,
+      'advisory',
+      `${componentId}.FCA_AI_AGENTS must carry the advisory binding`
+    );
+    assert.ok(
+      row.controls.every((c) => c.status === undefined),
+      `${componentId}.FCA_AI_AGENTS must not stamp a Tier A/B status`
+    );
+    assert.ok(
+      row.controls.every((c) => c.advisoryTerm),
+      `${componentId}.FCA_AI_AGENTS must stamp the advisory term on every control`
+    );
+  }
 
   // And the branch is still correct when a mapping exists: the row
   // carries the advisory vocabulary and NO compliance status.

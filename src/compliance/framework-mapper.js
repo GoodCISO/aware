@@ -6,10 +6,79 @@ const { AICM_V1_DOMAINS, AICM_V1_CONTROL_IDS } = require('./aicm-v1-catalog');
 const { MCP_TOP_10_CONTROLS, MCP_TOP_10_CONTROL_IDS } = require('./mcp-top10-catalog');
 const { ISO_42001_CONTROLS, ISO_42001_CONTROL_IDS } = require('./iso42001-catalog');
 
+// ADR-089 §D1 / R-D1.2: the Tier D advisory gate. The mapper needs
+// `isAdvisoryFramework` to keep an advisory (Tier D) framework out of
+// the Tier A/B surfaces, `assertTierABAllowed` as the structural
+// backstop at the point that stamps a Tier A/B `status` onto a control,
+// and the Tier D vocabulary constants for the advisory matrix row.
+const {
+  ADVISORY_CAVEAT,
+  ADVISORY_STATUS_TERM,
+  AWARE_MINTED_PROVENANCE,
+  isAdvisoryFramework,
+  assertTierABAllowed,
+  assertScopeNoteIsDisclaimer
+} = require('./advisory-gate');
+
+// ADR-089 §D6: the FCA catalogue is a separate deliverable (the catalogue
+// card). It is required TOLERANTLY here for the same reason
+// src/api/routes/compliance.js tolerates mcp-top10-classifier: a
+// top-level require of a missing module throws at load time and takes
+// the whole compliance surface down. The guard (this card) must be
+// landable BEFORE the catalogue exists — that is the ADR's explicit
+// sequencing instruction.
+let FCA_AI_AGENTS_CONTROLS = {};
+let FCA_AI_AGENTS_CONTROL_IDS = [];
+let fcaAiAgentsCatalogLoadError = null;
+try {
+  ({
+    FCA_AI_AGENTS_CONTROLS,
+    FCA_AI_AGENTS_CONTROL_IDS
+  } = require('./fca-ai-agents-catalog'));
+} catch (err) {
+  fcaAiAgentsCatalogLoadError = err.message;
+}
+
 /**
  * Compliance Framework Definitions
  */
 const FRAMEWORKS = {
+  // ADR-089 §D1 — FCA_AI_AGENTS is Tier D: advisory regulatory guidance.
+  // This entry is the GUARD card's surface (the `binding` flag the gate
+  // reads, the scope note, the ID scheme and its provenance). The control
+  // list itself is the CATALOGUE card's deliverable
+  // (src/compliance/fca-ai-agents-catalog.js) and is wired here only if
+  // that module is present — the guard must be landable BEFORE the
+  // catalogue exists, per ADR-089 §"Successor work" item 2.
+  //
+  // `binding: 'advisory'` is load-bearing (R-D1.2). The Tier D vocabulary
+  // gate (src/compliance/advisory-gate.js) reads this flag, not the
+  // framework id, so the next advisory framework is guarded by the same
+  // mechanism.
+  FCA_AI_AGENTS: {
+    id: 'FCA_AI_AGENTS',
+    name: 'FCA AI Agents — good practice and areas for improvement',
+    version: '2026-12-05',
+    source: 'https://www.fca.org.uk/publications/good-and-poor-practice/personal-ai-agents',
+    catalogRef: './fca-ai-agents-catalog',
+    // R-D1.2: the Tier D marker. Gates the renderer's vocabulary and
+    // refuses the Tier A/B render path.
+    binding: 'advisory',
+    // R-D1.2: reproduces the D2 §1 status sentence. It is a DISCLAIMER,
+    // not a requirement statement — which is why it necessarily names
+    // "requirements" and "obligations" in order to deny them.
+    scopeNote:
+      "The FCA's good-practice examples are illustrative and non-exhaustive; " +
+      "they do not create new requirements, prescribe a single model, or " +
+      "replace firms' responsibility to meet their legal and regulatory obligations.",
+    // R-D1.3: AWARE mints the IDs; the FCA publishes none.
+    controlIdScheme: 'FCA-AG-<family><nn>',
+    controlIdProvenance:
+      'AWARE-minted; the FCA publishes no control identifiers',
+    // Controls are supplied by the catalogue card's module when present.
+    controls: FCA_AI_AGENTS_CONTROLS,
+    controlIds: FCA_AI_AGENTS_CONTROL_IDS,
+  },
   CSA_AI_CM: {
     id: 'CSA_AI_CM',
     name: 'CSA AI Controls Matrix',
@@ -538,6 +607,39 @@ class FrameworkMapper {
   constructor() {
     this.frameworks = FRAMEWORKS;
     this.mappings = AWARE_COMPONENT_MAPPINGS;
+
+    // ADR-089 R-D1.2: the scope note is LOAD-BEARING — "the framework
+    // entry carries `binding: 'advisory'` AND a `scopeNote` that
+    // reproduces the D2 §1 status sentence".
+    //
+    // MEASURED DEFECT (reviewer major finding M3, t_045878ac):
+    // `assertScopeNoteIsDisclaimer` existed, was exported, and was
+    // called from NOTHING. "The scope note is a disclaimer" was a
+    // documentary claim, not a structural one — exactly the word the
+    // ADR uses for what it does not accept.
+    //
+    // The assertion is made HERE, at LOAD: an edited scope note fails
+    // loudly when the mapper is built, before any surface can serve
+    // it. It runs over every ADVISORY framework: a Tier A/B framework's
+    // scope note is a scope statement, not a disclaimer, and must not
+    // be judged by this rule.
+    this.assertAdvisoryScopeNotes();
+  }
+
+  /**
+   * Assert every advisory framework's scope note reads as a disclaimer.
+   *
+   * @throws {AdvisoryGateError}
+   */
+  assertAdvisoryScopeNotes() {
+    for (const framework of Object.values(this.frameworks)) {
+      if (!isAdvisoryFramework(framework)) continue;
+      if (typeof framework.scopeNote !== 'string' || framework.scopeNote.length === 0) continue;
+      assertScopeNoteIsDisclaimer(
+        framework.scopeNote,
+        `${framework.id}.scopeNote`
+      );
+    }
   }
 
   /**
@@ -555,6 +657,31 @@ class FrameworkMapper {
    */
   getFramework(frameworkId) {
     return this.frameworks[frameworkId] || null;
+  }
+
+  /**
+   * Did the FCA_AI_AGENTS catalogue module fail to load?
+   *
+   * MEASURED DEFECT (t_4989fe9d, 2026-12-06): `fcaAiAgentsCatalogLoadError`
+   * was assigned and then never read, so a catalogue that FAILED TO LOAD
+   * was indistinguishable from a catalogue with zero coverage. The
+   * report rendered `coverageBreakdown: {mapped:0,partial:0,gap:0,total:0}`
+   * with the standing caveat and no signal that the module had failed —
+   * a silent zero, which reads as "no coverage" rather than "the
+   * catalogue is missing".
+   *
+   * The tolerant `require` is CORRECT (ADR-089 sequences the guard before
+   * the catalogue); the variable just needed a surface. This is that
+   * surface.
+   *
+   * @returns {{loaded: boolean, error: string|null, controlCount: number}}
+   */
+  getAdvisoryCatalogueStatus() {
+    return {
+      loaded: fcaAiAgentsCatalogLoadError === null,
+      error: fcaAiAgentsCatalogLoadError,
+      controlCount: Object.keys(FCA_AI_AGENTS_CONTROLS).length
+    };
   }
 
   /**
@@ -678,6 +805,37 @@ class FrameworkMapper {
       }
     }
 
+    // ADR-089 §D8: FCA_AI_AGENTS exposes the catalogue's controls with
+    // their `polarity` and `awareness` (three-class: mapped | partial |
+    // gap). The list is empty until the catalogue card lands — the guard
+    // card deliberately does not invent controls.
+    //
+    // MEASURED DEFECT (t_4989fe9d, 2026-12-06): this branch exposed the
+    // theme name as `categoryName` only. Every other framework branch
+    // does the same, but for the OTHER frameworks `name` is a decorative
+    // duplicate of `categoryName`; here it is LOAD-BEARING. The Tier D
+    // renderer reads `control.name`, and the R-D1.1 AMENDED catalogue
+    // scan names the `name` field as one of the three fields that must
+    // be free of binding language. With `name` absent, the renderer's
+    // `assertNoBindingLanguage(control.name, ...)` was called with
+    // `undefined` and skipped — the name scan was VACUOUS on the exact
+    // surface the operator sees.
+    if (frameworkId === 'FCA_AI_AGENTS') {
+      for (const [ctrlId, ctrl] of Object.entries(framework.controls || {})) {
+        controls.push({
+          id: ctrlId,
+          category: ctrlId,
+          name: ctrl.name,
+          categoryName: ctrl.name,
+          description: ctrl.description,
+          polarity: ctrl.polarity || null,
+          awareness: ctrl.awareness || null,
+          relatedObligations: ctrl.relatedObligations || [],
+          regulatoryContext: ctrl.regulatoryContext || null
+        });
+      }
+    }
+
     // DORA uses Art.NN prefixed controls (matches mapping format)
     if (frameworkId === 'DORA') {
       for (const [ctrlId, ctrl] of Object.entries(framework.controls || {})) {
@@ -747,17 +905,93 @@ class FrameworkMapper {
         const framework = this.frameworks[frameworkId];
         if (!framework) continue;
 
-        matrix[componentId][frameworkId] = {
-          frameworkName: framework.name,
-          controls: controlIds.map(id => ({
-            id,
-            status: 'IMPLEMENTED' // Default status
-          }))
-        };
+        // ADR-089 §D1 / R-D1.2: an advisory (Tier D) framework may not
+        // carry a Tier A/B status. MEASURED DEFECT (t_4989fe9d,
+        // 2026-12-06): this matrix stamped `status: 'IMPLEMENTED'` on
+        // EVERY framework's controls, including an advisory one. A
+        // matrix row reading "FCA-AG-F02 — IMPLEMENTED" is exactly the
+        // regulatory misstatement the guard exists to prevent, and it
+        // was on a route the guard did not cover
+        // (GET /api/compliance/matrix).
+        //
+        // An advisory framework's matrix row carries the advisory
+        // vocabulary instead: the AWARE-side coverage class and the
+        // standing caveat, never a compliance status.
+        //
+        // REACHABILITY (reviewer minor finding m3, t_045878ac): no
+        // AWARE component maps to FCA_AI_AGENTS yet, so
+        // `generateComplianceMatrix()` never enters this branch on the
+        // live mapping today, and the matrix defect has no live path.
+        // The branch is still correct and still needed — the route
+        // (GET /api/compliance/matrix) IS reachable, and the mapping
+        // that makes the row appear is the mapper card's deliverable.
+        // The test for this branch INJECTS an advisory mapping so it is
+        // genuinely exercised rather than asserted on an empty set.
+        //
+        // MEASURED DEFECT (reviewer major finding M2, t_045878ac): this
+        // was a BRANCH with nothing behind it. The comment in
+        // src/compliance/advisory-gate.js claimed "a structural
+        // backstop at every point that stamps a Tier A/B status", and
+        // that claim was FALSE here: the matrix stamped
+        // `status: 'IMPLEMENTED'` with no refusal behind it. The
+        // backstop is now at the point that stamps the Tier A/B status,
+        // so removing this branch makes the stamp THROW rather than
+        // silently render "FCA-AG-F02 — IMPLEMENTED".
+        if (isAdvisoryFramework(framework)) {
+          matrix[componentId][frameworkId] = {
+            frameworkName: framework.name,
+            advisory: true,
+            binding: 'advisory',
+            advisoryTerm: ADVISORY_STATUS_TERM,
+            provenance: AWARE_MINTED_PROVENANCE,
+            caveat: ADVISORY_CAVEAT,
+            controls: controlIds.map(id => ({
+              id,
+              advisoryTerm: ADVISORY_STATUS_TERM,
+              provenance: AWARE_MINTED_PROVENANCE
+            }))
+          };
+          continue;
+        }
+
+        matrix[componentId][frameworkId] =
+          this.stampTierABMatrixRow(framework, controlIds);
       }
     }
 
     return matrix;
+  }
+
+  /**
+   * Stamp the TIER A/B compliance-matrix row for a framework.
+   *
+   * This is the Tier A/B STAMP, and it is a SEPARATE, NAMED method so
+   * that the backstop inside it can be tested directly. (reviewer major
+   * finding M2, t_045878ac: the backstop used to sit inline in
+   * `generateComplianceMatrix`, so no test could distinguish "the
+   * advisory branch was removed" from "the backstop was removed" — the
+   * assertion pinned neither.)
+   *
+   * `assertTierABAllowed` is the FIRST line: this method stamps
+   * `status: 'IMPLEMENTED'`, so an advisory framework is refused here
+   * rather than rendered as an implemented regulatory control.
+   *
+   * @param {Object} framework
+   * @param {Array<string>} controlIds
+   * @returns {Object}
+   */
+  stampTierABMatrixRow(framework, controlIds) {
+    // The structural refusal, at the point that stamps a Tier A/B
+    // `status` onto this framework's controls.
+    assertTierABAllowed(framework, 'stampTierABMatrixRow');
+
+    return {
+      frameworkName: framework.name,
+      controls: controlIds.map(id => ({
+        id,
+        status: 'IMPLEMENTED' // Default status
+      }))
+    };
   }
 
   /**

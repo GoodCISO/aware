@@ -41,28 +41,30 @@ The remaining 21 were 13 ADRs, two `docs/research/` files, one `docs/design/` fi
 The two Sentinel reviews on the planning card (`t_8793b6ef`) each measured the
 git channel independently and both found the same thing, contradicting the
 plan's §1.1 premise that "git is not currently leaking anything". Re-measured
-on 2026-12-03, from outside the repository and unauthenticated:
+on 2026-12-03 and again on 2026-12-10, from outside the repository and
+unauthenticated:
 
 ```
-$ curl -s -o /dev/null -w '%{http_code}' \
-    https://raw.githubusercontent.com/GoodCISO/aware/feat/effect-verification/docs/investor/AI-SEED-FUND-PITCH.md
-200
-
 $ curl -s -o /dev/null -w '%{http_code}' \
     https://raw.githubusercontent.com/GoodCISO/aware/1dce5655798a38b186903e635168d1a637903c0a/docs/investor/AI-SEED-FUND-PITCH.md
 200
 ```
 
-The material was committed on **2026-11-20 08:10:32 +0000** by the `coder`
-profile, in commits `9196faa9` and `44678bff`, and the branch
-`feat/effect-verification` reached the **public** GitHub remote. Three
-independent public doors serve it today:
+On 2026-12-03 the branch-name form of that URL also returned `200`. It now
+returns `404` — the branch has been deleted. The commit-SHA form above still
+returns `200`, and is the URL this ADR cites.
 
-| Door | State on 2026-12-03 | Survives branch deletion? |
+The material was committed on **2026-11-20 08:10:32 +0000** by the `coder`
+profile, in commit `9196faa9` (and, on the same line of work, `44678bff`, which
+is **not** reachable on either remote), and the branch
+`feat/effect-verification` reached the **public** GitHub remote. The branch is
+gone; the commits and the PR are not. Measured 2026-12-10, unauthenticated:
+
+| Door | State on 2026-12-10 | Survives branch deletion? |
 |---|---|---|
-| GitHub branch `feat/effect-verification` (`1dce5655`) | live, `HTTP 200` | no |
+| GitHub branch `feat/effect-verification` (`1dce5655`) | **deleted**, `HTTP 404` | n/a — already deleted |
 | GitHub PR #37 (closed, not merged) | changed-file list still lists all 6 files | yes |
-| GitHub commit served by SHA (`1dce5655`, `44678bff`) | `HTTP 200` | yes |
+| GitHub commit served by SHA (`1dce5655`, `9196faa9`) | `HTTP 200` | yes |
 | Gitea `alvin/aware` branch `feat/effect-verification-t_pixel` | **the Gitea repo is `private: false`**, and `GET /alvin/aware/raw/branch/feat/effect-verification-t_pixel/docs/investor/AI-SEED-FUND-PITCH.md` returns `200` unauthenticated | no |
 | Gitea PR #28 (open, mergeable) | lists all 6 files; merging it would land them on `main` | yes, as `refs/pull/28/head` |
 
@@ -74,9 +76,9 @@ branch** carries the files.
 
 **Therefore the git-channel remedy is not a `.gitignore` line.** The
 `.gitignore` rule in §2 below prevents a *future* `git add`. It cannot remove
-what is already in two public branches, two public PRs, two public commit
-SHAs, and one public Gitea branch. Those need the branch and PR remediation
-recorded in the "Open items" section below.
+what is already in two public PRs, three public commit SHAs, and one public
+Gitea branch. The GitHub branch is already deleted; the rest need the PR
+remediation recorded in the "Open items" section below.
 
 ---
 
@@ -154,8 +156,8 @@ The `files[]` whitelist and `.npmignore` double guard shipped in 2.12.1 and clos
 
 ## Open items
 
-1. **The live public git exposure — the highest-priority item, and it is NOT a `.gitignore` line.** Measured 2026-12-03, unauthenticated, from outside the host:
-   - GitHub branch `feat/effect-verification` (`1dce5655`) serves all six files. **DELETE IT.**
+1. **The live public git exposure — the highest-priority item, and it is NOT a `.gitignore` line.** Measured 2026-12-10, unauthenticated, from outside the host:
+   - GitHub branch `feat/effect-verification` (`1dce5655`) is **deleted**; the branch-name URL now returns `404`. The commit-SHA doors are still open: `https://raw.githubusercontent.com/GoodCISO/aware/1dce5655798a38b186903e635168d1a637903c0a/docs/investor/AI-SEED-FUND-PITCH.md` and the same path under `9196faa9` both return `200` and both serve all six files. Deleting the branch did not retract the material; the SHAs must be handled (see below).
    - GitHub PR #37 (closed) still lists all six files in its changed-file list. The diff and the commit SHAs remain retrievable after branch deletion; this reduces discoverability, it does not retract.
    - Gitea `alvin/aware` branch `feat/effect-verification-t_pixel` serves all six files, because `alvin/aware` is `private: false` **by operator decision** (`t_c99ab1b8`, 2026-11-14). **Delete this branch too**, and close Gitea PR #28 without merging it — merging it would land the material on the public `main`.
    - The three commits `f119b43f`, `d852ee0b`, `92cbe278` and the effect-verification work on `1dce5655` are **not** on `main` and must be preserved. A sanitized replacement branch has been prepared at `fix/effect-verification-sanitized-t_8793b6ef`: it carries the same effect-verification content as the clean upstream branch `57f6986c` (which supersedes `1dce5655` with 1 critical, 3 major and 3 minor fixes) plus the three non-investor fix commits, with **zero** `docs/investor/` paths.
@@ -163,5 +165,5 @@ The `files[]` whitelist and `.npmignore` double guard shipped in 2.12.1 and clos
 2. **`npm deprecate @goodciso/aware@2.12.0`** — marks the version deprecated in `npm view`; it does not remove the tarball. Worth doing only if someone has already installed 2.12.0. Not done by this ADR, because it is a registry-side action with an operator-visible effect and no send authority.
 3. **The remaining 21 leaked files.** They are public in 2.12.0 and unreviewed. The secret scan was clean, but the correctness question — whether consumers installed code that was never in any tag — is separate, and is with Sentinel.
 4. **Fleet-wide guardrails.** This ADR fixes one repository. The general failure mode is a publishing step that reads a working tree instead of a reviewed artefact, and that class can recur on any package the fleet publishes. Sentinel has been asked to design the fleet-level guard; see the card `t_20807bcd`.
-5. **The disclosure position.** The accurate answer to "how is this material handled?" is: *it was published by mistake in one historical release; the fix shipped in 2.12.1; the source of truth is now a private repository.* A claim of "never public" would be contradicted by the registry **and by the public git branches above**.
+5. **The disclosure position.** The accurate answer to "how is this material handled?" is: *it was published by mistake in one historical release; the fix shipped in 2.12.1; the source of truth is now a private repository.* A claim of "never public" would be contradicted by the registry **and by the public git history above**.
 6. **`docs/design/2026-09-30-worktree-safe-privacy-hooks.md` is not in the private repo.** This ADR adds `docs/design/` to `.gitignore`, but the file itself is untracked in the AWARE tree and is not preserved anywhere else except the immutable 2.12.0 tarball. It should be moved into the private repository or a private design store before the ignore rule makes it invisible.

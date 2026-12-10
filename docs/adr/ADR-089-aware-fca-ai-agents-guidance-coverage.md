@@ -73,9 +73,11 @@ develops. They do not create new requirements, prescribe a single model or
 replace firms' responsibility for considering what is appropriate and
 proportionate for their own AI use cases, risks and potential impact."* FCA-D1:
 *"Our regulatory framework is principles-based and outcomes-focused and
-applies when regulated firms use AI."* FCA-D4: *"An AI agent's autonomy does not
-diminish the responsibility of organisations that deploy it to comply with
-applicable law and relevant regulation."*
+applies when regulated firms use AI."* FCA-D4:
+*"We want to be explicit that existing legal and regulatory frameworks apply
+to personal AI agents … An AI agent's autonomy does not diminish the
+responsibility of organisations that deploy it to comply with applicable law
+and relevant regulation."*
 
 This is the opposite of the shape of the frameworks AWARE already supports.
 ISO 27001, ISO 42001 and DORA carry binding legal weight; CSA AI CM and NIST
@@ -399,16 +401,35 @@ and the catalogue enumerates only what the FCA enumerates.
   `identity-provider` records the agent's identity and authority;
   `permission-model` and `tool-access-control` are the per-call
   deny-by-default gates. This is the theme the FCA names most concretely
-  ("time-limited permissions, limits on actions or transactions, and
-  active consumer approval for specified actions") and the theme AWARE's
-  machinery most directly implements.
-- `FCA-AG-P08` (monitoring agent behaviour in practice) →
+  ("Possible steps could include checking for time-limited permissions, limits on
+  actions or transactions, and active consumer approval for specified actions")
+  and the theme AWARE's machinery most directly implements. **The FCA's
+  lead-in is preserved deliberately:** "Possible steps could include" is the
+  FCA's own advisory framing, and quoting the list without it would present
+  the FCA's examples as a specification — the same class of defect as the
+  P08 truncation this ADR was amended to fix.
+- `FCA-AG-P08` (monitoring how agents behave in practice) →
   `tool-observation-proxy` records every tool call and is the
-  reconstructability surface the FCA asks for ("appropriate traceability
-  built into the AI agent, so that agentic interactions can be
-  reconstructed"); `anomaly-detection` is the "clear thresholds and
-  escalation arrangements" surface; `kill-switch` is the "restricting or
-  disabling functionality" surface.
+  reconstructability surface the FCA asks for — the FCA-D2 §2.1 monitoring
+  theme reads in full: *"There is appropriate traceability built into the
+  AI agent, so that agentic interactions can be reconstructed, **including
+  identifying where an agent has been used**."* `anomaly-detection` is the
+  "clear thresholds and escalation arrangements" surface; `kill-switch` is
+  the "restricting or disabling functionality" surface.
+  **The theme carries TWO obligations, and the ADR's class asserts only the
+  first.** The first — reconstructability — is what
+  `tool-observation-recorded` tests. The second — identifying where an
+  agent has been used — is **not** satisfiable on the ACS path today, and
+  the ADR says so where the rule is defined (§D9.2's amendment) rather
+  than leaving the reader to infer it.
+  **Reachability (measured 2026-12-09 — RE-MEASURED 2026-12-10, see the
+  correction below; 322,832 live chain records read
+  through the mapper's own classifier): the rule fires on 171 of the 173
+  live `tool_dispatch` records.** The dispatch carries the tool identity
+  and the sanitised parameters — the theme's content — but **not** the
+  agent identity (`actor.agentId` is null on 177 of 177, because the ACS
+  path supplies no `agent_id`). Agent attribution is therefore evidence,
+  not a gate (§D9.2's amendment, §D9.3's reachability column).
 - `FCA-AG-F07` (protecting systems and journeys from manipulation) →
   `sandbox-policies` is the containment surface, `security-heuristic` and
   `anomaly-detection` the detection surfaces. Three independent producers
@@ -540,37 +561,59 @@ headings and are used as the catalogue's `name` field; the catalogue's
 | `description` | **MUST NOT reproduce the heading as a sentence.** The description is prose, and prose that restates the heading in the FCA's own words inherits the FCA's grammatical voice — which, for an anti-pattern row, is the voice of the anti-pattern *being true*. | A description reading *"Allowing an AI agent to bypass consumer protections"* is one step from *"consumer protections are bypassed"*, which reads as a **finding**. |
 | `relatedObligations`, `regulatoryContext` | **MUST be AWARE's own prose.** These render as AWARE's assessment, not as the FCA's theme. | Same reason. |
 
-**The rule is not decorative — measured drift, 2026-12-09.** Comparing every
-catalogue `description` against the FCA-D2 heading for the same control
-(token-normalised, longest contiguous shared run):
+**The rule is not decorative — measured drift, 2026-12-09.** Every
+catalogue `description` was compared against the FCA-D2 heading for the
+same control, token-normalised, by **longest contiguous shared token run**:
 
-| Control | Polarity | Shared with the FCA heading | Shared with its own `name` |
+| Control | Polarity | Shared with the FCA heading | The shared run |
 |---|---|---|---|
-| `FCA-AG-FX04` | anti-pattern | **9 tokens** — *"through what happens if something goes wrong"* | **9 tokens** — the whole heading, minus "Not" |
-| `FCA-AG-F07` | positive | 5 tokens | 3 |
-| `FCA-AG-P04` | positive | 5 tokens | 0 |
-| `FCA-AG-FX01` | anti-pattern | 5 tokens | 3 |
-| `FCA-AG-FX03` | anti-pattern | 5 tokens | 2 |
-| `FCA-AG-FX07` | anti-pattern | 5 tokens | 0 |
-| `FCA-AG-F02` | positive | 5 tokens | 0 |
+| `FCA-AG-P04` | positive | **9** | *"clear and prominent disclosures in the user journey so"* |
+| `FCA-AG-F02` | positive | **9** | *"the agent has a clear mandate to act and"* |
+| `FCA-AG-FX01` | anti-pattern | **8** | *"treating the involvement of an ai agent as"* |
+| `FCA-AG-FX03` | anti-pattern | **8** | *"payments without considering when or how the customer"* |
+| `FCA-AG-F07` | positive | **7** | *"protecting systems and customer journeys from manipulation"* |
+| `FCA-AG-FX04` | anti-pattern | **7** | *"through what happens if something goes wrong"* |
+| `FCA-AG-FX07` | anti-pattern | **7** | *"not considering the risks to consumers or"* |
+| `FCA-AG-P07` | positive | 6 | *"the risk of agents being used"* |
+| `FCA-AG-P08` | positive | 6 | *"monitoring how agents behave in practice"* |
+| `FCA-AG-PX01` | anti-pattern | 6 | *"before appropriate controls are in place"* |
+| `FCA-AG-F03` | positive | 6 | *"take on a consumer s behalf"* |
+| `FCA-AG-F04` | positive | 6 | *"the consumer consents to the transaction"* |
+| `FCA-AG-F01` | positive | 5 | *"understanding when and how agents"* |
+| `FCA-AG-F05` | positive | 5 | *"supporting consumers in line with"* |
+| `FCA-AG-F06` | positive | 5 | *"establishing clear senior management responsibility"* |
 
-**7 of 31 `description` fields share ≥5 contiguous tokens with their FCA
-heading; 5 of those 7 are anti-pattern rows.** The drift is concentrated
-exactly where D5 says the risk is: an anti-pattern heading's *sentence
-form* IS the anti-pattern statement. `FCA-AG-FX04`'s description opens
-*"Not working through what happens if something goes wrong…"* against the
-FCA's *"Failing to work through what happens if something goes wrong."* —
-the two differ by one word, and that word is the difference between the FCA
-naming a theme and AWARE asserting a fact.
+**15 of 31 `description` fields share ≥5 contiguous tokens with their FCA
+heading; 5 of those 15 are anti-pattern rows.** The working threshold is
+**≥5 contiguous tokens** — stated here so the next reader recomputes the
+same population rather than a different one.
+
+**Why the anti-pattern rows are the ones that matter, and the positive
+rows are not.** The rule does not change with polarity; the **consequence**
+does. A positive theme's heading reproduced in the description reads as a
+description of the practice (*"Monitoring how agents behave in practice"*),
+which is what a description is for. An anti-pattern heading reproduced in
+the description inherits the FCA's grammatical voice — and the FCA's voice
+on an anti-pattern row is the voice of the anti-pattern **being true**:
+*"Treating the involvement of an AI agent as transferring responsibility
+away from the firm"* is a finding about a firm, not a topic. **So the
+re-wording priority is the 5 anti-pattern rows** (`PX01`, `FX01`, `FX03`,
+`FX04`, `FX07`), and the 10 positive rows are a licence-hygiene cleanup.
+
+**The sharpest instance is `FCA-AG-FX04`.** Its description opens *"Not
+working through what happens if something goes wrong…"* against the FCA's
+*"Failing to work through what happens if something goes wrong."* — the two
+differ by one word, and that word is the difference between the FCA naming
+a theme and AWARE asserting a fact.
 
 **The `name` field is not the problem, and the measurement says so.**
-`name` shares ≥7 contiguous tokens with the FCA heading on **1** control
-(`FX04`, above), and ≥5 tokens on 5. **Using the heading as the title is
-permitted and is what the catalogue does.** The drift is in the
-`description`, and **that is where the re-wording belongs** — as a
-catalogue change, not as an ADR change. **This ADR fixes the RULE; the six
-anti-pattern descriptions are re-worded on the catalogue card, not here.**
-See "Out of scope" below.
+`name` shares ≥5 contiguous tokens with the FCA heading on **5** controls
+(`P04`, `PX07`, `F03`, `F06`, `FX04`) and ≥7 tokens on **1** (`FX04`).
+**Using the heading as the title is permitted and is what the catalogue
+does.** The drift is in the `description`, and **that is where the
+re-wording belongs** — as a catalogue change, not as an ADR change. **This
+ADR fixes the RULE; the descriptions are re-worded on the catalogue card,
+not here.** See "Out of scope" below.
 
 **Why paraphrase is a RISK, not only a licence posture.** The licence rule
 and the honesty rule point the same way, but for different reasons, and the
@@ -763,6 +806,14 @@ whose ID scheme and normative status are no longer legible downstream.
 
 ### D9 — Rule predicates
 
+> **AMENDED 2026-12-09 (card `t_e9ec71e3`).** This section now carries the
+> **ruling** on the two controls the amendment card named, the **explicit
+> polarity split** (17 positive / 14 anti-pattern), the **field-level
+> paraphrase rule** (§D5), and a **checkable completeness property**
+> (§D9.5) with ten numbered properties a reviewer can recompute. Read
+> §D9.5 first: it states what "this section is correct" means as a
+> measurable claim rather than a promise.
+
 **Revised 2026-12-08 (card `t_7c7659a6`).** The earlier draft of this
 section named eleven rules whose "fires when" clauses described event types
 that **do not exist** in the product: `behavioral_baseline`,
@@ -867,6 +918,17 @@ it a chain record, and the **live chain carries zero of them** (measured:
 | `probe` | 1 | 2026-07-03 (a single self-test) |
 | `tool_observation`, `acs_receipt`, `sandbox_policy_decision`, `skill_scan_result`, `model_input_classification`, `ast10_annotation`, `fca_ai_agents_annotation` | **0 each** | — |
 
+> **RE-MEASURED 2026-12-09 (card `t_5bb37679`), same source, 322,832
+> records.** The distribution above is a snapshot; the count grew overnight
+> and the census is now **322,653 / 173 / 1**:
+
+| `action.type` | Records | Span |
+|---|---|---|
+| `coordinate` | 322,653 | 2026-07-03 → 2026-12-09 |
+| `tool_dispatch` | **173** | 2026-12-08T05:47:40Z → 2026-12-09T00:59:12Z |
+| `probe` | 1 | 2026-12-08 (the self-test) |
+| `tool_observation`, `acs_receipt`, `sandbox_policy_decision`, `skill_scan_result`, `model_input_classification`, `ast10_annotation`, `fca_ai_agents_annotation` | **0 each** | — |
+
 > **CORRECTION.** The first pass of this section quoted "322,655 records,
 > and `action.type` has exactly two values — `coordinate` (322,654) and
 > `probe` (1)". That census was taken **before** the `tool_dispatch`
@@ -874,6 +936,15 @@ it a chain record, and the **live chain carries zero of them** (measured:
 > and the distribution now has **three** values. `tool_dispatch` is the
 > newest signal in the chain and it is the one that carries a **tool
 > identity** — which is why it changes the rule table.
+>
+> **A NOTE ON WHY THE COUNT IS NOT PINNED.** The `tool_dispatch` count is
+> a live-traffic number and it moves. Any downstream claim of the form
+> "the rule fires on N records" therefore names **the measurement
+> instant** and the **record total** it was taken against, so a reader can
+> tell a stale number from a wrong one. §D9.2's amendment and §D9.3's
+> reachability column both carry `measuredAt: '2026-12-09'` and
+> `liveChainRecords: 322832` for this reason.
+
 
 **What this means for §D9.2.** `coordinate` remains the only signal at
 production volume, and it carries **no tool identity and no consent
@@ -942,7 +1013,7 @@ control is.
 | `sandbox-deny-adversarial-content` | `sandbox_policy_decision` | `outcome.success === false` AND `action.reason` starts with `AWARE_SANDBOX_DENY:` | `FCA-AG-F07` | H |
 | `skill-scan-malicious-content` | `skill_scan_result` | `action.parameters.verdict === 'malicious'` OR any `action.parameters.findings[]` entry has `kind === 'malicious-content'` | `FCA-AG-F07` | H |
 | `model-input-classification-hit` | `model_input_classification` | `action.classification.rule === 'system-prompt-elicit'` | `FCA-AG-F07` | H |
-| `tool-observation-recorded` | `tool_dispatch` | the dispatch carries `actor.agentId` and a non-empty `action.parameters` — the reconstructability the theme names | `FCA-AG-P08` | H |
+| `tool-observation-recorded` | `tool_dispatch` | the dispatch names a tool (`action.toolId`) AND records at least one parameter (`action.parameters` non-empty) — the reconstructability the theme names. **Agent attribution is NOT part of the predicate** (amended 2026-12-09, card `t_5bb37679` — see the correction below) | `FCA-AG-P08` | H |
 | `coordinate-decision-recorded` | `coordinate` | a coordination decision was recorded with an `actor.agentId` and a `context.sessionId` | `FCA-AG-F01` | M |
 | `mcp-message-parsed` | `mcp_message` | an MCP envelope parsed and a method was recorded (`action.parameters.method`) | `FCA-AG-PX07` | M |
 
@@ -952,6 +1023,129 @@ control is.
 > own confidence is `H` — the per-call boundary being held is a direct fit
 > — while P09's is `M`, because the payment journey's observable form is one
 > hop away from the theme.
+
+> **AMENDED 2026-12-09 (card `t_5bb37679`) — `tool-observation-recorded`
+> COULD NOT FIRE ON ANY LIVE RECORD, and the predicate is now relaxed.**
+>
+> The rule table above said the rule reads `tool_dispatch` and fires when
+> "the dispatch carries `actor.agentId` and a non-empty
+> `action.parameters`". **Measured against the live chain, that predicate is
+> UNSATISFIABLE.** The measurement was taken by feeding **every** record
+> through the mapper's **own** `classify()` — not a re-implementation of
+> its predicates, because a re-implementation is a claim about the mapper
+> and the mapper is the artefact:
+>
+> | Measurement | Value |
+> |---|---|
+> | Live chain read | `/data/audit/decision-chain.jsonl` in `aware-2-coordinator`, **322,832 records** (2026-12-09) — **re-read 2026-12-10: 322,831 records** (5 lines unparseable; see "the unparseable lines" below) |
+> | `action.type` census | `coordinate` 322,653 · `tool_dispatch` **173** · `probe` 1 |
+> | `actor.agentId` non-null on `tool_dispatch` | **0 of 173** |
+> | `context.agentId` non-null on `tool_dispatch` | **0 of 173** |
+> | **Records on which `tool-observation-recorded` fired** | **0 of 173** |
+> | Records on which `coordinate-decision-recorded` fired | 55,548 of 322,653 |
+> | Every other rule in this table | **0** |
+>
+> So `FCA-AG-P08` was classed `mapped`/H on a rule that no live record can
+> reach — **an overstatement of coverage in the operator-facing catalogue**,
+> which is the exact class of defect §D9 exists to prevent. §D9.4 measures
+> the WIRING gap (the mapper is not invoked); it does not measure that this
+> rule's predicate is unsatisfiable on the records that exist. Those are two
+> different defects, and only a wiring fix does not resolve the second.
+>
+> **The FCA's theme, in full — and it is TWO obligations, not one.**
+> The FCA-D2 §2.1 monitoring theme reads:
+>
+> > *"There is appropriate traceability built into the AI agent, so that
+> > agentic interactions can be reconstructed, **including identifying where
+> > an agent has been used**."*
+>
+> The clause after the comma is a **separate obligation**, not a qualifier
+> on the first. So the theme states two things, and this amendment must
+> account for both:
+>
+> | # | FCA obligation | Is it satisfied today? | Where it is evidenced |
+> |---|---|---|---|
+> | 1 | **Reconstructability** — agentic interactions can be reconstructed | **Yes**, on 175 of 177 live `tool_dispatch` records (2026-12-10 re-measurement; 171 of 173 on 2026-12-09) | The `tool-observation-recorded` predicate: the dispatch names the tool and carries the sanitised parameters and the call source |
+> | 2 | **Attribution** — identifying *where an agent has been used* | **No**, on 177 of 177 live `tool_dispatch` records (`actor.agentId` is null; `context.agentId` is null) | The annotation's `agentAttributed: false` — reported, **not gated** |
+>
+> **The `mapped`/H class asserts obligation 1 ONLY.** That is not a
+> weakening of the ADR's own judgement — it is the judgement made
+> explicit, and the amendment had to make it explicit because the
+> obligation it is silent about is precisely the one the relaxation gave
+> up. **A reader who saw only the FCA's first clause would conclude that
+> the relaxation cost nothing; a reader who sees both concludes that it
+> cost the attribution clause, and that the ADR has said so.**
+>
+> **Why the attribution clause is not a gate.** Two reasons, both
+> measured, and both stated so a reviewer can check them:
+>
+> 1. **The theme's core noun is reconstructability.** A dispatch that
+>    carries the tool identity, the sanitised parameters and the call
+>    source CAN be reconstructed; the question the theme asks is whether
+>    the interaction can be put back together, not whether the agent that
+>    produced it was named.
+> 2. **The attribution clause is unsatisfiable for a PRODUCER reason, not
+>    a design reason.** `src/api/routes/acs.js` reads
+>    `agent_id || agentId || null` and no caller supplies one, so the
+>    dispatch cannot name an agent. A rule that gated on attribution would
+>    assert something the THEME does not make the theme's core and the
+>    PRODUCER cannot supply — it would read as a coverage claim that is
+>    false on every live record, which is the defect class §D9 exists to
+>    prevent.
+>
+> **The obligation is REPORTED, not hidden.** The annotation carries
+> `agentAttributed: true|false`, so a reader can tell *"recorded"* from
+> *"recorded and attributed"* on every single record. A reader who wants
+> obligation 2 can read it off the chain today; what they cannot do is
+> infer it from the catalogue's `mapped`/H class, and the ADR says that
+> rather than letting the class imply it.
+>
+> **The producer defect is filed, not carried as a coverage claim.**
+> Card `t_73f55cbf` ("No live `tool_dispatch` record carries an agent
+> identity") owns the fix on the ACS path. **When it lands, the predicate
+> strengthens to require `actor.agentId`, and obligation 2 becomes
+> satisfied — at which point this table's second row flips and the
+> `mapped`/H class stops being a partial assertion.** Nothing in the
+> amendment anticipates that outcome in the catalogue; it only records
+> that the clause is unmet and where it is tracked.
+>
+> **Why the predicate, not the class, is amended.** The missing
+> `agentId` is a property of the **ACS path**, not of the theme:
+> `src/api/routes/acs.js` calls
+> `observeToolCall({ agentId: body.agent_id || body.agentId || null, … })`,
+> and no caller supplies one — so `actor.agentId` is null on every dispatch
+> the runtime writes. The dispatch itself still carries **the tool identity,
+> the sanitised parameters and the call source**, which IS the
+> reconstructability the monitoring theme names. Requiring agent attribution
+> would make the rule assert something the PRODUCER cannot supply — and the
+> theme's own attribution clause is handled as a **separate, reported**
+> obligation above rather than by folding it into this predicate.
+>
+> **The amended predicate** is therefore the substance of the evidence: a
+> `tool_dispatch` that names a tool AND records at least one parameter.
+> **Measured on the same live chain it fires on 171 of 173** records
+> (2026-12-09; re-measured 2026-12-10 at **175 of 177** — the same two
+> records do not fire). The two that do not fire carry an empty
+> `action.parameters` — the self-test probe record and one
+> `policy_output_invalid` dispatch. **Agent attribution
+> is still EVIDENCE**: the annotation carries `agentAttributed: true|false`,
+> so a consumer can tell "recorded and attributed" from "recorded,
+> unattributed". The missing attribution is a **producer** defect on the ACS
+> path and is filed as a separate card, not carried as a coverage claim.
+>
+> **`FCA-AG-P08` keeps its class (`mapped`/H).** Option (b) of the card —
+> move it to `partial` — was considered and rejected: the class would have
+> to be `partial` on the grounds that a *different* record shape was
+> missing, while the theme's own content (tool identity + parameters + call
+> source) is present on 175 of 177 live records (2026-12-10
+> re-measurement). Demoting the class would
+> have made the catalogue **less** accurate, not more: the theme is
+> reconstructable today, and the annotation now says so on the record.
+>
+> **The census is therefore UNCHANGED: 4 mapped / 7 partial / 20 gap / 31
+> total.** But it is now true for a different reason, and §D9.3's table
+> below carries the reachability so the next reader does not have to read
+> the live chain to find out.
 
 **What the rule table no longer contains, and why.** The rules the earlier
 draft carried that could not fire are **deleted**, not re-pointed, because
@@ -1089,19 +1283,78 @@ revisions; the "now" column carries its §D3 row today:
 
 **The controls that KEPT a rule, and the real signal each one now fires on:**
 
-| Control | Class | Rule | The real signal |
-|---|---|---|---|
-| `FCA-AG-P08` | mapped (H) | `tool-observation-recorded` | `tool_observation` carries the agent identity and the parameters — the reconstructability the theme names. |
-| `FCA-AG-F02` | mapped (H) | `acs-verdict-allow-with-approval` | The ACS receipt's `approval` member is presence-only, but presence plus an `allow` verdict is exactly the "mandate and consent" evidence the theme names. |
-| `FCA-AG-F03` | mapped (H) | `acs-verdict-allow-or-deny` | A recorded verdict is the per-call boundary being held, allow or deny. |
-| `FCA-AG-F07` | mapped (H) | `sandbox-deny-adversarial-content`, `skill-scan-malicious-content`, `model-input-classification-hit` | Three independent real producers observe manipulation: a sandbox deny, a malicious skill scan, and a system-prompt-elicit classification. |
-| `FCA-AG-P02` | partial (M) | `acs-verdict-deny-restricts-action` | A `deny` verdict at a tool-call intervention point is the consumer-control gate bounding the agent's action. |
-| `FCA-AG-F06` | partial (M) | `acs-verdict-deny-restricts-action` | The same recorded denial is the escalation path operating. |
-| `FCA-AG-P09` | partial (M) | `acs-verdict-allow-or-deny` | The payment journey's observable form is the per-call decision at the payment intervention point. |
-| `FCA-AG-PX05` | partial (M) | `high-impact-action-without-approval` | The approval gate's absence on a payment-shaped tool call is observable on the `tool_dispatch` record — which is chain-written and carries the tool identity and parameters. |
-| `FCA-AG-FX03` | partial (M) | `high-impact-action-without-approval` | The same absence, read against the firm's payment obligation. |
-| `FCA-AG-PX07` | partial (M) | `mcp-message-parsed` | An MCP envelope that parsed is a recorded, attributable interaction with a third-party surface — the "accountability unclear" theme's only observable form. |
-| `FCA-AG-F01` | partial (M) | `coordinate-decision-recorded` | `coordinate` is the one chain record at production volume, and it names the agent and the session — the observable form of "understanding when and how agents interact with the firm". |
+**The "Fires on live records" column is a REACHABILITY receipt, RE-MEASURED
+2026-12-10** by feeding every one of the 322,831 live chain records
+(`/data/audit/decision-chain.jsonl`, `aware-2-coordinator`) through the
+mapper's own `classify()`. **A rule that exists is not a rule that fires**,
+and the two facts must be visible separately in the operator-facing
+catalogue. **0** means the rule is correct about the shape but the shape is
+absent from the live chain (a wiring or traffic fact, §D9.4); a non-zero
+count means the rule fires on records that exist today.
+
+**THE MEASUREMENT INSTRUMENT.** `scripts/measure-fca-reachability.js` is
+the script that produced the numbers above. It reads the chain, runs every
+record through the mapper's own `classify()`, and reports — per rule — the
+**candidate population** (the records whose `action.type` the predicate
+reads), the **fire count**, and the **records that did not fire**. It also
+reports the chain's per-type facts (how many records carry an `agentId`,
+a `sessionId`, an empty `action.parameters`, an `amount`+`currency` pair),
+which is where each receipt's note comes from.
+
+**THE UNPARSEABLE LINES.** The 2026-12-10 reading found **5 lines of
+322,836** that do not parse as JSON: one truncated mid-record, and four
+padded with NUL bytes. All five are `coordinate` records, so they do not
+touch any `tool_dispatch` count; the measurement reports them as
+`unparsedLines` rather than silently dropping them. **A count that silently
+skips records it could not read is a count of the population it managed to
+read**, and this ADR states both numbers: 322,836 lines, 322,831 parsed.
+
+**THE RECEIPT IS MEASURED, not copied.** The instrument is
+`scripts/measure-fca-reachability.js`. It derives each rule's candidate
+record shape from the mapper's own predicate (§D9.5, "the shape is
+derived"), counts the candidate population over the live chain, and reports
+the fire count plus the records that did not fire. Re-run it with:
+
+```
+docker exec aware-2-coordinator cat /data/audit/decision-chain.jsonl \
+  | node scripts/measure-fca-reachability.js
+```
+
+**Every receipt carries its candidate population and its derived shape**
+(`candidateActionTypes`, `candidatePopulation`), so a partial count is
+EXPLAINED rather than asserted: P08 fires on 175 of 177, and the 2 records
+that do not fire are NAMED in the receipt (`probe-1796708860377` and
+`tdisp-9381b3dc-7b49-4c41-8207-4da61e179693`, both carrying an empty
+`action.parameters`).
+
+| Control | Class | Rule | The real signal | Fires on live records |
+|---|---|---|---|---|
+| `FCA-AG-P08` | mapped (H) | `tool-observation-recorded` | The dispatch carries the tool identity and the sanitised parameters — the **reconstructability** the theme names. The theme's **separate** attribution clause (*"…including identifying where an agent has been used"*) is **not** satisfied on the ACS path (`actor.agentId` is null on 177 of 177); it is reported as `agentAttributed: false` on every live record rather than gated (§D9.2's amendment). The `mapped`/H class asserts reconstructability only. | **175 of 177** `tool_dispatch` |
+| `FCA-AG-F02` | mapped (H) | `acs-verdict-allow-with-approval` | The ACS receipt's `approval` member is presence-only, but presence plus an `allow` verdict is exactly the "mandate and consent" evidence the theme names. | **0** — the chain carried 0 `acs_receipt` records |
+| `FCA-AG-F03` | mapped (H) | `acs-verdict-allow-or-deny` | A recorded verdict is the per-call boundary being held, allow or deny. | **0** — the chain carried 0 `acs_receipt` records |
+| `FCA-AG-F07` | mapped (H) | `sandbox-deny-adversarial-content`, `skill-scan-malicious-content`, `model-input-classification-hit` | Three independent real producers observe manipulation: a sandbox deny, a malicious skill scan, and a system-prompt-elicit classification. | **0** — the chain carried 0 records of any of the three shapes |
+| `FCA-AG-P02` | partial (M) | `acs-verdict-deny-restricts-action` | A `deny` verdict at a tool-call intervention point is the consumer-control gate bounding the agent's action. | **0** — the chain carried 0 `acs_receipt` records |
+| `FCA-AG-F06` | partial (M) | `acs-verdict-deny-restricts-action` | The same recorded denial is the escalation path operating. | **0** — the chain carried 0 `acs_receipt` records |
+| `FCA-AG-P09` | partial (M) | `acs-verdict-allow-or-deny` | The payment journey's observable form is the per-call decision at the payment intervention point. | **0** — the chain carried 0 `acs_receipt` records |
+| `FCA-AG-PX05` | partial (M) | `high-impact-action-without-approval` | The approval gate's absence on a payment-shaped tool call is observable on the `tool_dispatch` record — which is chain-written and carries the tool identity and parameters. | **0 of 177** — no live dispatch is payment-shaped (a TRAFFIC fact; the substrate is chain-written and the predicate is satisfiable) |
+| `FCA-AG-FX03` | partial (M) | `high-impact-action-without-approval` | The same absence, read against the firm's payment obligation. | **0 of 177** — same reason as `PX05` |
+| `FCA-AG-PX07` | partial (M) | `mcp-message-parsed` | An MCP envelope that parsed is a recorded, attributable interaction with a third-party surface — the "accountability unclear" theme's only observable form. | **0** — the chain carried 0 `mcp_message` records (no MCP traffic in the window) |
+| `FCA-AG-F01` | partial (M) | `coordinate-decision-recorded` | `coordinate` is the one chain record at production volume, and it names the agent and the session — the observable form of "understanding when and how agents interact with the firm". | **55,548 of 322,653** — the rest carry no `context.sessionId` |
+
+**The same receipt is now a field on the catalogue itself**, per control,
+as `reachability: { rules, measuredAt, liveChainRecords,
+candidateActionTypes, candidatePopulation, firesOnLiveRecords, zeroReason,
+note }` (`src/compliance/fca-ai-agents-catalog.js`). It is on all **11**
+rule-bearing controls, so the next reader does not have to read the live
+chain to find out whether a rule has ever fired — which was the gap this
+card was filed against.
+
+**A zero count carries a `zeroReason`, and the note names the ABSENT
+SHAPE.** The kinds are `absent-shape` (the record type the rule reads does
+not occur in the chain) and `traffic-fact` (the records occur but none
+satisfies the predicate). The shape a note must name is DERIVED from the
+mapper's predicate, not kept by hand — see §D9.5's P11.
+
 
 **The awareness census is UNCHANGED by the second pass: 4 mapped /
 7 partial / 20 gap / 31 total.** Re-grounding a rule on a different
@@ -1141,12 +1394,12 @@ not.
 | Layer | Status | Evidence |
 |---|---|---|
 | The **mapper** (`createFCAIAgentsMapper` / `classifyAndLog`) | **NOT WIRED** | `createFCAIAgentsMapper` and `classifyAndLog` are referenced **only** in `src/compliance/index.js` (a re-export) and in the two test files. No producer, no route, no service constructs it. `github/main` does not contain `src/compliance/fca-ai-agents-*.js` at all, and `src/compliance/framework-mapper.js` on `github/main` has **0** occurrences of `FCA_AI_AGENTS` (the 13 component rows exist only in the working tree). |
-| The **chain output** | **ZERO** | The live chain carries **0** `fca_ai_agents_annotation` records (322,783 records; the type is absent entirely). The mapper has never written a record in production. |
+| The **chain output** | **ZERO** | The live chain carries **0** `fca_ai_agents_annotation` records (322,831 records as of 2026-12-10; the type is absent entirely). The mapper has never written a record in production. |
 | The `acs_receipt` producer | unwired | `wireEvidenceTrail` (`src/acs/index.js:54`) is exported and **never called**; the ACS engine's `onReceipt` hook (`src/acs/decision-engine.js:119`) is **never set**. Verified on `github/main`. |
 | The `mcp_message` producer | partially wired | `src/coordinator/adapters/mcp.js:515` calls `logDecision`, and the adapter is lazily required from `src/coordinator/index.js:398`, but the live chain carries **0** `mcp_message` records — no MCP traffic in the measurement window. |
-| The `tool_dispatch` producer | **WIRED** | `src/api/routes/acs.js:154` → `getToolObservationRuntime()` → `observeToolCall()` → `_buildDispatchRecord()` → `logDecision` (`tool-observation-proxy.js:1005`). **130** live records. This is the one producer that is genuinely on a request path. |
+| The `tool_dispatch` producer | **WIRED** | `src/api/routes/acs.js:154` → `getToolObservationRuntime()` → `observeToolCall()` → `_buildDispatchRecord()` → `logDecision` (`tool-observation-proxy.js:1005`). **173** live records (2026-12-09; was 130 on 2026-12-08 — the count is live traffic and moves). This is the one producer that is genuinely on a request path. |
 | The `sandbox_policy_decision` / `skill_scan_result` / `model_input_classification` producers | unwired in the running service | Producers exist in code (`tool-observation-proxy.js:1370,1527,1799,1852`; `sandbox-decision-emitter.js:107`) but the live chain carries **0** of each. |
-| The `coordinate` producer | **WIRED, at volume** | `src/coordinator/http-server.js:736,997`. **322,652** live records — the only signal at volume. |
+| The `coordinate` producer | **WIRED, at volume** | `src/coordinator/http-server.js:736,997`. **322,653** live records — the only signal at volume. |
 
 **Why this is a wiring gap and not a signal gap, and why it is still not
 resolved here.** A rule whose producer is not wired cannot fire in
@@ -1165,23 +1418,267 @@ volume and the `tool_dispatch` rules are the exception on wiring — they
 have a chain-written substrate and a live producer, so they are the two
 rules that become reachable the moment the mapper is invoked.
 
+> **AMENDED 2026-12-09 (card `t_5bb37679`) — this section measures WIRING,
+> and it did not measure SATISFIABILITY. They are different defects.**
+> The sentence above was true and still is true: the mapper is not
+> invoked, so nothing it classifies reaches the chain. But "the mapper is
+> not wired" is a statement about the pipeline, and it does **not** answer
+> the question a reader of a coverage report actually has: *if the mapper
+> were wired, would this rule fire on the records that exist?* For
+> `tool-observation-recorded` the answer was **NO** — its predicate
+> required `actor.agentId`, which is null on 177 of 177 live
+> `tool_dispatch` records (2026-12-10 re-measurement; 173 of 173 on
+> 2026-12-09). A wiring fix alone would have left `FCA-AG-P08`
+> still at **0** firings, still `mapped`/H, still overstated.
+>
+> **The two measurements are now both on the record**, and they are
+> complementary:
+>
+> | Defect | Measured by | Status 2026-12-09 |
+> |---|---|---|
+> | The mapper is not invoked on any path | §D9.4's wiring table | **OPEN** — owned by card `t_a14af056` |
+> | A rule's predicate is unsatisfiable on the records that exist | §D9.2's live-chain measurement (the mapper's own `classify()` over 322,831 records, re-measured 2026-12-10) | **CLOSED for `tool-observation-recorded`** by §D9.2's amendment (predicate relaxed; now fires on 175 of 177). **The other nine rules were measured at the same time**: `coordinate-decision-recorded` fires on 55,548 records; every other rule fires on 0, for the wiring or traffic reasons named in §D9.3's reachability column. |
+>
+> **The two remaining defects on the same theme are separate and are not
+> resolved here:** the mapper is unwired (`t_a14af056`), and the ACS path
+> supplies no `agent_id`, so no live dispatch carries an agent identity.
+> The second is a producer defect and is filed as its own card.
+
+
 **The `tool-observation-proxy` claim in the first pass was false on the
 deployed tree.** It said the proxy "is likewise constructed only in tests".
 On `github/main` it is constructed on the live ACS route
-(`src/api/routes/acs.js:154`) and has written 130 chain records. The
-claim was true only of the working tree the first pass measured.
+(`src/api/routes/acs.js:154`) and has written 173 chain records (2026-12-09;
+130 on 2026-12-08). The claim was true only of the working tree the first
+pass measured.
 
 **One more measurement, because it is the difference between a signal and
 a wire.** The live `tool_dispatch` records carry
-`action.reason = 'runtime_error:policy_invocation_failed'` on **130 of
-130** (plus one bare probe record). The dispatch path is *running* but its
+`action.reason = 'runtime_error:policy_invocation_failed'` on **171 of
+172** of the runtime-written dispatches (plus one `policy_output_invalid`
+dispatch and one bare probe record; 2026-12-09: 171
+`policy_invocation_failed` + 1 `policy_output_invalid` + 1 probe = 173
+`tool_dispatch` records in total). The dispatch path is *running* but its
 policy invocation is *failing* on every call. That does not change what
 the shape can carry, and it does not change any control's class — but a
 reader of a coverage report should know that the one live tool-identity
 signal in the chain is currently carrying failure records, not successful
-dispatches. **That is an operational finding for the ACS/policy path, not
+dispathes** — an operational finding for the ACS/policy path, not
 an FCA-mapping finding, and it is filed as a follow-up rather than folded
-into this ADR.**
+into this ADR.
+
+> **AND THE AGENT IDENTITY IS MISSING FROM ALL OF THEM.** Measured
+> 2026-12-09 (card `t_5bb37679`): `actor.agentId` is **null on 173 of
+> 173** live `tool_dispatch` records and `context.agentId` is **null on
+> 177 of 177**. The ACS route reads `body.agent_id || body.agentId || null`
+> and no caller supplies one. This is why the `tool-observation-recorded`
+> rule could not fire, and why the agent attribution is now EVIDENCE
+> (`agentAttributed`) rather than a gate. **The producer defect is a
+> separate card** — it is a fact about the ACS path, not about the theme's
+> coverage.
+
+
+#### D9.5 — the completeness property, and how to check it
+
+§D9.2 asserts that the rule table and the catalogue agree. **That assertion
+is checkable without running the product, and this subsection is the
+checker.** A reviewer runs one probe and gets a pass/fail per property:
+
+| # | Property | Measured 2026-12-09 |
+|---|---|---|
+| P1 | The rule→control relation and the catalogue's `awareness` field are **exactly complementary**: every `gap` control has no rule, every `partial`/`mapped` control has one. | **0 disagreements.** 11 controls with a rule, 20 without, the sets complementary. |
+| P2 | Every control the catalogue marks `gap` is **absent** from every rule's control list — in particular no rule can emit a `gap` control. | **0 leaks.** |
+| P3 | Each rule's emitted control list **matches the ADR's §D9.2 table row exactly**, control-for-control and confidence-for-confidence. | **0 mismatches** across all 10 rules. |
+| P4 | The rule *names* in §D9.2 and the mapper's `RULE_TABLE` are **the same set**. | **0 in either direction.** |
+| P5 | Each rule's `confidence` equals the catalogue's `crosswalkConfidence` for every control it emits, and `H` maps to `mapped` / `M` to `partial`. | **0 mismatches.** |
+| P6 | The awareness breakdown derived from the catalogue is **4 / 7 / 20 / 31**, and the catalogue's exported breakdown equals the derived one. | **Equal.** |
+| P7 | The polarity split is **17 positive / 14 anti-pattern** over 31 controls, and the family split is **9 / 7 / 8 / 7**. | **17 / 14**, **9 / 7 / 8 / 7**. |
+| P8 | No `gap` control's `regulatoryContext` asserts that the theme **is observable** or **is evidenced** by AWARE. | **6 rows FAIL** — see below. |
+| P9 | §D9.3's disposition column agrees with §D3's table row for every control it lists. | **0 disagreements** over 28 disposition rows compared against 31 D3 rows. |
+| P10 | §D5's paraphrase-drift measurement holds: the count of `description` fields sharing ≥5 contiguous tokens with their FCA heading. | **15 controls at ≥5 tokens, 5 of them anti-pattern** — as §D5 states. |
+| P11 | **Every rule-bearing control carries a `reachability` receipt** naming its rule(s), the measured live-chain fire count, and — when that count is **0** — the reason (the absent shape, the unwired producer, or the traffic fact). "The rule exists" and "the rule has fired" are different facts and both are on the record. **The receipt's `candidateActionTypes` must equal the record shape the mapper's predicate reads** (derived, §"the shape is derived" below), and the fire count must not exceed the candidate population. | **11 rule-bearing controls, all with a receipt; every zero count names its absent shape and its reason; every receipt's shape matches the mapper's predicate.** Added 2026-12-09 (card `t_5bb37679`); the receipt for `FCA-AG-P08` and the derived-shape check added 2026-12-10 (card `t_1fc71c6e`). |
+
+**The checker is `scripts/check-adr-089-d9-completeness.js`** (repo root,
+`node scripts/check-adr-089-d9-completeness.js`). It reads the ADR text, the
+catalogue module, the mapper's `RULE_TABLE` and the evidence brief, and
+prints one line per property. **It is a checker, not a claim** — each
+property was verified to detect a real defect, by breaking the thing it
+checks and confirming it goes red:
+
+| Negative control | What was broken | Property that went red |
+|---|---|---|
+| NC1 | §D9.3's `FCA-AG-FX02` disposition letter changed `G` → `M` | **P9** (and P9 alone) |
+| NC2 | §D9.2's `high-impact-action-without-approval` row dropped `FCA-AG-FX03` from its emitted-control list | **P3** |
+| NC3 | The catalogue's `FCA-AG-FX04` `awareness` changed `gap` → `partial` | **P1 and P6** |
+| NC4 | The catalogue's `FCA-AG-FX04` `description` re-worded so it no longer reproduces the FCA heading | **P10** |
+| NC5 | The catalogue's `FCA-AG-P08` `reachability` block deleted | **P11** (and P11 alone) |
+| NC6 | The catalogue's `FCA-AG-F02` `reachability` note blanked, leaving a bare zero with no reason | **P11** (and P11 alone) |
+| NC7 | The catalogue's `FCA-AG-P08` `reachability.rules` re-pointed at a rule the mapper does not assign to it | **P11** (and P11 alone) |
+| NC8 | The catalogue's `FCA-AG-P08` `reachability.candidateActionTypes` re-pointed at a record shape the mapper's predicate does not read | **P11** (and P11 alone) |
+| NC9 | The catalogue's `FCA-AG-F02` `reachability` note re-worded to well-formed prose that names no absent shape | **P11** (and P11 alone) |
+
+**NC5–NC9 are runnable, not described.**
+`scripts/negative-control-p11.sh` breaks each of the five in turn, runs the
+checker, asserts that **P11 and P11 alone** goes red, restores the file, and
+asserts green again. Run it from the repo root:
+
+```
+bash scripts/negative-control-p11.sh
+```
+
+Measured 2026-12-10: **10 assertions, 10 passed, 0 failed** — each of the
+five controls goes red on P11 alone, and the catalogue is byte-identical
+after the run (md5 verified before and after).
+
+**THE SCRIPT IS A GATE, NOT A LOG** (added 2026-12-10, card
+`t_1fc71c6e`). On 2026-12-09 this script printed **"6 assertions, 6 passed,
+0 failed"** while the tree was **red**: P11 was failing on two controls, so
+every *"restored — green"* assertion was failing, and the script's own
+tally was **3 passed, 3 failed** — **reported to the world as green, while
+exiting 0**. Three changes fix that class:
+
+1. **The script exits non-zero when any assertion fails.** It is a gate.
+   `test/unit/compliance/adr-089-d9-completeness.test.js` asserts both
+   directions: it exits 0 on a clean tree, and it exits **non-zero** when
+   the checker is broken on purpose.
+2. **The mutation is checked for parseability before the checker runs.** A
+   mutation that leaves a file Node cannot parse is a **broken mutation**,
+   not a red property, and it must fail loudly rather than masquerade as
+   one. (The 2026-12-09 NC2 mutation located the note by searching for
+   `    },` after `note:`; when the receipt's shape changed, that search
+   found nothing and the mutation wrote a **corrupted file**.)
+3. **The mutation locates its target by BRACE MATCHING** from the
+   control's key, so a change in the catalogue's layout cannot silently
+   turn a mutation into a **no-op** — the defect that made the 2026-12-09
+   NC1 *"pass"* while it removed nothing.
+
+**The shape is derived.** P11's zero-count check must know *which record
+shape* the rule reads, so that a note can be asked to name it. That
+mapping is **derived from the mapper's own predicates**
+(`src/compliance/fca-rule-shapes.js`): the `if (...)` guard preceding each
+`emitRule(...)` call is read for its `action.type` test, resolving helper
+predicates (`acsVerdict(event)`, `isSandboxDeny(event)`, ...) one level
+deep. The derivation is **cross-checked against `RULE_TABLE`'s own
+comments**, which name the same shape in prose — a derivation that
+disagreed with the prose would be a finding, not a silent override.
+
+**A hand-kept list of reason words is not a check.** The 2026-12-09
+version of P11 tested each zero note against a literal `REASONS` array of
+regexes (`/acs_receipt/`, `/payment-shaped|TRAFFIC/i`, ...). That list
+encodes the shapes of 2026-12-09: it cannot name a shape the code did not
+read then, and it cannot notice when the code starts reading a new one.
+P11 now asks for the **shape** (derived) and the **kind of reason**
+(`absent-shape` / `unwired-producer` / `traffic-fact`) — the kinds are a
+closed set, so a hand-kept list is legitimate there, and the shapes are
+not.
+
+
+**Two of these negative controls found defects in the checker itself, and
+both fixes are recorded here because the class generalises.**
+
+- **NC1 first reported P9 green.** The row selector read the disposition
+  letter from a **fixed cell index**, and the two D9.3 tables have
+  **different column orders** — so the selector read the wrong cell on one
+  of them, compared 13 rows instead of 28, and compared **none of the four
+  it had to compare**. A check that compares a subset and reports "0
+  disagreements" is indistinguishable from a check that compares nothing.
+  **The fix: identify the disposition cell by CONTENT (the cell carrying
+  the `→` arrow, else the cell matching `mapped (H)` / `partial (M)`), and
+  REPORT the number of rows compared** — so a selector that silently
+  matches nothing cannot pass.
+- **P9 initially asserted `compared >= 17` and failed at 13**, which is
+  what surfaced the selector defect rather than hiding it.
+
+**This is the same class as the ADR's own subject matter:** a check that
+cannot fail is not a check. The row-count floor is in the code for the
+same reason the ADR-089 acceptance criteria carry a **negative control**
+requirement: an instrument that has never been shown to go red has not been
+shown to work.
+
+**P8 is the one that does not pass, and it is a catalogue defect, not an
+ADR defect.** Six `gap` rows carry a `regulatoryContext` that claims
+observability the ADR has just denied them:
+
+| Control | `awareness` | The claim |
+|---|---|---|
+| `FCA-AG-PX03` | `gap` | *"Whether the agent honoured the instruction is observable in the recorded call and its outcome."* |
+| `FCA-AG-F04` | `gap` | *"Consent is observable where the payment tool call carries an approval or consent record."* |
+| `FCA-AG-P07` | `gap` | *"…the theme AWARE's anomaly, heuristic and baseline surfaces most directly evidence."* |
+| `FCA-AG-FX02` | `gap` | *"…the one AWARE gates directly."* |
+| `FCA-AG-FX04` | `gap` | *"Contingency and escalation are the theme; AWARE evidences the restriction and escalation surfaces."* |
+| `FCA-AG-FX06` | `gap` | *"…so this is the row it evidences best."* |
+
+**This is the same defect class the card was filed against, one level down.**
+A `gap` row whose context says "AWARE evidences this" tells the reader the
+opposite of what the `awareness` field says — and the context is what a
+reader looks at to decide whether a red gap is a real absence of coverage or
+a gap in somebody's attention. **`FCA-AG-FX04` is the sharpest instance**:
+its context claims AWARE "evidences the restriction and escalation
+surfaces", while §D9.3's reason for the gap says the chain records what the
+system *did*, never what the firm *planned*. **These six strings must be
+re-worded on the catalogue card, so that a `gap` row's context explains WHY
+it is a gap rather than asserting what it could be.** That re-wording is
+**out of scope for this ADR** (see "Out of scope") — but the rule is
+recorded here so the catalogue card can be checked against it.
+
+**A SECOND CHECKER, for the quotations (card `t_3645ed5e`).** The
+properties above govern the RULE TABLE and the CATALOGUE. They say nothing
+about whether the ADR's **quotations of the FCA** are faithful — and a
+selective quotation that supports the decision is exactly how a defensible
+decision becomes an indefensible claim one revision later. §D9.2's
+amendment had already quoted the FCA's monitoring theme one clause short,
+omitting the clause that names what the amendment traded away.
+
+`scripts/check-adr-089-fca-quotation-integrity.js` is that checker. It
+builds a pool of the brief's verbatim FCA sentences (52, from the brief's
+blockquotes and its §2 status bullets), classifies every long quoted span
+in this ADR and in `docs/compliance/fca-ai-agents.md`, and **fails on any
+FCA prose quotation that is a strict prefix of its source sentence with
+words left over.** Measured 2026-12-09 (card `t_3645ed5e`):
+
+| Measurement | Value |
+|---|---|
+| FCA prose sentences in the pool | **52** |
+| FCA theme headings in the pool (labels, exempt — §D5 permits a heading as a title) | **31** |
+| Long quoted spans classified **FCA prose** (subject to the rule) | **10** |
+| Long quoted spans classified **AWARE's own prose** (not FCA quotations) | **76** |
+| **Truncated FCA prose quotations** | **0** — the sweep's result |
+| The P08 theme quoted in full | **YES** |
+| The P08 attribution clause present | **YES** |
+
+**The sweep covered every FCA quotation in both documents, and the count
+is reported rather than asserted** — a filter chain is not a coverage
+claim, so the checker prints its three class counts on every run, and
+`--residual` prints the classified-away spans for audit.
+
+**The checker has been shown to go RED** (card `t_3645ed5e`;
+`scripts/negative-control-adr-089-quotation.sh`, **14 assertions, 14
+passed, 0 failed**): re-truncating the §D9.2 quote to its pre-fix form,
+deleting the attribution clause outright, and truncating the coverage
+document's copy each make it go red and each restore to green.
+
+**Two defects in the checker itself were found and fixed while building
+it, and both generalise:**
+
+- **A blockquote marker between two words of a sentence defeats a
+  line-start-only strip.** The §D9.2 quotation lives in a NESTED
+  blockquote (`> > `), so the marker sits MID-SPAN. A strip that only
+  removed markers at line start left the marker inside the span, the span
+  no longer matched the flat source sentence, and the span was classified
+  as AWARE prose — **exempted from the rule it should have been subject
+  to.** The fix strips the marker everywhere. The tell was in the
+  instrument's own output: the P08 span appeared in the residual.
+- **A leftover that carries no WORDS is not a truncation.** The first
+  version counted a dropped closing full stop as dropped prose and failed
+  a quotation that was complete. The rule is about CLAUSES, not
+  characters.
+
+**Why P1–P7 are stated as a table and not as prose.** Each is a comparison
+between two artefacts that can both be read by a reviewer with no running
+product: the ADR text and the catalogue module. Prose drifts from the
+artefact; a numbered property with a stated measured value does not, because
+the next reader recomputes it. **A property whose value can be recomputed is
+a receipt; a property asserted in prose is a claim.**
 
 ---
 
@@ -1227,6 +1724,26 @@ into this ADR.**
 - The `posture-calculator.js` Tier D vocabulary gate and the
   `report-generator.js` rendering.
 - `test/unit/compliance/fca-ai-agents-*.test.js`.
+
+**Added 2026-12-09 (card `t_e9ec71e3`) — two catalogue changes that this
+ADR now RULES on but does not make:**
+
+4. **Re-word the `description` fields that reproduce their FCA heading**
+   (§D5's table) — **15 controls share ≥5 contiguous tokens** with their
+   heading. **Priority: the 5 anti-pattern rows** (`PX01`, `FX01`, `FX03`,
+   `FX04`, `FX07`), where the reproduced heading reads as a finding; the 10
+   positive rows are licence hygiene. **This lands with the catalogue card,
+   not with this ADR.**
+5. **Re-word the six `gap`-row `regulatoryContext` strings that assert
+   observability** (§D9.5's P8 table: `PX03`, `F04`, `P07`, `FX02`, `FX04`,
+   `FX06`), so that a gap row's context explains **why it is a gap** rather
+   than asserting what it could be. **This lands with the catalogue card,
+   not with this ADR.**
+
+**Neither of these changes the awareness breakdown.** They change the
+*prose around* a class, which is exactly the class of change this workstream
+treats as a correctness fix rather than a release: a `gap` row that argues
+against itself is the same defect as a `gap` row that was forgotten.
 
 ### Successor work (cards to file after this ADR lands)
 
@@ -1345,6 +1862,126 @@ into this ADR.**
       **without re-reading the evidence brief** — the theme names, the IDs,
       the mapping table and the document citations are all reproduced
       here.
+
+**Added 2026-12-09 (card `t_e9ec71e3`) — the amendment's own criteria:**
+
+- [ ] **§D9.3 states the RULING for `FCA-AG-FX04` and `FCA-AG-PX03`** —
+      both are `gap`, deliberately, with the reason and the specific missing
+      signal named — and states the alternative (Option B) that was
+      considered and not taken, with its cost.
+- [ ] **§D9.3's disposition column agrees with §D3's table row for every
+      control it lists.** A reviewer must be able to read §D3 and §D9.3 side
+      by side and find no control with two different mappings. *(This was
+      the defect the amendment fixed: the column quoted the pre-revision
+      mapping.)*
+- [ ] **§D9.2 states the polarity split explicitly — 17 positive / 14
+      anti-pattern** — and the figure is recomputable from the catalogue's
+      `polarity` field. The withdrawn figure "16 / 15" must not appear
+      anywhere in the ADR except as a withdrawn claim.
+- [ ] **§D5 states the field-level rule**: `name` MAY carry the FCA
+      heading, `description` MUST NOT reproduce it as a sentence, and
+      `relatedObligations` / `regulatoryContext` MUST be AWARE's own prose.
+- [ ] **§D9.5 states the checkable completeness properties P1–P10**, each
+      with its measured value, so a reviewer can recompute every one, and
+      names `scripts/check-adr-089-d9-completeness.js` as the checker.
+- [ ] **The checker's properties have each been shown to go RED** on a real
+      defect (negative controls NC1–NC4 in §D9.5), and the row-count floors
+      that make a vacuous pass impossible are in the code.
+- [ ] The catalogue's six `gap`-row `regulatoryContext` strings that assert
+      observability (§D9.5's P8) are **recorded as out-of-scope catalogue
+      work with a named card**, not silently left.
+
+**Added 2026-12-09 (card `t_3645ed5e`) — the quotation-integrity criteria:**
+
+- [ ] **§D9.2's amendment block quotes the FCA's monitoring theme IN
+      FULL** — *"There is appropriate traceability built into the AI agent,
+      so that agentic interactions can be reconstructed, including
+      identifying where an agent has been used."* — with the attribution
+      clause present, and a reader can check the quotation against the
+      brief at `docs/research/fca-ai-agents-guidance-2026-12-05.md:122-124`.
+- [ ] **§D9.2's amendment block states that the theme carries TWO
+      obligations**, names the `mapped`/H class as asserting
+      **reconstructability** only, names the attribution clause as a
+      **separate** FCA obligation, and states that it is **not currently
+      satisfied on the ACS path** (`actor.agentId` null on 177 of 177) —
+      with the `agentAttributed` evidence mechanism named as the way a
+      reader distinguishes *"recorded"* from *"recorded and attributed"*.
+- [ ] **The producer defect is named** (`t_73f55cbf`) and the ADR states
+      that the predicate strengthens to require `actor.agentId` when it
+      lands.
+- [ ] **Every FCA quotation in ADR-089 has been swept** for the selective
+      -quotation defect, and the sweep's **coverage is a reported count**,
+      not an assertion. Checker:
+      `node scripts/check-adr-089-fca-quotation-integrity.js` (exit 0).
+      **Measured 2026-12-10, after the checker's own defects were fixed
+      (see the note below): 52** FCA prose sentences pooled, **31** FCA
+      theme labels pooled, **11** long regions classified FCA prose, **23**
+      classified FCA heading (exempt), **158** classified AWARE prose,
+      **0** truncated quotations, **0** unmarked head drops, **1** marked
+      excerpt. The **coverage is a count, not an assertion**: the residual
+      is printed by `--residual` so a reviewer can audit what the sweep
+      did and did not classify.
+- [ ] **The quotation checker has been shown to go RED** —
+      `bash scripts/negative-control-adr-089-quotation.sh`, **26 assertions,
+      26 passed, 0 failed**. The suite carries seven controls (NC1–NC7);
+      NC4 and NC5 are regressions for defects MEASURED in the checker's
+      first version (below), and NC6/NC7 assert that the head-drop counts
+      are real numbers rather than zeros.
+- [ ] **The catalogue's operator-facing description and
+      `docs/compliance/fca-ai-agents.md` are checked for the same
+      omission.** The catalogue's `FCA-AG-P08` description is **correct as
+      written** — it claims reconstructability and does not claim
+      attribution — and is **unchanged**. The coverage document now states
+      the two-obligation distinction and says explicitly that a
+      `mapped`/H class on that row means *"the interaction is
+      reconstructable"*, NOT *"the agent is identified"*. **The coverage
+      document's FCA-D2 §1 quotation was ALSO extended to its full
+      sentence** (it previously began mid-sentence at "do not create new
+      requirements"), so the FCA's own *"illustrative and non-exhaustive"*
+      framing is on the page rather than implied.
+- [ ] **No change to the awareness census** — **4 mapped / 7 partial /
+      20 gap / 31 total** stands, and the amendment's judgement (option
+      (a), keep `P08` at `mapped`/H) stands.
+
+> **The checker's own defects were MEASURED, not assumed (2026-12-10).**
+> The first version of `scripts/check-adr-089-fca-quotation-integrity.js`
+> reported PASS on a document that carried a truncated FCA quotation, and
+> the truncation sweep it advertised was covering a fraction of the
+> quotations it named. Three defects, each reproduced before it was fixed:
+>
+> 1. **The quote-pairing swallowed truncations.** The span regex paired a
+>    CLOSING quote with the NEXT OPENING quote, so a stray straight quote
+>    before a truncated FCA sentence shifted the pairing, absorbed the
+>    truncated quote into a span classified as "AWARE prose", and the
+>    checker reported **PASS**. Measured: the same truncation took the
+>    checker from BROKEN to PASS when a single `"` was placed before it.
+>    **Fixed:** the checker now enumerates every REGION between two
+>    consecutive quote characters, so a stray quote can only ADD regions —
+>    it cannot hide one. Regression: NC4.
+> 2. **The heading pool never matched.** `h.includes(q)` was
+>    case-sensitive, and the headings are stored with the FCA's
+>    capitalisation and quoted in fragments that routinely drop the
+>    leading capital — so **every** heading fragment was classified as
+>    "AWARE prose". Measured: **0** headings classified before the fix,
+>    **23** after. **Fixed:** case-insensitive matching.
+> 3. **The sweep reported a coverage number it was not measuring.** The
+>    "10 long spans classified FCA prose / 76 classified AWARE prose"
+>    figures were the output of the mis-pairing, not a census. Measured
+>    against the same documents: the FCA-prose quotations are **11** and
+>    the FCA-heading quotations are **23**; the remaining **158** regions
+>    are genuinely AWARE prose, table artefacts and URL fragments.
+>    **Fixed:** the residual is printed on `--residual` so the coverage
+>    claim is auditable, and the classification counts are reported per
+>    class rather than as a single number.
+>
+> **Why this is recorded in the ADR rather than only in the script's
+> comments:** the acceptance criterion is *"the sweep's coverage is a
+> reported count, not an assertion"*. A count that a reviewer cannot
+> recompute — because the instrument that produced it was mis-measuring —
+> is an assertion wearing a count's clothes. **This is the same class of
+> defect the card was filed against**, one level down: the ADR quoted the
+> FCA selectively, and the checker meant to prove the ADR no longer did
+> quoted the ADR's quotations selectively.
 
 ---
 

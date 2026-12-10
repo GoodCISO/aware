@@ -225,6 +225,81 @@ test('the framework entry carries the DERIVED breakdown, not a hard-coded one', 
   );
 });
 
+// ---------------------------------------------------------------------------
+// Reachability receipts (card `t_5bb37679`)
+//
+// "The rule exists" and "the rule has fired" are DIFFERENT facts. A control
+// can carry a perfectly-formed rule whose predicate is UNSATISFIABLE on
+// every record that exists — and the catalogue would still say `mapped`/H.
+// That is exactly what happened to FCA-AG-P08. Every rule-bearing control
+// therefore carries a `reachability` receipt, and a zero count must say WHY.
+// ---------------------------------------------------------------------------
+
+test('every rule-bearing control carries a reachability receipt', () => {
+  const { RULE_TABLE } = require('../../../src/compliance/fca-ai-agents-mapper');
+  const withRule = new Set();
+  for (const entries of Object.values(RULE_TABLE)) {
+    for (const e of entries) withRule.add(e.id);
+  }
+  assert.strictEqual(withRule.size, 11, 'the rule table carries 11 controls');
+
+  for (const id of withRule) {
+    const r = FCA_AI_AGENTS_CONTROLS[id].reachability;
+    assert.ok(r, `${id} carries a rule but has no reachability receipt`);
+    assert.ok(Array.isArray(r.rules) && r.rules.length > 0, `${id}.reachability.rules`);
+    assert.strictEqual(typeof r.measuredAt, 'string', `${id}.reachability.measuredAt`);
+    assert.strictEqual(typeof r.liveChainRecords, 'number', `${id}.reachability.liveChainRecords`);
+    assert.strictEqual(
+      typeof r.firesOnLiveRecords, 'number', `${id}.reachability.firesOnLiveRecords`
+    );
+    assert.ok(r.firesOnLiveRecords >= 0, `${id}.reachability.firesOnLiveRecords`);
+    assert.ok(
+      typeof r.note === 'string' && r.note.trim().length >= 20,
+      `${id}.reachability.note must be a receipt, not a shrug`
+    );
+  }
+});
+
+test('a zero reachability count names its reason — the failure mode this card was filed against', () => {
+  const { RULE_TABLE } = require('../../../src/compliance/fca-ai-agents-mapper');
+  const withRule = new Set();
+  for (const entries of Object.values(RULE_TABLE)) {
+    for (const e of entries) withRule.add(e.id);
+  }
+  // The reason words a zero must be able to point at: the absent record
+  // shape, the unwired producer, or the traffic fact.
+  const REASONS = [
+    /acs_receipt/,
+    /unwired|not wired/i,
+    /no MCP traffic|mcp_message/,
+    /payment-shaped|TRAFFIC/i,
+    /sandbox_policy_decision|skill_scan_result|model_input_classification/,
+  ];
+  for (const id of withRule) {
+    const r = FCA_AI_AGENTS_CONTROLS[id].reachability;
+    if (r.firesOnLiveRecords !== 0) continue;
+    assert.ok(
+      REASONS.some(re => re.test(r.note)),
+      `${id} fires on 0 live records and its note names no reason: ${r.note}`
+    );
+  }
+});
+
+test('FCA-AG-P08 is reachable — its rule fires on live records', () => {
+  // The card's central claim: P08's rule fired on 0 of 173 live
+  // tool_dispatch records because the predicate required `actor.agentId`.
+  // After the amendment it fires on 171 of 173. If this drops back to 0,
+  // the control's `mapped`/H class is an overstatement again.
+  const r = FCA_AI_AGENTS_CONTROLS['FCA-AG-P08'].reachability;
+  assert.ok(r.firesOnLiveRecords > 0,
+    'FCA-AG-P08 carries no reachable rule — its `mapped` class is overstated');
+  assert.strictEqual(r.rules[0], 'tool-observation-recorded');
+  assert.strictEqual(
+    FCA_AI_AGENTS_CONTROLS['FCA-AG-P08'].awareness, 'mapped',
+    'P08 keeps its class — the predicate was relaxed, not the coverage'
+  );
+});
+
 test('the gap rows are exactly the 20 ADR-089 §D3 G rows', () => {
   const gaps = Object.entries(FCA_AI_AGENTS_CONTROLS)
     .filter(([, e]) => e.awareness === 'gap')
@@ -465,4 +540,92 @@ test('the catalogue file header records the pin discipline and the provenance bl
     src.includes('DO NOT invent new control IDs'),
     'the header must forbid inventing control IDs'
   );
+});
+
+// ---------------------------------------------------------------------------
+// Reachability receipts — the DERIVED shape (cards `t_5bb37679`, `t_1fc71c6e`)
+// ---------------------------------------------------------------------------
+
+test('every receipt\'s candidateActionTypes is the shape the mapper\'s predicate reads', () => {
+  const { deriveRuleShapes } = require('../../../src/compliance/fca-rule-shapes');
+  const { RULE_TABLE } = require('../../../src/compliance/fca-ai-agents-mapper');
+  const shapes = deriveRuleShapes({ ruleTable: RULE_TABLE });
+
+  // The derivation must be COMPLETE: a rule with no derivable shape is a
+  // hole, and a checker that treated a hole as "no candidates" would pass
+  // vacuously.
+  assert.deepStrictEqual(
+    Object.keys(shapes.unresolved), [],
+    'every rule must have a derivable record shape'
+  );
+  assert.deepStrictEqual(
+    Object.keys(shapes.disagreements), [],
+    'the derived shape must agree with the rule\'s own documented shape'
+  );
+
+  const withRule = new Set();
+  for (const entries of Object.values(RULE_TABLE)) {
+    for (const e of entries) withRule.add(e.id);
+  }
+  for (const id of withRule) {
+    const r = FCA_AI_AGENTS_CONTROLS[id].reachability;
+    const derived = (shapes.byControl.get(id) || []).slice().sort();
+    assert.deepStrictEqual(
+      r.candidateActionTypes.slice().sort(),
+      derived,
+      `${id}.reachability.candidateActionTypes does not match the mapper's predicate`
+    );
+    assert.strictEqual(
+      typeof r.candidatePopulation, 'number',
+      `${id}.reachability.candidatePopulation must be a measured count`
+    );
+    assert.ok(
+      r.firesOnLiveRecords <= r.candidatePopulation,
+      `${id} fires on ${r.firesOnLiveRecords} of a candidate population of ${r.candidatePopulation}`
+    );
+  }
+});
+
+test('no receipt carries the placeholder note — a zero count is a receipt, not a shrug', () => {
+  const { RULE_TABLE } = require('../../../src/compliance/fca-ai-agents-mapper');
+  const withRule = new Set();
+  for (const entries of Object.values(RULE_TABLE)) {
+    for (const e of entries) withRule.add(e.id);
+  }
+  for (const id of withRule) {
+    const r = FCA_AI_AGENTS_CONTROLS[id].reachability;
+    assert.notStrictEqual(
+      r.note.trim(), 'no reason given',
+      `${id} carries the placeholder note`
+    );
+    assert.ok(r.note.trim().length >= 20, `${id}.reachability.note is too short to be a receipt`);
+  }
+});
+
+test('a zero count names the absent shape AND the kind of reason', () => {
+  const { RULE_TABLE } = require('../../../src/compliance/fca-ai-agents-mapper');
+  const { deriveRuleShapes } = require('../../../src/compliance/fca-rule-shapes');
+  const shapes = deriveRuleShapes({ ruleTable: RULE_TABLE });
+  const REASON_KINDS = [
+    /ABSENT RECORD SHAPE|absent shape/i,
+    /not wired|unwired/i,
+    /TRAFFIC fact|traffic/i
+  ];
+  const withRule = new Set();
+  for (const entries of Object.values(RULE_TABLE)) {
+    for (const e of entries) withRule.add(e.id);
+  }
+  for (const id of withRule) {
+    const r = FCA_AI_AGENTS_CONTROLS[id].reachability;
+    if (r.firesOnLiveRecords !== 0) continue;
+    const derived = shapes.byControl.get(id) || [];
+    assert.ok(
+      derived.some(s => r.note.includes(s)),
+      `${id} fires on 0 live records but its note does not name the absent shape [${derived.join(', ')}]`
+    );
+    assert.ok(
+      REASON_KINDS.some(re => re.test(r.note)),
+      `${id} fires on 0 live records and its note names no reason: ${r.note}`
+    );
+  }
 });

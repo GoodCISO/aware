@@ -257,7 +257,22 @@ services:
     # different env var -- was exempt from the model-FAMILY refusal, so a
     # same-family Ollama judge was ACCEPTED at boot and the operator was
     # told the configuration was valid. 0.4.9 ships the config-time guard.
-    image: aware-coordinator:0.4.9-config-guard-deployed
+    # 2026-12-10 (t_f1769f76): bumped to 0.5.0-acs-surface-t_fc1cd412.
+    # The 0.4.9 image predates PR #62, so its src/policies/tool-audit-logger.js
+    # still hardcoded the sink to /aware/logs/audit -- a path that exists in
+    # NO deployed container and cannot be created there (the containers run
+    # as the non-root `aware` user). Every tool-observation write therefore
+    # failed SILENTLY: the coordinator printed
+    # `[AUDIT] TOOL_OBSERVATION: {...}` to stdout for records that were
+    # never written (a receipt for a record that did not exist). The same
+    # image also shipped NO src/policies/package.json, so with
+    # /app/package.json = {"type":"module"} the whole CommonJS src/policies
+    # tree resolved to an EMPTY namespace -- createToolObservationProxy was
+    # `undefined` and tool-observation-runtime.js would not load at all.
+    # 0.5.0 ships both fixes: the configurable, writable sink
+    # (AWARE_TOOL_LOG_DIR -> /data/tool-logs/audit, with the W_OK check)
+    # and the {"type":"commonjs"} scope marker.
+    image: aware-coordinator:0.5.0-acs-surface-t_fc1cd412
     container_name: aware-2-coordinator
     ports:
       - "18081:8080"
@@ -616,7 +631,11 @@ services:
     # coordinator. The trainer reads the same judge configuration, so a
     # trainer without the guard would refuse a configuration the coordinator
     # accepts (and vice versa) -- the two must agree.
-    image: aware-coordinator:0.4.9-config-guard-deployed
+    # 2026-12-10 (t_f1769f76): bumped to 0.5.0-acs-surface-t_fc1cd412 to
+    # match the coordinator. The two must agree on the judge contract, so
+    # leaving the trainer on 0.4.9 while the coordinator runs 0.5.0 is
+    # exactly the drift this comment warns about.
+    image: aware-coordinator:0.5.0-acs-surface-t_fc1cd412
     container_name: aware-2-trainer
     profiles: ["training"]
     command: ["node", "src/trainer/index.js"]

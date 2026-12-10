@@ -371,13 +371,19 @@ test('the verifier version was bumped when its meaning changed', () => {
 });
 
 test('the verifier version is never the AMBIGUOUS 1.0.0 label', () => {
-  // `1.0.0` is the one label that shipped under TWO different meanings.
-  // PR #38 changed what the type set holds - from the type names to
-  // digests of the discriminator values - but did NOT move the label,
-  // so a record written before that change and a record written after
-  // it both claimed `policyVersion: "1.0.0"` and carried digests that
-  // are NOT comparable. A verifier comparing them reports a change
-  // where there is none, and nothing in the record says why.
+  // `1.0.0` is the one label that was in use under TWO different
+  // meanings during BRANCH history. PR #38 changed what the type set
+  // holds - from the type names to digests of the discriminator values
+  // - but did NOT move the label, so on that branch a record written
+  // before the change and a record written after it both claimed
+  // `policyVersion: "1.0.0"` while carrying digests that are NOT
+  // comparable. A verifier comparing them reports a change where
+  // there is none, and nothing in the record says why.
+  //
+  // The scope is BRANCH history, not `main`: `main`'s first-parent line
+  // never carried the names-only meaning (ADR-084 §7.1), so no `main`
+  // record is affected. The prohibition is kept anyway, because the
+  // label stays forbidden and the guard is load-bearing.
   //
   // The rule the module itself states is that a verifier which changes
   // its meaning must change its version. This test is the DURABLE
@@ -390,7 +396,7 @@ test('the verifier version is never the AMBIGUOUS 1.0.0 label', () => {
   // Unlike the literal assertion above, this survives the version
   // moving to `2.0.0` (ADR-085 D2) without needing to be edited.
   assert.notStrictEqual(verifier.VERIFIER_VERSION, '1.0.0',
-    '1.0.0 shipped under two different meanings and must never be reused');
+    '1.0.0 was ambiguous in branch history and must never be reused');
 });
 
 // ---------------------------------------------------------------------------

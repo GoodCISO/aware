@@ -698,8 +698,8 @@ test('the chain record carries the verifier VERSION, so a reader can tell which 
 
   // And it must not be the version whose meaning was ambiguous. The
   // literal is asserted, not "it is a string": `1.0.0` is the exact
-  // label that two different meanings shipped under, so a record
-  // carrying it is a record nobody can interpret.
+  // label that two different meanings were in use under during branch
+  // history, so a record carrying it is a record nobody can interpret.
   assert.notStrictEqual(record.context.policyVersion, '1.0.0',
     'the record must not carry the ambiguous 1.0.0 label');
 });

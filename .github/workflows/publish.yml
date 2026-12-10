@@ -1,0 +1,195 @@
+# Publish @goodciso/aware to npm — by GitHub Actions OIDC trusted publishing.
+#
+# WHY THIS FILE EXISTS
+# --------------------
+# npm publishing used to need a long-lived token. Ours was REVOKED when
+# npm removed legacy tokens in November 2025, and the replacement
+# granular token has been pending since. That is why v2.12.4 was cut as
+# a GitHub Release and never reached the registry: the tag and the
+# release notes shipped, and `npm i @goodciso/aware` still installs
+# 2.12.3.
+#
+# Trusted publishing removes the token entirely. npm accepts a publish
+# from this specific workflow, authenticated by a short-lived OpenID
+# Connect token minted for the run. There is nothing to store, nothing
+# to rotate, and nothing to leak - and provenance is generated
+# automatically. It also removes the `auth-and-writes` 2FA requirement,
+# which otherwise means every publish needs an interactive browser
+# approval.
+#
+# THE TRUST RELATIONSHIP (one step, done once, on npmjs.com)
+# ----------------------------------------------------------
+# npm will only accept a publish from this workflow if the package has
+# been configured to trust it. That configuration lives on npmjs.com:
+#
+#     @goodciso/aware -> Trusted Publisher -> GitHub Actions
+#
+#     Organization or user:    GoodCISO
+#     Repository:              aware
+#     Workflow filename:       publish.yml
+#     Environment:             (none)
+#     Allowed actions:         publish, stage publish
+#
+# The equivalent CLI command, once an authenticated npm session
+# exists:
+#
+#     npm trust github @goodciso/aware --file publish.yml \
+#       --repository GoodCISO/aware --allow-publish --allow-stage-publish
+#
+# (verified with --dry-run: it validates the shape and reports the
+# permissions it would grant. The real run needs an authenticated
+# session, because it writes to the registry.)
+#
+# WHAT THIS WORKFLOW DOES, IN ORDER
+# ---------------------------------
+#   1. Checks out the TAG (not main), so the tarball is the tagged tree
+#      and nothing else.
+#   2. Installs dependencies the way CI does.
+#   3. Runs the unit suite and gates it on a REGRESSION against
+#      .github/ci-baseline.json, using the same gate CI uses
+#      (scripts/ci-test-gate.mjs), so a release cannot ship a
+#      regression that CI would have caught.
+#   4. Runs the publish guard, which packs from a CLEAN WORKTREE at the
+#      tag and compares the packed list against the tag's tracked
+#      files. This is the guard written after 2.12.0 published 27
+#      uncommitted files to the public registry because `npm publish`
+#      ran from a working tree.
+#   5. Publishes from that clean worktree, by OIDC, with provenance.
+#
+# ON THE GUARD'S --publish MODE
+# ---------------------------
+# `scripts/publish-guard.mjs --publish` already packs from a clean
+# worktree and publishes from it. That is exactly what a trusted
+# publisher needs. The one thing it does not do is pass --provenance;
+# trusted publishing generates the attestation automatically, so it
+# must not also be requested (npm warns about the duplication).
+#
+# The guard is run here in TWO modes: --json as a verification step,
+# and --publish at the end. Running it twice is deliberate: the first
+# is the check, the second is the delivery, and the check must be
+# visible as its own step.
+
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# OIDC. `id-token: write` is what lets npm mint a short-lived token
+# for this run. This is the ONLY permission the job needs beyond
+# reading the repository - it is not a credential, it cannot leave the
+# runner, and it cannot be reused.
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish @goodciso/aware (trusted publishing)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # The tag the workflow was triggered by. Publishing from
+          # anything else is how 27 unreviewed files reached the
+          # registry in 2026-11-10.
+          ref: ${{ github.ref }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          # 24, matching CI. Node 22 does not expose the ML-DSA
+          # WebCrypto capability the PQC probes need, so 22 would
+          # fail tests that are green in CI.
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        # No lockfile is shipped (deliberately - see ci.yml), so
+        # `npm ci` cannot be used. `npm install` is what a developer
+        # runs locally, which keeps CI and local runs comparable.
+        run: npm install --no-audit --no-fund
+
+      - name: Install UI dependencies
+        working-directory: src/ui
+        run: npm install --no-audit --no-fund
+
+      - name: Install python schema-validation deps
+        run: python3 -m pip install --quiet jsonschema pyyaml
+
+      - name: Install gitleaks
+        # On PATH for the unit suite too: test/unit/scripts/
+        # pre-push-filter.test.js exercises the hook's leak-detection
+        # branch and asserts it BLOCKS. With gitleaks absent the hook
+        # skips its leak scan and the test fails. A guard skipped
+        # because its tool is missing is not a guard.
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION=8.28.0
+          BIN_DIR="$RUNNER_TEMP/bin"
+          mkdir -p "$BIN_DIR"
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$BIN_DIR" gitleaks
+          "$BIN_DIR/gitleaks" version
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+
+      - name: Seed the dev fixtures the suite reads
+        run: |
+          set -euo pipefail
+          node scripts/seed-dev-agents.js
+          node scripts/seed-dev-users.js
+
+      - name: Run unit suite (TAP)
+        run: |
+          set -o pipefail
+          node --test --test-reporter=tap 'test/unit/**/*.test.js' \
+            | tee /tmp/aware-tap.log \
+            | grep -E '^(not ok|# (tests|pass|fail))' || true
+
+      - name: Gate on regression against the CI baseline
+        # The same gate CI uses. It fails on a failure that is NOT in
+        # the measured baseline, and on a failure count above the
+        # baseline ceiling. It never fails merely because a known
+        # failure is still failing - the suite has never been green,
+        # so a plain "all green" gate would be red forever and get
+        # disabled.
+        run: node scripts/ci-test-gate.mjs --tap-file /tmp/aware-tap.log --mode=enforce
+
+      - name: Verify the packed tarball matches the tag
+        # The guard: it packs from a CLEAN WORKTREE at the tag and
+        # compares against the tag's tracked files. This is the check
+        # that would have caught the 2026-11-10 leak, where 27
+        # uncommitted files were published to the public registry.
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          node scripts/publish-guard.mjs --tag "v${VERSION}" --json
+
+      - name: Publish to npm (trusted publishing, with provenance)
+        # The guard's --publish mode packs from a clean worktree at
+        # the tag and publishes from THERE - never from this working
+        # tree. OIDC authenticates it; provenance is generated by
+        # trusted publishing automatically, so --provenance is NOT
+        # passed (npm warns about the duplication).
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          node scripts/publish-guard.mjs --tag "v${VERSION}" --publish
+
+      - name: Upload the raw TAP log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aware-publish-tap
+          path: /tmp/aware-tap.log
+          retention-days: 14

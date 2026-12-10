@@ -88,7 +88,8 @@ const MAX_TYPES = 64;
  * version, or old evidence becomes unreadable.
  *
  * 1.3.0 - the DELTA's type difference is now the difference of the FULL
- * type sets, projected onto its own 64 smallest names, and it carries
+ * SAMPLED type sets (the type sets collected over the `MAX_ITEMS`
+ * sample), projected onto its own 64 smallest names, and it carries
  * the difference's TRUE COUNTS (`types_added_count` /
  * `types_removed_count`) and truncation flags alongside the projected
  * names. Under 1.2.0 the difference was computed over the 64 smallest
@@ -96,12 +97,13 @@ const MAX_TYPES = 64;
  * removal beyond that union projection was not reported AT ALL: the
  * delta said "a type changed" and named the wrong one, or named none.
  * The DIGEST's meaning did not change in 1.3.0 - it still hashes the
- * full type set and `types_total` - so digests ARE comparable across the
- * 1.2.0 / 1.3.0 boundary, but the DELTA's are not: a reader comparing
+ * full sampled type set and `types_total` - so digests ARE comparable
+ * across the 1.2.0 / 1.3.0 boundary, but the DELTA's are not: a reader
+ * comparing
  * `types_added` across the boundary is comparing two different things.
  *
- * 1.2.0 - the digest's pre-image now carries the FULL type set and
- * `types_total`, not the bounded 64-name projection. A digest written by
+ * 1.2.0 - the digest's pre-image now carries the FULL sampled type set
+ * and `types_total`, not the bounded 64-name projection. A digest written by
  * 1.1.0 and one written by 1.2.0 are NOT comparable across the
  * boundary: the same state hashes differently under the two. The
  * version is the only thing in the record that says so.
@@ -217,25 +219,32 @@ function fingerprint(state) {
 }
 
 /**
- * The fingerprint, and the FULL sorted type set it was built from.
+ * The fingerprint, and the FULL sorted type set of the SAMPLE it was
+ * built from.
  *
- * The full set is returned alongside the summary rather than being
- * carried on the summary itself, for two reasons.
+ * "FULL" is scoped to the SAMPLE: the type set is collected over the
+ * first `MAX_ITEMS` (512) items only, so this is the full type set OF
+ * THAT SAMPLE, not of the whole state. Two states whose type sets
+ * differ only beyond item 512 have the same sampled set, and therefore
+ * the same digest. The sample window is `t_ddae3fc0`'s to remove.
+ *
+ * The full sampled set is returned alongside the summary rather than
+ * being carried on the summary itself, for two reasons.
  *
  * First, the summary is BOUNDED - it is what travels in the audit
- * record, and it must not grow with the state. The full type set can
- * hold one name per distinct type, so it belongs beside the summary,
- * not inside it.
+ * record, and it must not grow with the state. The full sampled type
+ * set can hold one name per distinct type in the sample, so it belongs
+ * beside the summary, not inside it.
  *
  * Second, the DELTA needs it. The delta is a COMPARISON of two type
  * sets, and a comparison computed over a projection is not the
  * comparison of the true sets - see `diffTypeSets`. Carrying the full
- * set out-of-band is what lets the difference be computed over the
- * truth while the record stays bounded.
+ * sampled set out-of-band is what lets the difference be computed over
+ * the truth while the record stays bounded.
  *
  * @param {*} state - The state to summarise.
  * @returns {Object} `{ summary, allTypes }` - the bounded summary and
- *   the full sorted type set.
+ *   the full sorted type set of the sample.
  */
 function fingerprintWithTypes(state) {
   const items = Array.isArray(state) ? state : (state === null || state === undefined ? [] : [state]);
@@ -262,18 +271,19 @@ function fingerprintWithTypes(state) {
     magnitude += numericMagnitude(item);
   }
 
-  // The FULL sorted type set, and the bounded projection of it.
+  // The FULL sorted type set of the SAMPLE, and the bounded projection
+  // of it.
   //
   // Both are carried because they answer different questions. The
   // projection is what the RECORD carries, so the written evidence does
-  // not grow with the state. The full set is what the DIGEST is
+  // not grow with the state. The full sampled set is what the DIGEST is
   // computed over, because a digest computed over the projection lets
   // the truncation decide what "unchanged" means - two states whose
   // 64-name projections are identical but whose type sets differ would
   // hash the same and be reported as UNCHANGED.
   //
-  // The full set is ALSO what the DELTA's type-set difference is
-  // computed over. Differencing two independently truncated projections
+  // The full sampled set is ALSO what the DELTA's type-set difference
+  // is computed over. Differencing two independently truncated projections
   // is not the difference of the true sets - each side would keep its
   // own MAX_TYPES smallest names, so a type still present in the after
   // state could be dropped from the after projection and reported as
@@ -287,7 +297,8 @@ function fingerprintWithTypes(state) {
     magnitude: round(magnitude),
     // Sorted, THEN truncated - so the cap is deterministic.
     types: allTypes.slice(0, MAX_TYPES),
-    // The full set's size, and whether the projection dropped anything.
+    // The full sampled set's size, and whether the projection dropped
+    // anything.
     // A reader of the record can tell "the type set is bounded" from
     // "the type set changed".
     types_total: allTypes.length,
@@ -299,12 +310,22 @@ function fingerprintWithTypes(state) {
 }
 
 /**
- * The type names present in `a` and not in `b`, over the FULL sets.
+ * The type names present in `a` and not in `b`, over the FULL SAMPLED sets.
  *
- * `a` and `b` are the COMPLETE sorted type sets of the two states -
- * not their 64-name projections.
+ * `a` and `b` are the COMPLETE sorted type sets of the two states'
+ * SAMPLE - not their 64-name projections. "COMPLETE" is scoped to the
+ * SAMPLE, not to the whole state: see the note below.
  *
- * WHY THE FULL SETS, AND NOT A PROJECTION OF THE UNION
+ * "COMPLETE" is scoped to the SAMPLE. The type set is collected over
+ * the first `MAX_ITEMS` (512) items only, so these are the full type
+ * sets OF THAT SAMPLE, not of the whole state: two states whose type
+ * sets differ only beyond item 512 have the same sampled sets and the
+ * same difference. The sample window is `t_ddae3fc0`'s to remove
+ * (fingerprint v2 deletes `MAX_ITEMS`); until then, the guarantee this
+ * function offers is "the difference of the two SAMPLED type sets",
+ * not "the difference of the two states' type sets".
+ *
+ * WHY THE FULL SAMPLED SETS, AND NOT A PROJECTION OF THE UNION
  *
  * The delta is what travels in the chain record, so a reader of a
  * tamper-evident chain is told a SPECIFIC structural fact about it.
@@ -346,8 +367,8 @@ function fingerprintWithTypes(state) {
  * name list that does not say it is bounded is a claim the reader
  * cannot check.
  *
- * @param {string[]} a - The full sorted type set of the first state.
- * @param {string[]} b - The full sorted type set of the second state.
+ * @param {string[]} a - The full sorted type set of the first state's sample.
+ * @param {string[]} b - The full sorted type set of the second state's sample.
  * @returns {Object} `{ names, count, truncated }` - the projected
  *   names, the TRUE count of the difference, and whether the names are
  *   a projection.
@@ -475,8 +496,8 @@ function digestValue(value) {
 /**
  * A digest over a fingerprint's comparable fields.
  *
- * The pre-image carries the FULL sorted type set, not the bounded
- * projection.
+ * The pre-image carries the FULL sorted type set of the SAMPLE, not
+ * the bounded projection.
  *
  * This is load-bearing, not a detail. If the digest were computed over
  * the projection, the projection would decide what "unchanged" means: two
@@ -488,7 +509,7 @@ function digestValue(value) {
  * projects.
  *
  * `types_total` is in the pre-image as well. It is REDUNDANT with the
- * full set - the count of distinct types is determined by the set - and
+ * full sampled set - the count of distinct types is determined by the set - and
  * removing it from the pre-image does not change the digest's ability to
  * tell two states apart, so no collision-covering test fails. (The
  * repo's mutation harness, `scripts/mutation/mutate-t_ce074410.js`,
@@ -517,7 +538,7 @@ function digestValue(value) {
  * pre-image and checks it against the module's OWN digest, so it goes
  * red if the pre-image stops carrying the count. The discriminating
  * claim is covered by the pre-existing test `the digest is computed
- * over the FULL type set, not just types_total`, which goes red if the
+ * over the FULL sampled type set, not just types_total`, which goes red if the
  * digest is computed over the projection.
  *
  * It is kept anyway, for two reasons that are about the record rather
@@ -534,17 +555,17 @@ function digestValue(value) {
  * convenience for recomputation, and the version boundary above is why
  * it cannot simply be dropped.
  *
- * The load-bearing field is the full set. `types_total` on its own
+ * The load-bearing field is the full sampled set. `types_total` on its own
  * would NOT have fixed the defect: a mutation that keeps `types_total`
  * in the pre-image but restores the projection still collides, and the
  * covering test catches it.
  *
  * The digest is still a fixed-size hash, so the RECORD stays bounded:
- * `allTypes` is the full set, but it never reaches the record - only the
- * digest of it does.
+ * `allTypes` is the full sampled set, but it never reaches the record -
+ * only the digest of it does.
  *
  * @param {Object} summary - The fingerprint summary.
- * @param {string[]} [allTypes] - The full sorted type set.
+ * @param {string[]} [allTypes] - The full sorted type set of the sample.
  * @returns {string} The SHA-256 hex digest.
  */
 function digestOf(summary, allTypes) {
@@ -632,8 +653,9 @@ function verifyEffect(options) {
     };
   }
 
-  // The FULL type sets are kept beside the summaries, because the
-  // delta's type difference is computed over them - see `diffTypeSets`.
+  // The FULL SAMPLED type sets are kept beside the summaries, because
+  // the delta's type difference is computed over them - see
+  // `diffTypeSets`.
   const beforeFull = fingerprintWithTypes(before);
   const afterFull = fingerprintWithTypes(after);
   const beforeFp = beforeFull.summary;
@@ -684,7 +706,7 @@ function verifyEffect(options) {
     direction = ChangeDirection.UNEXPECTED;
   }
 
-  // The type-set difference, computed over the FULL type sets.
+  // The type-set difference, computed over the FULL SAMPLED type sets.
   const added = diffTypeSets(afterFull.allTypes, beforeFull.allTypes);
   const removed = diffTypeSets(beforeFull.allTypes, afterFull.allTypes);
 
@@ -698,8 +720,9 @@ function verifyEffect(options) {
     delta: {
       count: afterFp.count - beforeFp.count,
       magnitude: round(afterFp.magnitude - beforeFp.magnitude),
-      // The set difference is computed over the FULL type sets - the
-      // difference of the true sets, not of two projections of them.
+      // The set difference is computed over the FULL SAMPLED type sets
+      // - the difference of the true sampled sets, not of two
+      // projections of them.
       //
       // Differencing two INDEPENDENTLY truncated projections is not the
       // difference of the true sets. Each side kept its own 64 smallest
@@ -727,7 +750,8 @@ function verifyEffect(options) {
       // of the types that changed".
       types_added: added.names,
       types_removed: removed.names,
-      // The TRUE counts of the differences, over the full type sets.
+      // The TRUE counts of the differences, over the full sampled type
+      // sets.
       // These are the fields that make the bounded name lists
       // checkable: a reader who sees `types_added_count: 201` and three
       // names knows the names are a projection.

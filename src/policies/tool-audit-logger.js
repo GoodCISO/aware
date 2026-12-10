@@ -7,6 +7,56 @@ const path = require('path');
 const EventEmitter = require('events');
 
 /**
+ * The DEFAULT tool-log sink.
+ *
+ * It was `/aware/logs/audit`, which does not exist in ANY deployed
+ * container and cannot be created there: the containers run as the
+ * non-root `aware` user and `/` is not writable, so `mkdir -p
+ * /aware/logs/audit` fails with EACCES/ENOENT. `ensureLogDir()` swallowed
+ * that failure and `flush()` swallowed the follow-on open failure, so the
+ * tool-observation log was silently absent while the process still logged
+ * `[AUDIT] TOOL_OBSERVATION: {...}` to stdout — a receipt for a record
+ * that did not exist (ADR-094 §2.7).
+ *
+ * `/data` is the writable root in every AWARE image (the coordinator and
+ * the gateway both create it and `chown -R aware:aware /data` at build
+ * time), so `/data/tool-logs/audit` is writable in the deployed stack by
+ * construction.
+ */
+const DEFAULT_LOG_DIR = '/data/tool-logs/audit';
+
+/**
+ * The environment variable that names the tool-log sink.
+ *
+ * The sink must be CONFIGURABLE, not hardcoded: the coordinator persists
+ * it on a named volume, an operator can point it elsewhere, and a probe
+ * can point it at an unwritable directory to prove the failure is still
+ * DETECTABLE — the negative control that keeps this fix honest.
+ */
+const LOG_DIR_ENV = 'AWARE_TOOL_LOG_DIR';
+
+/**
+ * Resolve the tool-log sink directory.
+ *
+ * Precedence: explicit `config.logDir` → `AWARE_TOOL_LOG_DIR` → the
+ * writable default. An empty or whitespace-only env var is treated as
+ * unset, because an operator who blanks the variable wants the default,
+ * not a sink at the current working directory.
+ *
+ * @param {Object} config - The logger configuration.
+ * @returns {string} The resolved sink directory.
+ */
+function resolveLogDir(config = {}) {
+  if (typeof config.logDir === 'string' && config.logDir.trim() !== '') {
+    return config.logDir;
+  }
+  const fromEnv = process.env[LOG_DIR_ENV];
+  if (typeof fromEnv === 'string' && fromEnv.trim() !== '') {
+    return fromEnv.trim();
+  }
+  return DEFAULT_LOG_DIR;
+}
+/**
  * Tool Audit Logger — Logs all tool observations and executions
  *
  * Provides:
@@ -24,7 +74,7 @@ class ToolAuditLogger extends EventEmitter {
    */
   constructor(config = {}) {
     super();
-    this.logDir = config.logDir || '/aware/logs/audit';
+    this.logDir = resolveLogDir(config);
     this.retentionDays = config.retentionDays || 90;
     this.enableConsole = config.enableConsole !== false;
 
@@ -49,8 +99,19 @@ class ToolAuditLogger extends EventEmitter {
       if (!fs.existsSync(this.logDir)) {
         fs.mkdirSync(this.logDir, { recursive: true });
       }
+      // Existence is not writability. A directory that exists but is not
+      // writable (a read-only mount, a chmod-555 dir) passes the existsSync
+      // check and then fails on every append — the same silent loss this
+      // method exists to surface. Check W_OK explicitly so the failure is
+      // reported HERE, with the same operator-visible message, rather than
+      // as an opaque flush failure later.
+      fs.accessSync(this.logDir, fs.constants.W_OK);
+      this.sinkWritable = true;
+      return true;
     } catch (error) {
+      this.sinkWritable = false;
       console.error(`Failed to create audit log directory: ${error.message}`);
+      return false;
     }
   }
 
@@ -430,5 +491,8 @@ function getToolAuditLogger(config = {}) {
 
 module.exports = {
   ToolAuditLogger,
-  getToolAuditLogger
+  getToolAuditLogger,
+  resolveLogDir,
+  DEFAULT_LOG_DIR,
+  LOG_DIR_ENV
 };

@@ -5,6 +5,7 @@
 
 const crypto = require('crypto');
 const { Agent, AgentState } = require('../api/models/Agent');
+const { verifyAgentTokenSignature } = require('./agent-token-verifier');
 
 // Attestation cache TTL: 15 minutes per ADR (internal)
 const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -26,10 +27,26 @@ class AttestationService {
       requireTrustDomainMatch: config.requireTrustDomainMatch !== false,
       ...config
     };
-    
+
+    // The key the agent tokens are signed with.
+    //
+    // This is REQUIRED, and it is required to be a real key: without it we
+    // cannot check a signature, and "cannot check" must never resolve to
+    // "accept". The route (src/api/routes/identity-v2.js) passes the same
+    // resolved secret the identity provider signs with, so the issuer and
+    // this verifier always agree.
+    this.secretKey = config.secretKey;
+
+    // Optional verifier override. When supplied it is used INSTEAD of the
+    // built-in signature check — this is the seam that lets the identity
+    // provider's own verifier (and, after ADR-088, the per-agent public
+    // key resolver) own the cryptographic decision. The override must
+    // return { valid: true, payload } or { valid: false, error, message }.
+    this.verifier = config.verifier || null;
+
     // Attestation cache: tokenHash -> { result, expiresAt }
     this.attestationCache = new Map();
-    
+
     // Cleanup interval
     this.cleanupInterval = setInterval(() => this._cleanupExpiredCache(), 60 * 1000);
   }
@@ -64,12 +81,30 @@ class AttestationService {
    */
   async _verify(token, targetTrustDomain, options) {
     try {
-      // Parse token without verification first to get claims
-      const claims = this._decodeToken(token);
-      if (!claims) {
-        return { verified: false, error: 'INVALID_TOKEN_FORMAT' };
+      // 0. Verify the SIGNATURE. This must come FIRST and it must be a
+      //    real cryptographic check.
+      //
+      //    Before this fix the service base64url-DECODED the payload and
+      //    never checked the signature at all, so a token whose signature
+      //    segment was the literal string
+      //    "TOTALLY-BOGUS-SIGNATURE-NOT-AN-HMAC" was accepted with
+      //    `verified: true`, and every attacker-controlled claim in the
+      //    response came straight from the forgery.
+      //
+      //    The check is delegated to the shared verifier module so that the
+      //    algorithm allowlist lives in exactly ONE place. When ADR-088
+      //    changes the signing algorithm, this path follows automatically
+      //    instead of needing a second change (card t_db96777e).
+      const signature = this._verifySignature(token);
+      if (!signature.valid) {
+        return {
+          verified: false,
+          error: signature.error || 'INVALID_TOKEN_SIGNATURE',
+          message: signature.message
+        };
       }
-      
+      const claims = signature.payload;
+
       // 1. Verify temporal validity
       const now = new Date();
       if (claims.notBefore && now < new Date(claims.notBefore)) {
@@ -140,21 +175,42 @@ class AttestationService {
   }
 
   /**
-   * Decode token without verification (for inspection)
+   * Verify a token's signature and return its claims.
+   *
+   * Two sources of truth are supported:
+   *   1. an injected `verifier` (the identity provider's own verifier, or
+   *      — after ADR-088 — the per-agent public-key resolver), and
+   *   2. the shared `verifyAgentTokenSignature` helper, which owns the
+   *      algorithm allowlist.
+   *
+   * Either way the answer is a real cryptographic decision. There is no
+   * longer any path that DECODES a token and trusts the result.
+   *
    * @private
    */
-  _decodeToken(token) {
-    try {
-      // Simple base64 decode without verification
-      const parts = token.split('.');
-      if (parts.length !== 3) {
-        return null;
+  _verifySignature(token) {
+    if (this.verifier) {
+      try {
+        const result = this.verifier(token);
+        if (!result || typeof result !== 'object') {
+          return {
+            valid: false,
+            error: 'VERIFICATION_FAILED',
+            message: 'the injected verifier returned no result'
+          };
+        }
+        return result;
+      } catch (error) {
+        // A throwing verifier is a FAILED verification, never a pass.
+        return {
+          valid: false,
+          error: 'VERIFICATION_FAILED',
+          message: error.message
+        };
       }
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-      return payload;
-    } catch (error) {
-      return null;
     }
+
+    return verifyAgentTokenSignature(token, this.secretKey);
   }
 
   /**
@@ -193,7 +249,12 @@ class AttestationService {
    * @private
    */
   _hashToken(token) {
-    return crypto.createHash('sha256').update(token).digest('hex');
+    // `crypto.update(undefined)` throws ERR_INVALID_ARG_TYPE, which used to
+    // escape as an HTTP 500 on the batch route. A token that is not a
+    // string is not verifiable, so it gets a stable cache key that simply
+    // never matches a verified entry.
+    const material = typeof token === 'string' ? token : String(token);
+    return crypto.createHash('sha256').update(material).digest('hex');
   }
 
   /**
@@ -254,14 +315,36 @@ class AttestationService {
   }
 
   /**
-   * Verify multiple agents simultaneously
-   * @param {array} attestations - Array of { token, targetTrustDomain }
-   * @returns {array} Array of attestation results
+   * Verify multiple agents simultaneously.
+   *
+   * INPUT SHAPE. The route (src/api/routes/identity-v2.js) documents
+   * `attestations` as an array of token STRINGS, and that is the shape
+   * this accepts. Before this fix the service read `att.token` — so a
+   * string array produced `att.token === undefined`, `_hashToken(undefined)`
+   * threw `ERR_INVALID_ARG_TYPE`, and the route answered HTTP 500 for
+   * every request that used its own documented input.
+   *
+   * The object form `{ token, targetTrustDomain }` is ALSO accepted, so a
+   * caller that needs a per-token target trust domain can still use it.
+   * Either way the per-token result is returned in the same order as the
+   * input.
+   *
+   * @param {array} attestations - Array of token strings, or of
+   *   { token, targetTrustDomain } objects
+   * @returns {array} Array of attestation results, one per input
    */
   async verifyBatch(attestations) {
     const results = [];
+    if (!Array.isArray(attestations)) {
+      throw new TypeError('verifyBatch expects an array of attestations');
+    }
     for (const att of attestations) {
-      results.push(await this.verifyAttestation(att.token, { targetTrustDomain: att.targetTrustDomain }));
+      const token = typeof att === 'string' ? att : (att && att.token);
+      const targetTrustDomain =
+        (att && typeof att === 'object' && att.targetTrustDomain) || undefined;
+      results.push(
+        await this.verifyAttestation(token, { targetTrustDomain })
+      );
     }
     return results;
   }

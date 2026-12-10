@@ -149,6 +149,26 @@ jobs:
           node scripts/seed-dev-agents.js
           node scripts/seed-dev-users.js
 
+      # The rl-pipeline library is a SIBLING checkout in the dev layout
+      # (src/config/index.cjs resolves `<repo>/../../rl-pipeline/src/
+      # index.js`). A GitHub checkout has no such sibling, so those
+      # tests fail with ERR_MODULE_NOT_FOUND - which is why the first
+      # run of this workflow failed the gate on 23 rl-pipeline tests
+      # that are NOT regressions.
+      #
+      # The repository VENDORS the library at backend/heavy-think/, so
+      # the sibling is materialised from the vendored copy, exactly as
+      # ci.yml does it. Deliberately duplicated rather than extracted:
+      # the two workflows gate independently, and a shared step would
+      # make a change to one silently change the other.
+      - name: Materialise the rl-pipeline sibling from the vendored copy
+        run: |
+          set -euo pipefail
+          SIBLING="$(dirname "$GITHUB_WORKSPACE")/rl-pipeline"
+          ln -sfn "$GITHUB_WORKSPACE/backend/heavy-think" "$SIBLING"
+          test -f "$SIBLING/src/index.js"
+          echo "    rl-pipeline sibling: $SIBLING"
+
       - name: Run unit suite (TAP)
         run: |
           set -o pipefail

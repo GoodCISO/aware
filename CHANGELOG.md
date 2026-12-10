@@ -2,6 +2,154 @@
 
 All notable changes to AWARE Evolution are documented here.
 
+## [2.12.5] — 2026-12-10
+
+**The first release published by trusted publishing.** v2.12.4 was cut as a
+GitHub Release and never reached the npm registry, because the long-lived
+npm token had been revoked and the replacement was still pending. This
+release is published by GitHub Actions OIDC, so there is no token to store,
+rotate or leak. (See `.github/workflows/publish.yml`.)
+
+Everything between `v2.12.4` and here, in the order it landed:
+
+### Added
+
+- **Effect verification** (`src/policies/effect-verifier.js`, ADR-084) — the
+  diagnostic that compares the state a tool call was *intended* to change
+  with the state it actually produced, and reports the **difference**, not
+  merely a verdict. A successful tool call is not treated as proof that its
+  intended effect occurred. The pre-call snapshot is captured *before*
+  execution, and the delta + direction are written into the chain record.
+  The verifier is versioned (`VERIFIER_VERSION`, currently 1.3.0) and the
+  version reaches the record, because the meaning of a fingerprint changed
+  three times in this release and old records must remain interpretable.
+- **The proxy is wired into a runtime path** (`feat(policies)` #59) — the
+  tool-observation proxy now sits on a real code path, so the observation
+  evidence it produces is actually emitted. This is what makes the
+  capability register's claim true rather than merely honest.
+- **The post-quantum capability is measured, not asserted**
+  (`src/agents/pqc-capability.js`, ADR-085) — a probe generates and
+  round-trips ML-DSA-44/65 and ML-KEM-512/768, and signs and verifies under
+  PS256, EdDSA and ML-DSA-65 through `jose`. `postQuantumReady` is derived
+  from the probe, never hardcoded. AWARE is **not** post-quantum today; the
+  posture document states that plainly, with the audit chain's SHA-256
+  digest called out as not yet digest-agile.
+
+### Fixed
+
+- **Wildcard CORS on `src/server.js`** — `app.use(cors())`, which reflected
+  any origin in front of authenticated endpoints, is now an explicit
+  allowlist. This sat on the local Gitea mirror for two days while
+  `github/main` still ran the wildcard, and no automated check noticed;
+  the repository now has its own CI.
+- **The attestation service now verifies the token signature** (#44).
+- **The version reaches the chain record** (#45) — a record's verifier
+  version is what makes an old digest interpretable, and `1.0.0` must
+  never be reused.
+- **Three defects in the pre-push hook** (#39, #49): it scanned nothing
+  and reported PASS when the diff base was the local SHA; it scanned the
+  pushed tree once per file instead of once; and it blocked pushes on
+  files the push DELETED, which is how the hook was training everyone to
+  bypass it.
+- **Private documents kept out of the public repo and the package** — the
+  guard that exists because 2.12.0 published 27 uncommitted files to npm
+  from a working tree, including investor materials.
+
+### CI
+
+- **`ci.yml`** — this repository now has its own CI, gated on a regression
+  against a measured baseline. Until now the only automated check on the
+  shipping remote was GitHub's default CodeQL.
+- **`publish.yml`** — publishing by OIDC trusted publishing, gated on the
+  publish guard and on the same regression gate as CI.
+
+## [Unreleased] — Post-quantum cryptographic posture
+
+**Kanban:** t_74f5b5d8
+**Document:** `docs/pqc-posture.md`
+
+### Added
+
+- **`docs/pqc-posture.md`** — a public, dated statement of AWARE's post-quantum
+  cryptographic position: the primitives actually in use (with `file:line`
+  citations), the quantum-threat assessment, the migration path and its
+  calendar against EO 14412 / OMB M-26-15 / the NCSC timelines, and — in a
+  section of its own — **what AWARE does not do and does not claim**.
+
+  Every primitive, path, line number and measurement in it was read from, or
+  run against, the code at the commits named in the document's header. All
+  nine cited paths and every `file:line` citation were verified against
+  `main` before this was proposed.
+
+  The document states plainly that **AWARE is not post-quantum today**, and
+  that the audit chain's SHA-256 digest is **not yet digest-agile**. A
+  posture document that only lists strengths is not useful.
+
+### Also
+
+- **`package.json`** — adds `jose` (`^6.3.0`) as a dependency, alongside
+  `jsonwebtoken` (which remains the signing library). MIT, 416 KB, and a leaf
+  with zero transitive dependencies. This makes the ML-DSA path reachable
+  rather than blocked: `jsonwebtoken@9.0.3` has a closed algorithm enum with
+  no ML-DSA and no EdDSA, which is why ADR-088 chose `PS256` and recorded
+  that it "is **not** post-quantum".
+- **`src/agents/pqc-capability.js`** — the single place where the platform's
+  post-quantum capability is **measured** rather than asserted. `postQuantumReady`
+  is derived from the probe, never hardcoded.
+- **`docs/adr/ADR-085-aware-jose-pqc-adoption.md`** — the decision, the
+  measurements, and what the decision does not buy.
+
+## [Unreleased] — Post-quantum capability probe and the `jose` adoption
+
+**Kanban:** t_19f532ac
+**ADR:** `docs/adr/ADR-085-aware-jose-pqc-adoption.md`
+
+### Added
+
+- **`src/agents/pqc-capability.js`** — the single place where the platform's
+  post-quantum capability is **measured** rather than claimed.
+  - `probeNodeCrypto()` — generates and round-trips `ml-dsa-44`, `ml-dsa-65`,
+    `ml-kem-512`, `ml-kem-768`. A capability that generates but does not
+    round-trip is reported as not verified.
+  - `probeJose()` — signs and verifies a JWS under `PS256`, `EdDSA` and
+    `ML-DSA-65`.
+  - `probePqcCapabilities()` — the combined report; `postQuantumReady` is
+    **derived** from the probe, never asserted.
+  - `declaredCapabilities()` — the synchronous declaration of the migration
+    path: `HS256` today → `PS256` under ADR-088 → `ML-DSA-65` under the Phase 3
+    trigger.
+
+  **This is not a migration.** Nothing about how a token is signed changes. The
+  agent path still signs and verifies with `jsonwebtoken` and HS256; the human
+  path is untouched.
+
+### Changed
+
+- **`package.json`** — adds `jose` (`^6.3.0`) as a dependency. MIT-licensed,
+  **416 KB**, and a **leaf** — it has no transitive dependencies of its own.
+  `jsonwebtoken` is retained and remains the signing library today.
+
+### Why
+
+`jsonwebtoken@9.0.3` has a closed algorithm enum with no ML-DSA and no EdDSA,
+which is why ADR-088 chose `PS256` and recorded plainly that it "is **not**
+post-quantum". That premise is no longer true: `jose` carries ML-DSA-65 as a
+JOSE algorithm, and `node:crypto` provides the primitive directly. The PQC path
+is therefore a **dependency swap**, not a fork.
+
+Adopting now makes the Phase 3 move a change to an algorithm list rather than a
+change to the identity layer — and makes the capability demonstrable before a
+customer asks, rather than after a procurement rule requires it.
+
+### What it does not buy
+
+`jose` does **not** fix ES256 signature malleability: a byte-different ES256
+token with `s → n − s` is accepted by **both** `jose` 6.3.0 and
+`jsonwebtoken` 9.0.3. That is a property of the mathematics, not of the
+library. ADR-088's rejection of ES256 stands.
+
+This change does not make the SHA-256 audit chain post-quantum, and does not
+make a symmetric secret quantum-safe.
 ## [Unreleased] — private documents moved out of the repository and the package
 
 **Kanban:** t_8793b6ef

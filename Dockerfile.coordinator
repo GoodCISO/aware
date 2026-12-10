@@ -145,6 +145,13 @@ RUN mkdir -p /opt/aware/weights/active && chown -R aware:aware /opt/aware
 # tries to open the JSONL file. Pre-creating + chowning here means
 # the first write succeeds without operator intervention.
 RUN mkdir -p /data/awareness-pairs && mkdir -p /data/audit && chown -R aware:aware /data
+# ADR-094 §3 item 6: the tool-observation log sink. The default
+# sink is /data/tool-logs/audit. Creating it here (with the right
+# owner) means the coordinator can write it on a cold start even
+# before the named volume is attached; the volume mount then takes
+# over the same path. Without this the first write on a cold start
+# depends on mkdir succeeding at runtime.
+RUN mkdir -p /data/tool-logs/audit && chown -R aware:aware /data/tool-logs
 # Carry the Modal training config (baked in the build stage) into the
 # runtime image. The build stage's `COPY config/modal-training.json
 # ./config/modal-training.json` lands the file at

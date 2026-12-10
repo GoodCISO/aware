@@ -61,7 +61,11 @@ So the MCP adapter is a producer-capable site that never produces a chained reco
 
 **3.2 The annotation path is gated off and un-instantiated.**
 
-`tool-observation-proxy.js:116` reads `this.enableATLASAnnotation = config.enableATLASAnnotation === true` — **default OFF**. In the deployed gateway, `createToolObservationProxy` has **no call site** outside its own definition and its re-export (`src/policies/tool-observation-proxy.js:1165` defines it; `:1176` is the `new ToolObservationProxy` inside it; `src/policies/index.js:52,109` only re-export it). No proxy instance is constructed at runtime, so the annotation branch is unreachable regardless of the flag.
+`tool-observation-proxy.js` reads `this.enableATLASAnnotation = config.enableATLASAnnotation === true` — **default OFF**.
+
+> **RESOLVED 2026-12-08 (card t_b1914e16).** The paragraph below recorded the state as of this ADR's writing. The proxy now HAS a runtime caller: `src/policies/tool-observation-runtime.js` constructs it once per process, and the ACS tool-call intervention points (`POST /api/acs/evaluate` with `pre_tool_call` / `post_tool_call`) route through it. The runtime writes a `tool_dispatch` chain record — the event shape both mappers key their rules on — so the annotation branch is reachable at runtime. The toggles themselves remain OFF by default (ADR-048 §7.2/§7.3), and are enabled per-deployment with `AWARE_AST10_ANNOTATION_ENABLED=true` / `AWARE_ATLAS_ANNOTATION_ENABLED=true`. See ADR-084 §4.2 for the full resolution, including which deployed entry points take the proxy and why the others cannot.
+
+As of this ADR's writing: `createToolObservationProxy` had **no call site** outside its own definition and its re-export (`src/policies/tool-observation-proxy.js:1165` defines it; `:1176` is the `new ToolObservationProxy` inside it; `src/policies/index.js:52,109` only re-export it). No proxy instance was constructed at runtime, so the annotation branch was unreachable regardless of the flag.
 
 **3.3 The metric pipeline has no producer either.**
 

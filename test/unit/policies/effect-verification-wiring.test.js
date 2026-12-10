@@ -453,8 +453,8 @@ test('the chain records the GENERIC gateway status:error shape as a failure', as
     'the record must carry the gateway status code');
 });
 
-test('a NEGATIVE CONTROL: a status that is not "error" is not a failure', async () => {
-  // The status:error guard must key on the VALUE 'error', not on the
+test('a NEGATIVE CONTROL: a status that is not a failure status is not a failure', async () => {
+  // The status guard must key on the failure-status FAMILY, not on the
   // mere presence of a `status` key. Without this, widening the guard
   // to "any status" (or narrowing the classifier wholesale) would
   // still pass the test above.
@@ -476,9 +476,79 @@ test('a NEGATIVE CONTROL: a status that is not "error" is not a failure', async 
   );
   assert.ok(record);
   assert.notStrictEqual(record.outcome.outcome, 'failed',
-    "a non-'error' status must not be classified as a failure");
+    "a non-failure status must not be classified as a failure");
   assert.strictEqual(record.outcome.success, false,
     "an unrecognised shape is unknown, and unknown must not assert success");
+});
+
+test("the repo's OWN failure-status family is classified as a failure", async () => {
+  // This repo's own producers emit `status: 'failed'` (with the text in
+  // `errorMessage`) and `status: 'FAIL'` (with the text in `error`).
+  // A guard keyed on the single literal 'error' let both through as
+  // UNKNOWN. The guard must cover the family.
+  //
+  // Asserted on the VALUE, not on the presence of a key.
+  const shapes = [
+    { result: { status: 'failed', exitCode: 1, errorMessage: 'the trainer job died' },
+      expectedMessage: /the trainer job died/ },
+    { result: { status: 'FAIL', error: 'heuristic evaluation threw' },
+      expectedMessage: /heuristic evaluation threw/ },
+    { result: { status: 'Failed', errorMessage: 'capitalised failure status' },
+      expectedMessage: /capitalised failure status/ }
+  ];
+
+  for (const { result, expectedMessage } of shapes) {
+    const { proxy, auditLogger } = buildProxy({
+      toolRegistry: registryWith('write_report'),
+      toolExecutor: async () => result
+    });
+
+    let n = 0;
+    await proxy.observeAndForward('write_report', {}, {
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      role: 'worker',
+      observeState: async () => { n += 1; return [{ volume: n }]; }
+    });
+
+    const record = auditLogger.decisions.find(
+      d => d.action && d.action.type === 'effect_verification'
+    );
+    assert.ok(record, 'the verification must be recorded');
+    assert.strictEqual(record.outcome.outcome, 'failed',
+      `status ${JSON.stringify(result.status)} must be classified as a failure`);
+    assert.strictEqual(record.outcome.success, false,
+      'the record must not assert the call succeeded when it did not');
+    assert.match(record.outcome.errorMessage, expectedMessage,
+      'the record must carry the failure text');
+  }
+});
+
+test('a NEGATIVE CONTROL: a statusCode alone is not a failure marker', async () => {
+  // Widening the guard to "any statusCode >= 400" was measured to leave
+  // this suite green before the family guard landed. A statusCode with
+  // no failure marker is an unrecognised shape: unknown, not success.
+  const { proxy, auditLogger } = buildProxy({
+    toolRegistry: registryWith('write_report'),
+    toolExecutor: async () => ({ statusCode: 500 })
+  });
+
+  let n = 0;
+  await proxy.observeAndForward('write_report', {}, {
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    role: 'worker',
+    observeState: async () => { n += 1; return [{ volume: n }]; }
+  });
+
+  const record = auditLogger.decisions.find(
+    d => d.action && d.action.type === 'effect_verification'
+  );
+  assert.ok(record);
+  assert.notStrictEqual(record.outcome.outcome, 'failed',
+    'a statusCode with no failure marker must not be classified as a failure');
+  assert.strictEqual(record.outcome.success, false,
+    'an unrecognised shape is unknown, and unknown must not assert success');
 });
 
 test('an UNRECOGNISED result shape is unknown, not a success', async () => {

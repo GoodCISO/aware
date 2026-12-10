@@ -917,7 +917,8 @@ async function handleCoordinate(req, res, router, coordinateFn, requestId, judge
   //
   // WHY IT IS HERE AND NOT IN THE GATEWAY
   // -------------------------------------
-  // ADR-094 decided this. The gateway is a thin BFF with a READ-ONLY
+  // ADR-094 (the architect's placement decision) decided this. The
+  // gateway is a thin BFF with a READ-ONLY
   // audit mount (`aware-2-audit-data:/data/audit:ro`), so it could not
   // write the observation evidence — it would be a second observer
   // writing to a volume it cannot write. The coordinator mounts that

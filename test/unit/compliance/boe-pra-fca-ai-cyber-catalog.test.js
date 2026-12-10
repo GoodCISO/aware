@@ -44,8 +44,13 @@ const {
 const {
   FRAMEWORKS,
   AWARE_COMPONENT_MAPPINGS,
-  getFrameworkMapper
+  getFrameworkMapper,
+  NON_BINDING_GUARD_REPORT
 } = require('../../../src/compliance/framework-mapper');
+const {
+  assertNonBindingControls,
+  assertNonBindingDisclaimer
+} = require('../../../src/compliance/non-binding-guard');
 
 // ---------------------------------------------------------------------------
 // Expected universe — the 12 paragraph numbers from the brief, in paper order
@@ -483,3 +488,81 @@ test('boe-pra-fca-ai-cyber-doc: the document quotes no regulator text', () => {
   );
 });
 
+
+// ---------------------------------------------------------------------------
+// THE NON-BINDING PROPERTY — on the per-control strings (card t_b52e6306)
+//
+// MEASURED DEFECT (t_b52e6306, 2026-12-06). Before this block, the
+// non-binding property was asserted in exactly three places — the catalogue
+// file header, the framework entry's `scopeNote`, and the coverage document.
+// It was asserted NOWHERE on the 12 per-control `name` / `description`
+// strings, which are the fields a control-to-evidence view renders on its
+// own.
+//
+// The reviewer's ablation: injecting
+//   "REQUIRED regulatory compliance obligation: Named roles and a standing
+//    forum own AI-related cyber risk, ..."
+// into the 2.3 `description` left this whole suite 23/23 GREEN.
+//
+// The `scopeNote` is ONE string on ONE object. A consumer rendering a single
+// control may never surface it. So the non-binding property has to hold on
+// the control's OWN fields, where the reader actually sees it.
+// ---------------------------------------------------------------------------
+
+test('boe-pra-fca-ai-cyber-catalog: no control asserts a binding regulatory obligation', () => {
+  // The card's assertion: scan every control's `name`, `description` and
+  // `paragraphTheme` for binding-requirement language. This is the
+  // assertion the card says was MISSING.
+  assert.doesNotThrow(() =>
+    assertNonBindingControls(BOE_PRA_FCA_AI_CYBER_CONTROLS, {
+      label: 'BOE_PRA_FCA_AI_CYBER'
+    })
+  );
+});
+
+test('boe-pra-fca-ai-cyber-catalog: the framework is DECLARED non-binding', () => {
+  // The declaration is what puts the framework in scope for the shared
+  // guard. Without it the guard skips the framework entirely, and the
+  // per-control assertion below would be the only thing holding.
+  assert.strictEqual(FRAMEWORKS.BOE_PRA_FCA_AI_CYBER.binding, 'advisory');
+});
+
+test('boe-pra-fca-ai-cyber-catalog: the framework carries its non-binding disclaimer', () => {
+  // The POSITIVE half of the guard: the caveat must be present where it is
+  // supposed to be, so a future refactor cannot quietly drop `scopeNote`
+  // and leave the per-control scan as the only guard.
+  assert.doesNotThrow(() =>
+    assertNonBindingDisclaimer(FRAMEWORKS.BOE_PRA_FCA_AI_CYBER, {
+      label: 'BOE_PRA_FCA_AI_CYBER'
+    })
+  );
+});
+
+test('boe-pra-fca-ai-cyber-catalog: the load-time guard scanned every control field', () => {
+  // Non-vacuity: the guard must have scanned 12 controls x 3 fields = 36.
+  // If it scanned 0, the suite would be green for the wrong reason.
+  const entry = NON_BINDING_GUARD_REPORT.find(
+    (r) => r.frameworkId === 'BOE_PRA_FCA_AI_CYBER'
+  );
+  assert.ok(entry, 'the UK cyber-risk catalogue was not scanned by the load-time guard');
+  assert.ok(
+    entry.scanned >= 36,
+    `expected at least 36 fields scanned, got ${entry.scanned}`
+  );
+});
+
+test('boe-pra-fca-ai-cyber-catalog: NEGATIVE CONTROL — the card ablation is caught', () => {
+  // The card's exact ablation. Before the guard, this mutation left the
+  // suite 23/23 GREEN. Now it must be caught by name.
+  const mutated = {
+    ...BOE_PRA_FCA_AI_CYBER_CONTROLS,
+    '2.3': {
+      ...BOE_PRA_FCA_AI_CYBER_CONTROLS['2.3'],
+      description: 'REQUIRED regulatory compliance obligation: Named roles and a standing forum own AI-related cyber risk, with the decision trail recorded for review.'
+    }
+  };
+  assert.throws(
+    () => assertNonBindingControls(mutated, { label: 'BOE_PRA_FCA_AI_CYBER' }),
+    /2\.3\.description/
+  );
+});

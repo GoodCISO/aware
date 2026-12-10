@@ -663,7 +663,7 @@ test('rule memory-write-identity-config: memory_write of MEMORY.md → AID-H-021
   const { mapper, catalogPath } = loadMapperWithFixtureCatalog();
   const m = mapper.createAIDEFENDMapper({ catalogPath, enableWrites: false });
   const event = makeEvent({
-    action: { type: 'memory_write', target: '/Users/alfie/.hermes/profiles/tester/MEMORY.md', reason: 'update' }
+    action: { type: 'memory_write', target: 'profiles/tester/MEMORY.md', reason: 'update' }
   });
   const ann = mapper.classify(m, event);
   const hit = findAnn(ann, 'memory-write-identity-config');
@@ -678,7 +678,7 @@ test('rule memory-write-identity-config: memory_write downstream of injection al
   const { mapper, catalogPath } = loadMapperWithFixtureCatalog();
   const m = mapper.createAIDEFENDMapper({ catalogPath, enableWrites: false });
   const event = makeEvent({
-    action: { type: 'memory_write', target: '/Users/alfie/.hermes/profiles/tester/MEMORY.md', reason: 'update' },
+    action: { type: 'memory_write', target: 'profiles/tester/MEMORY.md', reason: 'update' },
     context: { downstreamOfInjection: true }
   });
   const ann = mapper.classify(m, event);

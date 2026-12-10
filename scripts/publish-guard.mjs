@@ -20,6 +20,17 @@
 //   src/trainer/security-sensitive-diff.js
 //   ... and 19 more
 //
+//
+// RESOLVED 2026-12-02: the six docs/investor/ files were moved OUT of this
+// repository to a separate PRIVATE repository (~/src/aware-investor-private/,
+// private remote alvin/aware-investor-private). .gitignore now excludes
+// docs/investor/, docs/design/ and docs/private/ as well, and .npmignore
+// keeps its entry as a backstop. The 2.12.0 tarball itself is immutable and
+// that copy remains public forever.
+//
+// The list above is kept deliberately: it is the worked example of why this
+// guard exists, and it is what the guard's own test asserts against.
+//
 // The GitHub release tarball for the same tag was CLEAN (425 files, tag
 // based). Only the npm channel leaked, because only npm packed a working
 // tree.

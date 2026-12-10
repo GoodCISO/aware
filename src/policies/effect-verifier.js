@@ -111,17 +111,45 @@ const MAX_TYPES = 64;
  *
  * 1.0.0 - the original meaning.
  *
- * `1.0.0` MUST NOT BE REUSED. It is the one label that shipped under
- * TWO different meanings: PR #38 changed the type set from names to
- * digests of names at `57f6986c` without moving this label, and the
- * label only moved at `8151e09d`, inside PR #41. A record written
- * before that change and a record written after it therefore both
- * claimed `policyVersion: "1.0.0"` while carrying digests that are not
- * comparable, and nothing in the record said so. The version is what
- * makes old evidence readable, so a label that means two things makes
- * it unreadable. `test/unit/effect-verifier.test.js` forbids reusing
- * it; ADR-084 §7.1 records which boundary a `main` record actually
- * sits on.
+ * `1.0.0` MUST NOT BE REUSED. It is the one label that was in use
+ * under TWO different meanings during BRANCH history: PR #38 changed
+ * the type set from names to digests of names at `57f6986c` without
+ * moving this label, and the label only moved at `8151e09d`, inside
+ * PR #41. Two commits later (`57f6986c` -> `669434a9` -> `8151e09d`),
+ * so the branch could carry a record whose digest meant one thing under
+ * the label and another thing under the same label, and nothing in
+ * the record said so.
+ *
+ * The scope of that ambiguity is BRANCH history, not `main`. `main`'s
+ * first-parent line has four commits touching this module, and only
+ * TWO of them changed the digest's meaning: the PR #38 merge
+ * `669434a9` (which added the module, already carrying the
+ * digests-of-names meaning, because `669434a9^1` has no
+ * `effect-verifier.js` at all) and the PR #41 merge `fccf6c54` (which
+ * moved the label to `1.3.0` over a meaning that also changed). The
+ * other two - `be053b80` and `a6948bc5` - changed only comments. The
+ * names-only meaning (`6a658dc2`) is an ancestor of the PR #38 head
+ * but was never the content of a commit on `main`'s first-parent line,
+ * and no release tag contains it or `669434a9`. Every record `main`
+ * wrote under the label `1.0.0` therefore carried the SAME meaning.
+ * `main`'s label sequence is `1.0.0` then `1.3.0` - it never carried
+ * `1.1.0` or `1.2.0` at all - so the one boundary a `main` reader
+ * actually faces is `1.0.0` -> `1.3.0`, and there the label moved WITH
+ * the meaning (the digest changed from `ff255cd8...` to
+ * `b78cc261...`), so no `main` record can be misread across it.
+ *
+ * No production record exists under any label either: the comparison
+ * needs a caller-supplied `observeState`, and no caller in `src/`
+ * supplies one, so the BEFORE/AFTER comparison - and with it the
+ * `effect_verification` chain record that carries this version -
+ * produces nothing today.
+ *
+ * The prohibition stands regardless, because the label is still
+ * forbidden and the guard is load-bearing: `test/unit/effect-verifier.test.js`
+ * forbids reusing it, so a future meaning change cannot reintroduce
+ * the ambiguity. The version is what makes old evidence readable, so a
+ * label that means two things makes it unreadable. ADR-084 §7.1
+ * records which boundary a `main` record actually sits on.
  */
 const VERIFIER_VERSION = '1.3.0';
 

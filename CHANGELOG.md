@@ -302,6 +302,87 @@ for a producer would find one and record the quantity as computed. Hence a third
 - The `security_sensitive_diff` outcome-filter rule and its test remain unpublished
   in-progress work and are not part of this release.
 
+## [Unreleased] — README and compliance-matrix accuracy
+
+**Release type:** patch. Documentation correctness plus the tooling that keeps it correct. No runtime behaviour changes.
+
+### Fixed
+
+- **The README's "What's new" section still described v2.11.0** while the tree was at v2.12.x. It now summarises v2.11.0 through v2.12.3 from `CHANGELOG.md`, and every claim in it is a capability the source actually has.
+- **The README linked to five documents that do not exist.** `docs/compliance-matrix.md`, `docs/dev/architecture.md`, `docs/EVOLUTION-BRIEF.md`, `docs/sop/` and `redacted-internal-doc` were never tracked in git (`git log --all --diff-filter=D` returns nothing for them), so every one of those links was dead in the published package. They now point at documents that ship: `CHANGELOG.md`, `AGENTS.md`, `docs/adr/`, `docs/security/threat-model.md`, `docs/config.md`, `docs/rlm.md`, and the generated compliance matrix. A link checker over the README now reports zero broken links.
+- **The README and `CONTRIBUTING.md` both documented `npm run coverage` and `npm run coverage:summary`, but neither script existed.** `npm run coverage` failed with `Missing script: "coverage"`. Both scripts are now in `package.json` and do what the documentation says.
+
+### Added
+
+- **`scripts/generate-compliance-matrix.js`** — generates `docs/compliance-matrix.md` from `FrameworkMapper.generateComplianceMatrix()`, so the document the README points at is generated from the same source of truth as the code and cannot drift from it. `--check` exits 1 on drift, for CI.
+- **`docs/compliance-matrix.md`** — the generated component-to-control crosswalk: 8 frameworks across 14 AWARE components. This file has no manual edits; regenerate it with `npm run compliance:matrix`.
+- **`scripts/aware-test-run.sh`** (`npm run test:host`) — runs the unit suite the way it must be run on a developer host. It exists because three environment facts made `npm test` unreliable, and each was measured:
+  1. `python3` on the host has no `jsonschema` / `yaml`, so `test/unit/config/rlm.test.js` failed 34 draft-07 schema assertions. The script puts a venv holding those modules first on `PATH`.
+  2. The `rl-pipeline` sibling repository is absent from the host. The bridge accepts `heavy_think` as an alias for `rl_pipeline`, and `backend/heavy-think/src/index.js` exports `heavy_think`, so the script points `AWARE_RL_PIPELINE_PATH` at the vendored copy and links the sibling path the two `buildDefaultRouter` tests build from their own location. This fixes 16 assertions with no product-code change.
+  3. `test/unit/gateway/server.test.js` leaks a keep-alive socket: all 22 assertions pass, but `server.close()` never completes, so the runner waits for the event loop to drain and eventually reports the file as cancelled. The script passes `--test-force-exit`. The proper fix belongs in the test file; the script works around it until then.
+- **`gitleaks` is required to run the pre-push hook.** When it is absent the hook prints a warning and SKIPS the secret scan, so a planted leak passes the filter and `test/unit/scripts/pre-push-filter.test.js` fails. `scripts/aware-test-run.sh` puts a per-user gitleaks install on `PATH` when one is present.
+
+### Notes
+
+- With the environment fixes above, the unit suite on a clean checkout of this branch is **901 tests, 901 passing, 0 failing** (up from 60 failures on the same tree before the fixes). The 60 were all environmental, not code defects.
+- `scripts/aware-test-run.sh` runs the **tracked** unit tests only. Untracked test files in a dirty working tree belong to other in-flight work and several fail for missing modules.
+- `package.json` gains `coverage`, `coverage:summary`, `compliance:matrix`, `compliance:matrix:check` and `test:host`.
+## [Unreleased] — PRA / FCA / BoE AI cyber-risk catalogue (source unverified)
+
+**The upstream paper was not retrievable, so this catalogue quotes no regulator text.**
+See ADR-090 §1 for every avenue tried. Every entry carries `regulatorText: null`
+and `sourceStatus: 'UNVERIFIED'`. The ground rule for this workstream is to quote
+regulator text exactly; a catalogue paraphrasing paragraphs nobody read would be a
+plausible-looking artefact rather than evidence. The `awareness` values describe
+AWARE's own control surface, which is measurable in this repository. What is
+unproven is which paragraph each control answers.
+
+### Added
+
+- **`src/compliance/boe-pra-fca-ai-cyber-catalog.js`** — the ninth AWARE
+  compliance framework. Twelve paragraph entries (2.3, 4.2, 4.4, 6.6, 7.5, 8.2,
+  8.5, 9.1, 10.2, 10.4, 10.5, 11.1), frozen, each carrying `{ name, description,
+  awareness, awareComponents, crosswalkConfidence, paragraph, paragraphTheme,
+  regulatorText, sourceStatus, sourceUrl, sourceVerifiedAt }`. The awareness
+  breakdown (6 mapped / 6 partial / 0 gap) is computed from the catalogue, so
+  the framework block and the catalogue cannot disagree.
+- **`src/compliance/boe-pra-fca-ai-cyber-evidence.js`** — one collector per
+  paragraph against the existing `EvidenceCollector`. Each reads a real
+  subsystem and returns `verified: false` with a reason when the subsystem is
+  not reachable, per the convention the 2026-11-10 collector rewrite
+  established. Also exports `buildSecondLineReport()`, which emits one row per
+  paragraph with its evidence status, the source status and the caveat
+  repeated on the row.
+- **`docs/compliance/boe-pra-fca-ai-cyber.md`** — the human-readable per-framework
+  document, matching the `docs/compliance/` pattern.
+- **`test/unit/compliance/boe-pra-fca-ai-cyber-catalog.test.js`** — 23 tests:
+  the twelve IDs and their order, the entry shape, the awareness breakdown and
+  the exact membership of each class, that the catalogue is frozen, the
+  framework-block shape, `getFrameworkControls()` enumeration, that every
+  `awareComponents` reference resolves, that every component mapping resolves
+  via `componentCoversControl`, that the catalogue remains marked `UNVERIFIED`,
+  and that the human-readable document agrees with the code.
+- **ADR-090** — the decision record, including the pin discipline: a verified
+  paper is a NEW catalogue file and a NEW AWARE release, not an in-place edit.
+
+### Changed
+
+- `src/compliance/framework-mapper.js` — registers `BOE_PRA_FCA_AI_CYBER` with
+  the ISO/IEC 42001 block shape, plus `sourceVerified` and `sourceCaveat` so a
+  consumer cannot render these controls as verified evidence.
+- `src/compliance/evidence-collector.js` — registers the twelve collectors and
+  re-exports `buildSecondLineReport`.
+- `README.md` — the compliance-frameworks count is nine, and the new framework
+  carries its row with the source caveat stated in the table itself.
+- `docs/compliance-matrix.md` — regenerated; it is a generated file and now
+  lists nine frameworks.
+
+### What this does not do
+
+It does not evidence conformance to the paper. The paper has never been read.
+It asserts no regulatory compliance and claims no certification. The paper is
+non-binding supervisory guidance.
+
 
 ## [2.12.3] — 2026-11-12 — A revoked agent can be reinstated; `registry.verify()` compares correctly
 

@@ -79,13 +79,13 @@ Three constraints follow, and each is a test:
 
 ### 2.2.1 The RECORD is bounded; the DIGEST is not
 
-`types` is bounded to 64 names because it is what the RECORD carries. The digest is computed over the **full** type set, not the projection.
+`types` is bounded to 64 names because it is what the RECORD carries. The digest is computed over the **full sampled** type set, not the projection.
 
 This distinction is load-bearing, and getting it wrong is a defect that reports a real change as no change. If the digest were computed over the projection, then two states with the same 64-name projection but different type sets would hash identically — and the bounded projection would be deciding what "unchanged" means. A reader would be told "nothing changed" about a state whose type set measurably changed, and the flags that exist to expose exactly that (`types_total`, `types_truncated`) would be in neither the digest nor the record, so they would expose nothing.
 
-The bound that matters lives in the **record**, not in the detection. The digest stays a fixed-size hash, so the full type set never reaches the chain — only its digest does. This is ADR-085 D2's own rule ("the digest is computed over the full set, not the projection"), adopted here rather than waited for: the v1 record must be honest until v2 lands.
+The bound that matters lives in the **record**, not in the detection. The digest stays a fixed-size hash, so the full sampled type set never reaches the chain — only its digest does. This is ADR-085 D2's own rule ("the digest is computed over the full set, not the projection"), adopted here rather than waited for, and in this ADR "the full set" means the full SAMPLED set — the same scope §2.2.3 gives the delta's difference — so the v1 record must be honest until v2 lands.
 
-The digest's pre-image also carries `types_total`. It is **redundant** with the full set — the count of distinct types is determined by the set — and it is kept for two reasons that are about the record rather than about collision-resistance: it is the field a reader can check by eye, and it puts the count in the same pre-image as the set it describes, so anyone recomputing a digest by hand does not have to count the set themselves. The load-bearing field is the full set: a pre-image carrying `types_total` alone would still collide, because the count does not identify the set.
+The digest's pre-image also carries `types_total`. It is **redundant** with the full sampled set — the count of distinct types is determined by the set — and it is kept for two reasons that are about the record rather than about collision-resistance: it is the field a reader can check by eye, and it puts the count in the same pre-image as the set it describes, so anyone recomputing a digest by hand does not have to count the set themselves. The load-bearing field is the full sampled set: a pre-image carrying `types_total` alone would still collide, because the count does not identify the set.
 
 Redundancy is not the same as harmlessness, and the distinction matters to anyone reading this table. Removing `types_total` from the pre-image does **not** weaken the digest's ability to tell two states apart — two states with different **sampled** type sets still cannot collide — so no collision-covering test fails. It **does** change every digest value, so a digest written under one pre-image is not reproducible under the other. That makes `types_total` part of the **version boundary** recorded in §7.1, and it is why it cannot be dropped from an already-published version.
 
@@ -99,16 +99,16 @@ The fingerprint's `types_total` and `types_truncated` are not only on the in-mem
 
 A flag on an in-memory value that never reaches the record is a flag that no reader can see, and "a reader can tell 'the type set is bounded' from 'the type set changed'" is a claim about the RECORD, not about the module. Both sides are carried because the delta is a comparison: a bound on **one** side is enough to change what the delta can mean, and a reader cannot infer which side was truncated from a single flag.
 
-### 2.2.3 The DELTA is computed over the full type sets, and its projection says so
+### 2.2.3 The DELTA is computed over the full SAMPLED type sets, and its projection says so
 
-The delta's type difference is the difference of the two states' **full** type sets. The **names** it carries are projected — the 64 lexicographically smallest names of the true difference — and the projection travels with the delta's **true count** and a **truncation flag**:
+The delta's type difference is the difference of the two states' **full sampled** type sets — that is, the complete distinct-type sets collected over the fingerprint's `MAX_ITEMS` (512) sample, and **not** their 64-name projections. The **names** it carries are projected — the 64 lexicographically smallest names of the true difference — and the projection travels with the delta's **true count** and a **truncation flag**:
 
 | Field | Meaning |
 |---|---|
 | `types_added` | the 64 smallest names of the types present in the after state and not in the before state |
 | `types_removed` | the 64 smallest names of the types present in the before state and not in the after state |
-| `types_added_count` | how many types were **really** added — the count over the full sets, not `types_added.length` |
-| `types_removed_count` | how many types were **really** removed |
+| `types_added_count` | how many types were **really** added — the count over the full sampled sets, not `types_added.length` |
+| `types_removed_count` | how many types were **really** removed — the count over the full sampled sets |
 | `types_added_truncated` | whether `types_added` is a projection of a larger difference |
 | `types_removed_truncated` | whether `types_removed` is a projection of a larger difference |
 
@@ -355,16 +355,16 @@ The covering test for the defect itself is the unmet-expectation case: an unmet 
 
 **The truncation must not decide what "unchanged" means.** The fingerprint's type set is bounded to 64 names, and the digest is computed over the **full** set — the full set *of the sample* (§2.2's `types_total` row; the sample window is `t_ddae3fc0`'s to remove), so two states with the same 64-name projection but different sampled type sets cannot collide. The tests build their fixtures in **digest order**, not name order, because the type set holds digests of the discriminator values — a name that sorts late by name may sort early by digest, so a fixture that picks names by name order does not get the projection it thinks it gets. Two fixtures are used, and they answer different questions:
 
-- one holds the type **count** constant and varies only the types **beyond** the projection (so only the full set can tell the states apart), and
+- one holds the type **count** constant and varies only the types **beyond** the projection (so only the full sampled set can tell the states apart), and
 - one varies the type **count** (so `types_total` differs), which is the shape the defect was reported in.
 
-Both negative halves are asserted too: the projection still discriminates (a type *inside* it changes the digest), and two states agreeing on the full type set still hash identically (the fix did not make every pair collide).
+Both negative halves are asserted too: the projection still discriminates (a type *inside* it changes the digest), and two states agreeing on the full sampled type set still hash identically (the fix did not make every pair collide).
 
-**The delta must report WHICH type changed, not merely THAT one did.** The delta's type difference is computed over the full type sets (§2.2.3), and the tests cover both halves of that claim plus the projection's honesty:
+**The delta must report WHICH type changed, not merely THAT one did.** The delta's type difference is computed over the full sampled type sets (§2.2.3), and the tests cover both halves of that claim plus the projection's honesty:
 
 - a real **addition** whose name sorts beyond the 64-name projection **is** reported;
 - a real **removal** whose name sorts beyond it **is** reported;
-- the difference is computed over the full sets — asserted by **sweeping** the added type across digest ranks 64 to 139, so the test does not pass by luck at one rank;
+- the difference is computed over the full sampled sets — asserted by **sweeping** the added type across digest ranks 64 to 139, so the test does not pass by luck at one rank;
 - the count is the **true** count of the difference, and the names are the 64 smallest of it;
 - a difference that fits inside the bound is **not** flagged as truncated (a flag that is always `true` is as useless as no flag);
 - the counts and flags are present even when nothing was compared, so the delta's shape does not depend on the case;
@@ -372,7 +372,7 @@ Both negative halves are asserted too: the projection still discriminates (a typ
 
 The fixtures are built in **digest order**, and each asserts the projection-equality it depends on *inside* the test, so a fixture cannot silently stop exercising the defect. This discipline is not decorative: an earlier fixture on the sibling card was a false green for exactly this reason.
 
-The fix was **mutation-tested**. Nine mutations were applied to the committed tree and every one had to make the suite go red: restoring the exact `1.2.0` union projection, restoring the pre-PR-#41 independent projections, reporting the projected length as the count, a truncation flag that never fires, a truncation flag that is always true, dropping the counts and flags, not truncating the difference at all, computing the digest over the projection instead of the full set, and dropping the counts from the `NOT_APPLICABLE` delta. The harness itself was validated first — it verifies that each mutation changed the source bytes and aborts if it did not, because a harness that silently fails to apply its mutation reports "green" for every mutation and certifies nothing.
+The fix was **mutation-tested**. Nine mutations were applied to the committed tree and every one had to make the suite go red: restoring the exact `1.2.0` union projection, restoring the pre-PR-#41 independent projections, reporting the projected length as the count, a truncation flag that never fires, a truncation flag that is always true, dropping the counts and flags, not truncating the difference at all, computing the digest over the projection instead of the full sampled set, and dropping the counts from the `NOT_APPLICABLE` delta. The harness itself was validated first — it verifies that each mutation changed the source bytes and aborts if it did not, because a harness that silently fails to apply its mutation reports "green" for every mutation and certifies nothing.
 
 **`test/unit/policies/effect-verification-wiring.test.js`**, covering what is easy to get wrong:
 
@@ -405,10 +405,10 @@ Three boundaries exist in the v1 line. The `1.0.0` → `1.1.0` and the `1.1.0` �
 |---|---|---|
 | `1.0.0` | over `count`, `magnitude`, and the type names (untruncated-at-collect semantics, first 64 encountered) | — |
 | `1.1.0` | over `count`, `magnitude`, and the type names, where the names are **digests** of the discriminator values and the truncation is "the 64 lexicographically smallest" | `669434a9` (PR #38) |
-| `1.2.0` | over `count`, `magnitude`, the **full** type set, and `types_total` | PR #41 |
-| `1.3.0` | **unchanged** from `1.2.0` — over `count`, `magnitude`, the **full** type set, and `types_total` | this change |
+| `1.2.0` | over `count`, `magnitude`, the **full sampled** type set, and `types_total` | PR #41 |
+| `1.3.0` | **unchanged** from `1.2.0` — over `count`, `magnitude`, the **full sampled** type set, and `types_total` | this change |
 
-The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is PR #41: the digest's pre-image moved from the 64-name projection to the full type set.
+The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is PR #41: the digest's pre-image moved from the 64-name projection to the full sampled type set.
 
 **The `1.0.0` row above describes a meaning that NEVER REACHED `main`, and a reader must know that before using the table.** The table lists versions; `main` records what shipped. Those two are not the same list, and the difference is the whole reason this section has to be read carefully.
 
@@ -434,7 +434,7 @@ So, stated as the rule a reader can actually apply: **on `main`, digests are com
 
 This is the honest consequence of the label having moved three commits after the meaning did: the boundary was real, it shipped, and the record cannot say so. `1.0.0` is the one label that shipped under two different meanings, and it is forbidden from ever being reused — `test/unit/effect-verifier.test.js` asserts that, so a future meaning change cannot reintroduce the defect this card was filed for.
 
-**The `1.2.0` → `1.3.0` boundary is a DELTA boundary, not a DIGEST boundary.** The digest's meaning did not change: it still hashes the full type set and `types_total`, so **digests ARE comparable across it**, and a digest written under `1.2.0` and one written under `1.3.0` mean the same thing. What changed is the **delta**: under `1.2.0` the type difference was computed over the 64 smallest names of the *union* of the two type sets, and under `1.3.0` it is computed over the full sets (§2.2.3).
+**The `1.2.0` → `1.3.0` boundary is a DELTA boundary, not a DIGEST boundary.** The digest's meaning did not change: it still hashes the full sampled type set and `types_total`, so **digests ARE comparable across it**, and a digest written under `1.2.0` and one written under `1.3.0` mean the same thing. What changed is the **delta**: under `1.2.0` the type difference was computed over the 64 smallest names of the *union* of the two type sets, and under `1.3.0` it is computed over the full sampled sets (§2.2.3).
 
 This distinction matters, and it is the reason the version is stamped at all. A reader comparing two records' `context.policyVersion` sees the boundary; but what the boundary MEANS is not uniform across the fields of the record:
 

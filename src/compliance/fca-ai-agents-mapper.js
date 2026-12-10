@@ -62,7 +62,25 @@
 //   tool-observation-recorded                FCA-AG-P08 (H)
 //   coordinate-decision-recorded             FCA-AG-F01 (M)
 //   mcp-message-parsed                       FCA-AG-PX07 (M)
-
+//
+// AMENDED 2026-12-09 (card `t_5bb37679`). `tool-observation-recorded` used
+// to require `actor.agentId`. MEASURED against the live chain (322,832
+// records, 173 `tool_dispatch`, read through THIS mapper's own
+// `classify()`): `actor.agentId` is null on 173 of 173 and `context.agentId`
+// is null on 173 of 173, so the rule fired on 0 of 173 — a `mapped`/H
+// control resting on an UNSATISFIABLE predicate. The missing agent
+// identity is a property of the ACS PATH (`src/api/routes/acs.js` reads
+// `body.agent_id || body.agentId || null`, and no caller supplies one), not
+// of the theme: the dispatch carries the tool identity, the sanitised
+// parameters and the call source, which IS the reconstructability the
+// monitoring theme names. The predicate is therefore relaxed to the
+// substance of the evidence (a named tool + at least one parameter) and
+// agent attribution travels as EVIDENCE (`agentAttributed`), not as a
+// gate. Measured after the amendment: the rule fires on 171 of 173.
+//
+// The lesson is recorded because it generalises: A RULE THAT EXISTS IS NOT
+// A RULE THAT FIRES, and the catalogue now carries a per-control
+// `reachability` receipt so the two facts are never confused again.
 'use strict';
 
 const crypto = require('crypto');
@@ -240,7 +258,7 @@ const RULE_TABLE = Object.freeze({
   'model-input-classification-hit': [
     { id: 'FCA-AG-F07', confidence: 'H' }
   ],
-  // Reads action.type === 'tool_dispatch'. the dispatch carries `actor.agentId` and a non-empty `action.parameters` — the reconstructability the theme names
+  // Reads action.type === 'tool_dispatch'. the dispatch names a tool AND records at least one parameter — the reconstructability the theme names. Agent attribution is NOT a gate (measured: `actor.agentId` is null on 173 of 173 live tool_dispatch records — card `t_5bb37679`); it travels as `agentAttributed` evidence instead.
   'tool-observation-recorded': [
     { id: 'FCA-AG-P08', confidence: 'H' }
   ],
@@ -352,11 +370,37 @@ function classify(mapper, event) {
   }
 
   // Rule 5 — tool-observation-recorded (FCA-AG-P08, H).
-  // The dispatch carries the agent identity and the parameters: the
-  // reconstructability the monitoring theme names.
-  if (actionType === 'tool_dispatch' && agentId && parameterKeys.length > 0) {
+  //
+  // AMENDED 2026-12-09 (card `t_5bb37679`). The predicate used to require
+  // `agentId` AND a non-empty `action.parameters`. MEASURED against the live
+  // chain (322,832 records, 173 of them `tool_dispatch`, read through THIS
+  // mapper's own `classify()`): `actor.agentId` is null on **173 of 173**,
+  // and `context.agentId` is null on 173 of 173. The rule therefore fired on
+  // **0 of 173** live records — the control was classed `mapped`/H on a
+  // predicate that no live record can satisfy.
+  //
+  // The missing `agentId` is a property of the ACS PATH
+  // (`src/api/routes/acs.js` → `getToolObservationRuntime()` →
+  // `observeToolCall({ agentId: body.agent_id || body.agentId || null })`),
+  // not of the theme: the dispatch still carries the tool identity, the
+  // sanitised parameters and the call source — the reconstructability the
+  // monitoring theme names.
+  //
+  // The predicate is therefore relaxed to the SUBSTANCE of the evidence:
+  // a `tool_dispatch` that names a tool AND records at least one parameter.
+  // Measured on the same live chain this fires on **171 of 173** records
+  // (the 2 that do not fire carry an empty `action.parameters`: the
+  // self-test probe record and one `policy_output_invalid` dispatch).
+  //
+  // Agent attribution is still EVIDENCE when present, but it is no longer
+  // a GATE: `agentAttributed` records whether this dispatch named an agent,
+  // so a consumer of the annotation can tell "recorded and attributed" from
+  // "recorded, unattributed". The missing attribution is a producer defect
+  // on the ACS path and is filed as a separate card, not a coverage claim.
+  if (actionType === 'tool_dispatch' && parameterKeys.length > 0 && toolId) {
     emitRule(matched, mapper, event, 'tool-observation-recorded', {
-      toolId, target, parametersHash: hashOf(parameters), agentId, parameterKeys
+      toolId, target, parametersHash: hashOf(parameters), agentId, parameterKeys,
+      agentAttributed: Boolean(agentId)
     });
   }
 

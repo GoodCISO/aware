@@ -69,6 +69,26 @@
  *                                          paraphrases, it does not reproduce
  *                                          upstream text
  * @property {string} sourceVerifiedAt    - '2026-12-05' (brief extraction)
+ * @property {Object} [reachability]      - REACHABILITY RECEIPT (card
+ *                                          `t_5bb37679`). Present on every
+ *                                          rule-bearing control. "The rule
+ *                                          exists" and "the rule has fired"
+ *                                          are DIFFERENT facts, and a control
+ *                                          can carry a perfectly-formed rule
+ *                                          whose predicate is unsatisfiable on
+ *                                          every record that exists. This
+ *                                          field says which one holds:
+ *                                          { rules: string[],
+ *                                            measuredAt: string,
+ *                                            liveChainRecords: number,
+ *                                            firesOnLiveRecords: number,
+ *                                            note: string }
+ *                                          A `firesOnLiveRecords` of 0 MUST
+ *                                          carry a note naming the reason
+ *                                          (the absent record shape, the
+ *                                          unwired producer, or the traffic
+ *                                          fact). Checked by ADR-089 §D9.5's
+ *                                          P11.
  */
 
 /**
@@ -150,7 +170,25 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §2.1',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['acs-verdict-deny-restricts-action'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['acs_receipt'],
+      candidatePopulation: 0,
+      firesOnLiveRecords: 0,
+      zeroReason: 'absent-shape',
+      note:
+        'The rule reads `acs_receipt` records. The live chain carried 0 '
+        + '`acs_receipt` records at this measurement, so the rule had no candidate to '
+        + 'fire on - the ABSENT RECORD SHAPE, not a predicate defect. The producer '
+        + 'exists (`src/acs/index.js` `wireEvidenceTrail`, `src/acs/receipt.js`) but '
+        + 'nothing calls `onReceipt` outside `src/acs/index.js`, so the receipt is '
+        + 'never written to the chain - ADR-089 D9.4 owns that gap.'
+    }
   },
   'FCA-AG-P03': {
     name: 'Financial promotion rules for agent-led promotions',
@@ -234,7 +272,29 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §2.1',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    // Reachability receipt (card `t_5bb37679`, receipt added by card `t_1fc71c6e`). The rule EXISTS and the rule HAS FIRED are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['tool-observation-recorded'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['tool_dispatch'],
+      candidatePopulation: 177,
+      firesOnLiveRecords: 175,
+      zeroReason: null,
+      note:
+        'The rule reads the 177 live `tool_dispatch` records and fires on 175 of '
+        + 'them. The 2 records it does not fire on carry an EMPTY `action.parameters` '
+        + 'and are named here rather than asserted: `probe-1796708860377` (the '
+        + 'self-test probe) and `tdisp-9381b3dc-7b49-4c41-8207-4da61e179693` '
+        + '(`runtime_error:policy_output_invalid`). SEPARATELY: the attribution '
+        + 'clause of the theme is NOT satisfied on this path - `actor.agentId` is '
+        + 'null on 177 of 177 and `context.agentId` is null on 177 of 177 - so the '
+        + 'annotation carries `agentAttributed: false` rather than gating on it.'
+    }
+
   },
   'FCA-AG-P09': {
     name: 'Understanding the payment journey',
@@ -248,7 +308,25 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §2.1',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['acs-verdict-allow-or-deny'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['acs_receipt'],
+      candidatePopulation: 0,
+      firesOnLiveRecords: 0,
+      zeroReason: 'absent-shape',
+      note:
+        'The rule reads `acs_receipt` records. The live chain carried 0 '
+        + '`acs_receipt` records at this measurement, so the rule had no candidate to '
+        + 'fire on - the ABSENT RECORD SHAPE, not a predicate defect. The producer '
+        + 'exists (`src/acs/index.js` `wireEvidenceTrail`, `src/acs/receipt.js`) but '
+        + 'nothing calls `onReceipt` outside `src/acs/index.js`, so the receipt is '
+        + 'never written to the chain - ADR-089 D9.4 owns that gap.'
+    }
   },
 
   // -------------------------------------------------------------------------
@@ -323,7 +401,24 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §2.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['high-impact-action-without-approval'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['tool_dispatch'],
+      candidatePopulation: 177,
+      firesOnLiveRecords: 0,
+      zeroReason: 'traffic-fact',
+      note:
+        'The rule reads the 177 live `tool_dispatch` records and fires on 0 of '
+        + 'them. This is a TRAFFIC fact, not a predicate defect: every one of the 177 '
+        + 'dispatches the tool `exec:bash` and none carries an `amount` + `currency` '
+        + 'pair, so no record is payment-shaped. The substrate is chain-written and '
+        + 'the predicate is satisfiable.'
+    }
   },
   'FCA-AG-PX06': {
     name: 'Consumer protections bypassed by an agent',
@@ -351,7 +446,23 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §2.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['mcp-message-parsed'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['mcp_message'],
+      candidatePopulation: 0,
+      firesOnLiveRecords: 0,
+      zeroReason: 'absent-shape',
+      note:
+        'The rule reads `mcp_message` records. The live chain carried 0 '
+        + '`mcp_message` records at this measurement - no MCP traffic - so the rule '
+        + 'had no candidate to fire on: the ABSENT RECORD SHAPE. The producer exists '
+        + '(`src/coordinator/adapters/mcp.js`) but no MCP call was observed.'
+    }
   },
 
   // -------------------------------------------------------------------------
@@ -370,7 +481,22 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §3.1',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['coordinate-decision-recorded'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['coordinate'],
+      candidatePopulation: 322653,
+      firesOnLiveRecords: 55548,
+      zeroReason: null,
+      note:
+        'The rule reads the 322,653 live `coordinate` records and fires on 55,548 '
+        + 'of them. The 267,105 records it does not fire on carry no '
+        + '`context.sessionId`; all 322,653 carry an `actor.agentId`.'
+    }
   },
   'FCA-AG-F02': {
     name: 'Agent mandate and consumer consent',
@@ -384,7 +510,25 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §3.1',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['acs-verdict-allow-with-approval'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['acs_receipt'],
+      candidatePopulation: 0,
+      firesOnLiveRecords: 0,
+      zeroReason: 'absent-shape',
+      note:
+        'The rule reads `acs_receipt` records. The live chain carried 0 '
+        + '`acs_receipt` records at this measurement, so the rule had no candidate to '
+        + 'fire on - the ABSENT RECORD SHAPE, not a predicate defect. The producer '
+        + 'exists (`src/acs/index.js` `wireEvidenceTrail`, `src/acs/receipt.js`) but '
+        + 'nothing calls `onReceipt` outside `src/acs/index.js`, so the receipt is '
+        + 'never written to the chain - ADR-089 D9.4 owns that gap.'
+    }
   },
   'FCA-AG-F03': {
     name: 'Actions an agent may take on a consumer’s behalf',
@@ -398,7 +542,25 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §3.1',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['acs-verdict-allow-or-deny'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['acs_receipt'],
+      candidatePopulation: 0,
+      firesOnLiveRecords: 0,
+      zeroReason: 'absent-shape',
+      note:
+        'The rule reads `acs_receipt` records. The live chain carried 0 '
+        + '`acs_receipt` records at this measurement, so the rule had no candidate to '
+        + 'fire on - the ABSENT RECORD SHAPE, not a predicate defect. The producer '
+        + 'exists (`src/acs/index.js` `wireEvidenceTrail`, `src/acs/receipt.js`) but '
+        + 'nothing calls `onReceipt` outside `src/acs/index.js`, so the receipt is '
+        + 'never written to the chain - ADR-089 D9.4 owns that gap.'
+    }
   },
   'FCA-AG-F04': {
     name: 'Consumer consent to payment transactions',
@@ -440,7 +602,25 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §3.1',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['acs-verdict-deny-restricts-action'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['acs_receipt'],
+      candidatePopulation: 0,
+      firesOnLiveRecords: 0,
+      zeroReason: 'absent-shape',
+      note:
+        'The rule reads `acs_receipt` records. The live chain carried 0 '
+        + '`acs_receipt` records at this measurement, so the rule had no candidate to '
+        + 'fire on - the ABSENT RECORD SHAPE, not a predicate defect. The producer '
+        + 'exists (`src/acs/index.js` `wireEvidenceTrail`, `src/acs/receipt.js`) but '
+        + 'nothing calls `onReceipt` outside `src/acs/index.js`, so the receipt is '
+        + 'never written to the chain - ADR-089 D9.4 owns that gap.'
+    }
   },
   'FCA-AG-F07': {
     name: 'Protection of systems and journeys from manipulation',
@@ -454,7 +634,25 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     reference: 'FCA-D2 §3.1',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['sandbox-deny-adversarial-content', 'skill-scan-malicious-content', 'model-input-classification-hit'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['model_input_classification', 'sandbox_policy_decision', 'skill_scan_result'],
+      candidatePopulation: 0,
+      firesOnLiveRecords: 0,
+      zeroReason: 'absent-shape',
+      note:
+        'The rule reads `sandbox_policy_decision`, `skill_scan_result` and '
+        + '`model_input_classification` records. The live chain carried 0 of each at '
+        + 'this measurement, so the rule had no candidate to fire on: the ABSENT '
+        + 'RECORD SHAPE. The producers exist in '
+        + '`src/policies/tool-observation-proxy.js` but are not wired into the '
+        + 'running service - ADR-089 D9.4 owns that gap.'
+    }
   },
   'FCA-AG-F08': {
     name: 'Fraud and financial crime risk arising from agents',
@@ -484,7 +682,7 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     crosswalkConfidence: 'G',
     relatedObligations: ['FCA Principles for Businesses', 'Senior Managers and Certification Regime'],
     regulatoryContext: 'The FCA and the other UK regulators in the joint statement are explicit that an agent\'s autonomy does not move the responsibility.',
-    reference: 'FCA-D2 §3.1',
+    reference: 'FCA-D2 §3.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
     sourceVerifiedAt: '2026-12-05'
@@ -498,7 +696,7 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     crosswalkConfidence: 'G',
     relatedObligations: ['Operational resilience standards', 'FCA Principles for Businesses'],
     regulatoryContext: 'The firm-side counterpart of the provider-side launch-sequencing concern, and the one AWARE gates directly.',
-    reference: 'FCA-D2 §3.1',
+    reference: 'FCA-D2 §3.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
     sourceVerifiedAt: '2026-12-05'
@@ -512,10 +710,27 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     crosswalkConfidence: 'M',
     relatedObligations: ['Payment Services Regulations 2017', 'Consumer Duty (PRIN 2A)'],
     regulatoryContext: 'Observable where a payment-shaped tool call carries no consent or approval record.',
-    reference: 'FCA-D2 §3.1',
+    reference: 'FCA-D2 §3.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
-    sourceVerifiedAt: '2026-12-05'
+    sourceVerifiedAt: '2026-12-05',
+    // Reachability receipt (card `t_5bb37679`). The rule EXISTS and the rule HAS FIRED
+    // are different facts; this says which one holds, measured against the live chain.
+    reachability: {
+      rules: ['high-impact-action-without-approval'],
+      measuredAt: '2026-12-10',
+      liveChainRecords: 322831,
+      candidateActionTypes: ['tool_dispatch'],
+      candidatePopulation: 177,
+      firesOnLiveRecords: 0,
+      zeroReason: 'traffic-fact',
+      note:
+        'The rule reads the 177 live `tool_dispatch` records and fires on 0 of '
+        + 'them. This is a TRAFFIC fact, not a predicate defect: every one of the 177 '
+        + 'dispatches the tool `exec:bash` and none carries an `amount` + `currency` '
+        + 'pair, so no record is payment-shaped. The substrate is chain-written and '
+        + 'the predicate is satisfiable.'
+    }
   },
   'FCA-AG-FX04': {
     name: 'Not working through what happens if something goes wrong',
@@ -526,7 +741,7 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     crosswalkConfidence: 'G',
     relatedObligations: ['Operational resilience standards', 'FCA Principles for Businesses'],
     regulatoryContext: 'Contingency and escalation are the theme; AWARE evidences the restriction and escalation surfaces.',
-    reference: 'FCA-D2 §3.1',
+    reference: 'FCA-D2 §3.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
     sourceVerifiedAt: '2026-12-05'
@@ -540,7 +755,7 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     crosswalkConfidence: 'G',
     relatedObligations: ['Consumer Duty (PRIN 2A)'],
     regulatoryContext: 'Same wording as the provider-side theme but a different actor: the firm lets a third party\'s agent bypass its own protections.',
-    reference: 'FCA-D2 §3.1',
+    reference: 'FCA-D2 §3.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
     sourceVerifiedAt: '2026-12-05'
@@ -554,7 +769,7 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     crosswalkConfidence: 'G',
     relatedObligations: ['Operational resilience standards', 'FCA Principles for Businesses'],
     regulatoryContext: 'The credential classifier is the AWARE surface that sees credentials at all, so this is the row it evidences best.',
-    reference: 'FCA-D2 §3.1',
+    reference: 'FCA-D2 §3.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
     sourceVerifiedAt: '2026-12-05'
@@ -568,7 +783,7 @@ const FCA_AI_AGENTS_CONTROLS = Object.freeze({
     crosswalkConfidence: 'G',
     relatedObligations: ['Consumer Duty (PRIN 2A)', 'Senior Managers and Certification Regime'],
     regulatoryContext: 'The firm\'s own risk assessment of agent interaction; AWARE does not perform enterprise risk assessment.',
-    reference: 'FCA-D2 §3.1',
+    reference: 'FCA-D2 §3.2',
     sourceStatus: 'VERIFIED',
     regulatorText: null,
     sourceVerifiedAt: '2026-12-05'

@@ -18,14 +18,17 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHECKER="$ROOT/scripts/check-adr-089-d9-completeness.js"
 CAT="$ROOT/src/compliance/fca-ai-agents-catalog.js"
+MAPPER="$ROOT/src/compliance/fca-ai-agents-mapper.js"
 BAK=$(mktemp -t p11cat).js
+BAK_MAPPER=$(mktemp -t p11map).js
 cp "$CAT" "$BAK"
+cp "$MAPPER" "$BAK_MAPPER"
 
 fail=0
 pass=0
 
-restore() { cp "$BAK" "$CAT"; }
-trap 'restore; rm -f "$BAK"' EXIT
+restore() { cp "$BAK" "$CAT"; cp "$BAK_MAPPER" "$MAPPER"; }
+trap 'restore; rm -f "$BAK" "$BAK_MAPPER"' EXIT
 
 # Run the checker, print the FAILing property ids (P8 is the KNOWN, ACCEPTED
 # pre-existing failure and is excluded from every comparison).
@@ -198,6 +201,140 @@ if mutate_reachability FCA-AG-F02 note "'The rule does not fire for reasons that
   expect "NC5 restored — green" ""
 else
   echo "  FAIL NC5 — the mutation itself failed"
+  fail=$((fail+1))
+fi
+
+# ----------------------------------------------------------------------------
+# MAPPER-LEVEL NEGATIVE CONTROLS (card `t_f52b4b0a`)
+#
+# NC1-NC5 mutate the CATALOGUE. They prove the receipt fields are checked.
+# They do NOT touch the MAPPER — and the mapper is the thing the receipt
+# is ABOUT. The receipt says "this rule fired on N live records"; the
+# instrument that would catch a rule quietly becoming un-firable is the
+# MAPPER'S OWN PREDICATE.
+#
+# MEASURED GAP (card `t_f52b4b0a`, 2026-12-11): commit 2b4d2425 relaxed
+# RULE 5's predicate by dropping the `agentId` gate — the change that made
+# P08's `firesOnLiveRecords` go from 0 to 175 — and shipped it with NO test
+# asserting the relaxed behaviour. The branch's only RULE 5 fixture carried
+# `actor: { agentId: 'agent-1' }`, which satisfies BOTH the old and the new
+# predicate. RE-ADDING the `agentId` gate left the branch's 66-test suite
+# GREEN ("66 pass, 0 fail"). The receipt could have been 175 on a rule that
+# fires on nothing, and every catalogue-side instrument would still say
+# "P11 PASS".
+#
+# The NCs below close that hole: each mutates the mapper's RULE 5 predicate
+# and asserts the UNIT SUITE goes red. They run the mapper's own test file,
+# not the checker, because the checker reads the catalogue's CONSTANTS — it
+# cannot see a predicate that has changed.
+# ----------------------------------------------------------------------------
+
+# mutate_mapper <old-literal> <new-literal>
+#
+# The literal must be the EXACT predicate text. A mutation that does not
+# apply is a BROKEN mutation, not a red property, and must FAIL loudly
+# rather than pass for the wrong reason.
+mutate_mapper() {
+  node -e '
+const fs = require("fs");
+const [file, oldLit, newLit] = process.argv.slice(1);
+let s = fs.readFileSync(file, "utf8");
+if (!s.includes(oldLit)) {
+  console.error("mutation anchor not found in mapper: " + oldLit);
+  process.exit(2);
+}
+fs.writeFileSync(file, s.replace(oldLit, newLit));
+' "$MAPPER" "$1" "$2" || return 2
+
+  if ! node -c "$MAPPER" >/dev/null 2>&1; then
+    echo "  FAIL mutation produced an unparseable mapper — the mutation is broken, not the property"
+    restore
+    return 2
+  fi
+  return 0
+}
+
+# Run the mapper's test file and report whether it is RED.
+# `env -u NODE_TEST_CONTEXT` is REQUIRED, not cosmetic. Node sets
+# NODE_TEST_CONTEXT in a test file's own children; when this script is
+# itself run FROM a test file (the ADR-089 completeness test does exactly
+# that, to prove the script is a gate), `node --test` inherits the variable
+# and refuses to run any file:
+#
+#   Warning: node:test run() is being called recursively within a test
+#   file. skipping running files.
+#
+# It then reports NOTHING — which the caller reads as "the suite is green".
+# A guard that silently skips the suite it is guarding is worse than no
+# guard: it turns a caught mutation into a false PASS. MEASURED on
+# 2026-12-11: with the variable inherited, NC6/NC7/NC8 reported "the
+# mapper suite stayed green" while the mutation WAS live; clearing it makes
+# the nested run a real run.
+mapper_suite_red() {
+  env -u NODE_TEST_CONTEXT node --test "$ROOT/test/unit/compliance/fca-ai-agents-mapper.test.js" 2>/dev/null | grep -E '^. fail ' | grep -oE '[0-9]+' | head -1
+}
+
+expect_mapper_red() {
+  # expect_mapper_red <label>
+  local label="$1" fails
+  fails=$(mapper_suite_red)
+  if [ -n "$fails" ] && [ "$fails" -gt 0 ]; then
+    echo "  OK   $label — the mapper suite is red ($fails failing)"
+    pass=$((pass+1))
+  else
+    echo "  FAIL $label — the mapper suite stayed green; the rule's predicate is unguarded"
+    fail=$((fail+1))
+  fi
+}
+
+expect_mapper_green() {
+  # expect_mapper_green <label>
+  local label="$1" fails
+  fails=$(mapper_suite_red)
+  if [ -z "$fails" ] || [ "$fails" -eq 0 ]; then
+    echo "  OK   $label — the mapper suite is green"
+    pass=$((pass+1))
+  else
+    echo "  FAIL $label — the mapper suite stayed red ($fails failing) after restore"
+    fail=$((fail+1))
+  fi
+}
+
+RULE5_PREDICATE="if (actionType === 'tool_dispatch' && parameterKeys.length > 0 && toolId) {"
+
+# --- NC6: the amendment that made P08's receipt non-zero is reverted -------
+echo "NC6 — re-add the agentId gate to RULE 5 (the amendment that made P08 fire)"
+if mutate_mapper "$RULE5_PREDICATE" \
+     "if (actionType === 'tool_dispatch' && agentId && parameterKeys.length > 0 && toolId) {"; then
+  expect_mapper_red "NC6 the mapper suite goes red"
+  restore
+  expect_mapper_green "NC6 restored — green"
+else
+  echo "  FAIL NC6 — the mutation itself failed"
+  fail=$((fail+1))
+fi
+
+# --- NC7: the tool-identity gate is dropped --------------------------------
+echo "NC7 — drop the toolId gate from RULE 5"
+if mutate_mapper "$RULE5_PREDICATE" \
+     "if (actionType === 'tool_dispatch' && parameterKeys.length > 0) {"; then
+  expect_mapper_red "NC7 the mapper suite goes red"
+  restore
+  expect_mapper_green "NC7 restored — green"
+else
+  echo "  FAIL NC7 — the mutation itself failed"
+  fail=$((fail+1))
+fi
+
+# --- NC8: the parameter gate is dropped ------------------------------------
+echo "NC8 — drop the parameter gate from RULE 5"
+if mutate_mapper "$RULE5_PREDICATE" \
+     "if (actionType === 'tool_dispatch' && toolId) {"; then
+  expect_mapper_red "NC8 the mapper suite goes red"
+  restore
+  expect_mapper_green "NC8 restored — green"
+else
+  echo "  FAIL NC8 — the mutation itself failed"
   fail=$((fail+1))
 fi
 

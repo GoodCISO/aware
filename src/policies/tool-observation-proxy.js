@@ -1887,22 +1887,28 @@ function buildLlm07CatalogueFailureRecord(observation, catalogueFailure) {
  * @returns {ToolObservationProxy}
  */
 function createToolObservationProxy(config = {}) {
-  const {
-    toolRegistry,
-    shadowDetector,
-    auditLogger,
-    toolExecutor,
-    // APTS-MR-019: forward the credential-classification toggle so the
-    // factory caller's option actually reaches the constructor.
-    enableCredentialClassification,
-  } = config;
-
+  // The WHOLE config is forwarded, not a hand-picked subset.
+  //
+  // This used to destructure a list of named options and pass only those
+  // to the constructor. Every option it did NOT name was silently
+  // dropped: `enableAST10Annotation`, `enableATLASAnnotation`,
+  // `enableAST06Annotation` and `enableAST08Annotation` never reached the
+  // constructor, so the annotation branches were unreachable REGARDLESS
+  // of the flag — the exact shape ADR-080 §3.2 records for this path.
+  // The credential-classification toggle was added to the list later, for
+  // the same reason: a name that is missing from the list is a name that
+  // dies.
+  //
+  // A hand-picked list is a place where a new option silently dies, so
+  // the list is the whole object. The three defaults below are the only
+  // options the factory substitutes, and they are substituted ONLY when
+  // the caller did not supply one.
   return new ToolObservationProxy({
-    toolRegistry: toolRegistry || getDefaultToolRegistry(),
-    shadowDetector: shadowDetector || getDefaultShadowDetector(),
-    auditLogger: auditLogger || getDefaultAuditLogger(),
-    toolExecutor,
-    enableCredentialClassification,
+    ...config,
+    toolRegistry: config.toolRegistry || getDefaultToolRegistry(),
+    shadowDetector: config.shadowDetector || getDefaultShadowDetector(),
+    auditLogger: config.auditLogger || getDefaultAuditLogger(),
+    toolExecutor: config.toolExecutor,
   });
 }
 

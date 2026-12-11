@@ -63,8 +63,12 @@ gone; the commits and the PR are not. Measured 2026-12-10, unauthenticated:
 | Door | State on 2026-12-10 | Survives branch deletion? |
 |---|---|---|
 | GitHub branch `feat/effect-verification` (`1dce5655`) | **deleted**, `HTTP 404` | n/a — already deleted |
-| GitHub PR #37 (closed, not merged) | changed-file list still lists all 6 files | yes |
+| GitHub PR #37 (closed, not merged) | changed-file list lists all 6 files **and the `.diff` serves their full text** (the three text files) | yes |
 | GitHub commit served by SHA (`1dce5655`, `9196faa9`) | `HTTP 200` | yes |
+| GitHub **source tarball** for that SHA (`codeload.github.com/.../tar.gz/<sha>`) | `HTTP 200` — carries all 6 files, **binaries included** | yes |
+| GitHub **API blob/contents/tree** for that SHA | `HTTP 200` — `git/blobs/<sha>`, `contents/...?ref=<sha>`, `git/trees/<sha>?recursive=1` all serve the file bytes | yes |
+| Gitea **source tarball** for that SHA (`/alvin/aware/archive/<sha>.tar.gz`) | `HTTP 200` — carries all 6 files | yes |
+| Gitea **API blob/contents/tree** for that SHA | `HTTP 200` | yes |
 | Gitea `alvin/aware` branch `feat/effect-verification-t_pixel` | **the Gitea repo is `private: false`**, and `GET /alvin/aware/raw/branch/feat/effect-verification-t_pixel/docs/investor/AI-SEED-FUND-PITCH.md` returns `200` unauthenticated | no |
 | Gitea PR #28 (open, mergeable) | lists all 6 files; merging it would land them on `main` | yes, as `refs/pull/28/head` |
 
@@ -76,9 +80,19 @@ branch** carries the files.
 
 **Therefore the git-channel remedy is not a `.gitignore` line.** The
 `.gitignore` rule in §2 below prevents a *future* `git add`. It cannot remove
-what is already in two public PRs, three public commit SHAs, and one public
-Gitea branch. The GitHub branch is already deleted; the rest need the PR
-remediation recorded in the "Open items" section below.
+what is already in two public PRs, two public commit SHAs, and the public
+per-SHA content forms those SHAs expose — source tarballs, API blobs, contents
+and tree reads — plus one public Gitea branch. The GitHub branch is already
+deleted; the rest need the PR remediation recorded in the "Open items" section
+below.
+
+**On the count of SHAs.** Two SHAs serve the material, not three: `1dce5655`
+and `9196faa9`. The commits `f119b43f`, `d852ee0b` and `92cbe278` are on the
+same line of work but predate the `docs/investor/` tree — measured, their trees
+carry **zero** `docs/investor/` paths, and their raw URLs return `404` on both
+remotes. `44678bff` is likewise not a door: it is `404` on both remotes and
+exists only on local branches. Counting *commits that touched the branch* is
+not counting *commits that expose the material*, and the two differ here.
 
 ---
 
@@ -158,6 +172,8 @@ The `files[]` whitelist and `.npmignore` double guard shipped in 2.12.1 and clos
 
 1. **The live public git exposure — the highest-priority item, and it is NOT a `.gitignore` line.** Measured 2026-12-10, unauthenticated, from outside the host:
    - GitHub branch `feat/effect-verification` (`1dce5655`) is **deleted**; the branch-name URL now returns `404`. The commit-SHA doors are still open: `https://raw.githubusercontent.com/GoodCISO/aware/1dce5655798a38b186903e635168d1a637903c0a/docs/investor/AI-SEED-FUND-PITCH.md` and the same path under `9196faa9` both return `200` and both serve all six files. Deleting the branch did not retract the material; the SHAs must be handled (see below).
+   - **Each of those two SHAs opens further content doors that no ref deletion reaches** — the source tarball (`codeload.github.com/GoodCISO/aware/tar.gz/<sha>`, `200`, all 6 files **including the `.pptx` and `.pdf` binaries**), the API blob (`api.github.com/repos/GoodCISO/aware/git/blobs/<blob-sha>`, `200`, returns the base64 file bytes), the API contents read (`contents/docs/investor/...?ref=<sha>`, `200`) and the recursive tree read (`git/trees/<sha>?recursive=1`, `200`). The same four forms are open on the Gitea mirror (`/alvin/aware/archive/<sha>.tar.gz`, and `/api/v1/repos/alvin/aware/git/blobs/…`, `…/contents/…?ref=<sha>`, `…/git/trees/<sha>?recursive=1`). **The tarball door is the widest of them** — it is the only door measured to serve the binary artefacts, and it is unaffected by closing branches, PRs or refs.
+   - The **PR `.diff` serves file text too**, not only a file list: `patch-diff.githubusercontent.com/raw/GoodCISO/aware/pull/37.diff` returns `200` and carries the full body of the three text files (the two binaries appear as `Binary files … differ` and their bytes are not in the diff). The Gitea equivalent, `http://localhost:4001/alvin/aware/pulls/28.diff`, is `200` and likewise carries the text bodies.
    - GitHub PR #37 (closed) still lists all six files in its changed-file list. The diff and the commit SHAs remain retrievable after branch deletion; this reduces discoverability, it does not retract.
    - Gitea `alvin/aware` branch `feat/effect-verification-t_pixel` serves all six files, because `alvin/aware` is `private: false` **by operator decision** (`t_c99ab1b8`, 2026-11-14). **Delete this branch too**, and close Gitea PR #28 without merging it — merging it would land the material on the public `main`.
    - The three commits `f119b43f`, `d852ee0b`, `92cbe278` and the effect-verification work on `1dce5655` are **not** on `main` and must be preserved. A sanitized replacement branch has been prepared at `fix/effect-verification-sanitized-t_8793b6ef`: it carries the same effect-verification content as the clean upstream branch `57f6986c` (which supersedes `1dce5655` with 1 critical, 3 major and 3 minor fixes) plus the three non-investor fix commits, with **zero** `docs/investor/` paths.

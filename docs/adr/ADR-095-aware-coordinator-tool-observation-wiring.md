@@ -159,8 +159,41 @@ is the same evidence with a bounded footprint. The alert id also stops
 embedding `Date.now()`, so the same transition can never produce two alerts
 under two ids.
 
-## 5. Non-vacuity
+### 4.3 The announcement parser was a ReDoS (found by CodeQL on this PR)
 
+`parseToolAnnouncement` matched the `[intercepted <tool>]` prefix with
+`/^\[intercepted\s+([^\]]+)\]/i`. CodeQL flagged it as a **polynomial
+regular expression** (`js/redos`): `\s+` and `[^\]]+` both match whitespace,
+so a problem that starts `[intercepted ` and then carries a long run of
+spaces is matched ambiguously and backtracks quadratically.
+
+**Measured, on the shape the alert names** — the prefix, a long run of
+spaces, and **no closing bracket**:
+
+| whitespace | old regex | hand-written scan |
+|---|---|---|
+| 1,000 | 2.06 ms | 0.18 ms |
+| 5,000 | 43.13 ms | 0.27 ms |
+| 20,000 | 1,062.63 ms | 0.18 ms |
+| 50,000 | 5,902.41 ms | 0.19 ms |
+
+The problem text is **uncontrolled** — it arrives on the wire from a host —
+and this parser sits on the request path of a service that must stay up.
+Before this wiring, the parser did not exist; wiring it put a quadratic
+parse in front of uncontrolled input.
+
+The prefix is now parsed by a single forward scan with no backtracking and
+no regex at all. The parser's behaviour is unchanged: it was checked
+against the old regex over a 300,000-case randomised corpus
+(prefix-biased, plus random strings over the bracket/whitespace/letter
+alphabet) — **0 mismatches** — and the corpus's expectations are pinned in
+the test file as a hand-written table, because reproducing the old regex
+in the test would re-introduce the very pattern CodeQL flagged.
+
+The control for this one is non-vacuous: restoring the regex-based parser
+makes the timing test fail (measured: 5,229 ms against a 1,000 ms bound).
+
+## 5. Non-vacuity
 Every control below was measured by **mutating the source and re-running
 the suite**, not asserted. A control that passes under the mutation it is
 meant to catch is not a control.
@@ -172,6 +205,7 @@ meant to catch is not a control.
 | the factory's toggles dropped | 1 |
 | the per-call alert restored | 3 |
 | the coordinator reads the verdict | 1 |
+| the regex-based prefix parser restored (§4.3) | 1 |
 
 **One control was caught being vacuous and was rewritten.** The
 shadow-detector test originally asserted `detector.alerts.size === 1` after

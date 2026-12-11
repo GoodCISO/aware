@@ -42,8 +42,64 @@
 /**
  * The prefix the plugin writes into the problem text.
  * `[intercepted exec] {"command":"ls"}`
+ *
+ * NO REGEX. CodeQL flags the obvious
+ * `/^\[intercepted\s+([^\]]+)\]/i` as a polynomial regular expression
+ * (js/redos): `\s+` and `[^\]]+` both match whitespace, so a problem
+ * beginning `[intercepted ` and then many spaces is matched
+ * ambiguously and backtracks quadratically. The problem text is
+ * UNCONTROLLED — it comes straight off the wire from a host — and this
+ * parser runs on the request path of a service that must stay up.
+ *
+ * The prefix is parsed by hand instead. The scan is a single forward pass
+ * with no backtracking, so it is linear in the length of the input
+ * whatever the input contains.
  */
-const INTERCEPTED_PREFIX_RE = /^\[intercepted\s+([^\]]+)\]/i;
+const INTERCEPTED_PREFIX = '[intercepted';
+
+/**
+ * Is this character whitespace?
+ *
+ * The set matches what a JavaScript `\s` matches, because the regex this
+ * replaced used `\s+` and the parser must accept the same inputs.
+ *
+ * @param {string} ch - A single character.
+ * @returns {boolean}
+ */
+function isWhitespace(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v';
+}
+
+/**
+ * Extract the tool name from a `[intercepted <tool>] ...` prefix.
+ *
+ * @param {string} text - The problem text, already left-trimmed.
+ * @returns {string|null} The tool name, or null when there is no prefix.
+ */
+function parseInterceptedPrefix(text) {
+  if (typeof text !== 'string') return null;
+
+  const lower = text.slice(0, INTERCEPTED_PREFIX.length).toLowerCase();
+  if (lower !== INTERCEPTED_PREFIX) return null;
+
+  // Skip the whitespace between the prefix and the tool name. At least one
+  // whitespace is REQUIRED, so `[interceptedexec]` is not a prefix — the
+  // same shape the old `\s+` had. A tool name cannot be whitespace, so the
+  // scan stops at the first non-whitespace byte.
+  let i = INTERCEPTED_PREFIX.length;
+  const nameStart = i;
+  while (i < text.length && isWhitespace(text[i])) i += 1;
+  if (i === nameStart) return null;
+  if (i === text.length || text[i] === ']') return null;
+
+  // The tool name runs to the closing bracket. A tool name cannot contain
+  // a bracket, so this terminates on the first `]`.
+  const end = text.indexOf(']', i);
+  if (end === -1) return null;
+
+  const toolId = text.slice(i, end).trim();
+  return toolId.length > 0 ? toolId : null;
+}
 
 /**
  * Parse the announced tool identity out of a coordinator request body.
@@ -66,9 +122,9 @@ function parseToolAnnouncement(body) {
   // 2. The text carrier: the `[intercepted <tool>]` prefix on the problem.
   const problem = body.problem;
   if (typeof problem === 'string') {
-    const m = INTERCEPTED_PREFIX_RE.exec(problem.trimStart());
-    if (m && m[1] && m[1].trim().length > 0) {
-      return { toolId: m[1].trim(), source: 'problem' };
+    const toolId = parseInterceptedPrefix(problem.trimStart());
+    if (toolId) {
+      return { toolId, source: 'problem' };
     }
   }
 
@@ -126,7 +182,8 @@ function parseToolAnnouncementDetail(body) {
 }
 
 module.exports = {
-  INTERCEPTED_PREFIX_RE,
+  INTERCEPTED_PREFIX,
+  parseInterceptedPrefix,
   parseToolAnnouncement,
   parseToolAnnouncementDetail,
 };

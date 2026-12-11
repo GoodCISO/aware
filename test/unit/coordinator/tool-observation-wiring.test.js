@@ -521,3 +521,79 @@ test('an observation failure does NOT break the coordinate response', async () =
     logger.logToolObservation = original;
   }
 });
+
+// ---------------------------------------------------------------------------
+// 7. The prefix parser is not a ReDoS (js/redos).
+//
+//    CodeQL flagged the original
+//    `/^\[intercepted\s+([^\]]+)\]/i` as a POLYNOMIAL regular expression:
+//    `\s+` and `[^\]]+` both match whitespace, so a problem that starts
+//    `[intercepted ` and then carries many spaces is matched ambiguously
+//    and backtracks quadratically. The problem text is UNCONTROLLED — it
+//    comes straight off the wire — and the parser sits on the request
+//    path of a service that must stay up.
+//
+//    The parser is now a hand-written forward scan with no backtracking.
+//    These tests pin BOTH halves: the adversarial input is fast, and the
+//    parser still accepts every shape the old regex accepted.
+// ---------------------------------------------------------------------------
+
+test('a whitespace-flooded problem does not stall the prefix parser', () => {
+  const { parseInterceptedPrefix } = require(
+    path.join(REPO_ROOT, 'src', 'policies', 'tool-announcement.js')
+  );
+
+  // The adversarial shape: the prefix, then a long run of whitespace, and
+  // NO closing bracket. Under the old regex this is the quadratic case —
+  // MEASURED: 20,000 spaces took 1,062ms and 50,000 took 5,902ms, because
+  // `\s+` and `[^\]]+` both match whitespace and the match backtracks.
+  // The hand-written scan is a single forward pass: 50,000 spaces takes
+  // ~0.2ms.
+  const flood = '[intercepted ' + ' '.repeat(50000);
+  const started = process.hrtime.bigint();
+  const result = parseInterceptedPrefix(flood);
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+
+  assert.equal(result, null, 'a flood of whitespace is not a tool name');
+  assert.ok(
+    elapsedMs < 1000,
+    `the parse must be linear, not quadratic (took ${elapsedMs.toFixed(1)}ms)`
+  );
+});
+
+test('the prefix parser accepts exactly the shapes the old regex accepted', () => {
+  const { parseInterceptedPrefix } = require(
+    path.join(REPO_ROOT, 'src', 'policies', 'tool-announcement.js')
+  );
+
+  // A corpus of inputs with the verdict the OLD regex produced, recorded
+  // by hand. The old regex is NOT reproduced here: it is the thing this
+  // change removes, and reproducing it would re-introduce the very
+  // pattern CodeQL flagged (js/redos) into the test file.
+  const corpus = [
+    ['[intercepted exec] {"command":"ls"}', 'exec'],
+    ['[INTERCEPTED exec] x', 'exec'],
+    ['[intercepted\texec] x', 'exec'],
+    ['[intercepted\nexec] x', 'exec'],
+    ['[intercepted   exec   ] x', 'exec'],
+    ['[intercepted exec] x', 'exec'],
+    ['[intercepted a]b] x', 'a'],
+    ['[intercepted  a b ] x', 'a b'],
+    // No closing bracket, no name, no separator, not a prefix at all.
+    ['[intercepted exec', null],
+    ['[intercepted ] x', null],
+    ['[intercepted]', null],
+    ['[interceptedexec] x', null],
+    ['[intercepted', null],
+    ['not a prefix', null],
+    ['', null],
+  ];
+
+  for (const [input, expected] of corpus) {
+    assert.equal(
+      parseInterceptedPrefix(input),
+      expected,
+      `unexpected verdict for ${JSON.stringify(input)}`
+    );
+  }
+});

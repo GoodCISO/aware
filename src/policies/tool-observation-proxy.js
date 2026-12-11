@@ -58,6 +58,29 @@ const EventEmitter = require('events');
  * path.
  */
 /**
+ * The failure-status FAMILY this repo's own producers emit, plus the
+ * one generic gateway value.
+ *
+ * This repo emits `status: 'failed'` (src/trainer/modal-client.js) and
+ * `status: 'FAIL'` (src/monitoring/anomaly-scorer.js,
+ * src/routing/heuristic-calculator.js). A guard keyed on the single
+ * literal 'error' would classify those as UNKNOWN, which reads as
+ * "not a success" but not as "a failure" - and a reader who trusts the
+ * label would reasonably expect the family to be covered.
+ *
+ * Matched case-insensitively so 'failed', 'FAIL' and 'Failed' are one
+ * family. Deliberately NOT "any status": a non-failure status
+ * ('completed', 'ok', 'running') must stay unrecognised, and a
+ * statusCode alone is not a failure marker.
+ */
+const FAILURE_STATUS_VALUES = new Set(['error', 'failed', 'fail']);
+
+function isFailureStatus(status) {
+  return typeof status === 'string'
+    && FAILURE_STATUS_VALUES.has(status.toLowerCase());
+}
+
+/**
  * Classify an executor's RESULT as succeeded, failed, or unknown.
  *
  * A tool call can fail in several shapes. The classifier knows the
@@ -70,19 +93,33 @@ const EventEmitter = require('events');
  *   { error: ... } with no success/ok          - this proxy's own
  *                                                 defaultExecutor, and
  *                                                 any other error result
- *   { status: 'error', ... }                   - a GENERIC gateway
+ *   { status: <failure>, ... }                 - the failure-status
+ *                                                 FAMILY: 'error'
+ *                                                 (a GENERIC gateway
  *                                                 shape, not produced
- *                                                 by this repo
+ *                                                 by this repo) and
+ *                                                 'failed' / 'FAIL'
+ *                                                 (this repo's OWN
+ *                                                 vocabulary - see
+ *                                                 src/trainer/modal-client.js
+ *                                                 and the FAIL results
+ *                                                 in src/monitoring/
+ *                                                 anomaly-scorer.js and
+ *                                                 src/routing/heuristic-
+ *                                                 calculator.js)
  *
  * Anything else is UNKNOWN. Unknown is not success: the chain's
  * `outcome.success` is read by the CEF and CSV exports as a fact about
  * the call, so an unrecognised shape must not be reported as one.
  *
- * The `status: 'error'` shape is the ONE entry above that this repo
- * does not itself produce (see the gate's own test). It is kept as a
- * defensive guard for a generic upstream gateway envelope, and it is
- * labelled as such so it is not read as one of this repo's own
- * conventions.
+ * The status guard keys on the failure-status FAMILY, matched
+ * case-insensitively, not on the single literal 'error': a reader who
+ * trusts the label must get what the label promises. The family is
+ * deliberately the repo's own vocabulary plus the generic gateway
+ * value - it is NOT "any status" (see the negative control) and NOT
+ * "a non-2xx statusCode" (a statusCode alone is not read as a
+ * failure marker; an unrecognised shape stays unknown, and unknown is
+ * not success).
  *
  * The error text is reduced to a short string because the raw error
  * object may be structured, and it travels into an audit record.
@@ -96,9 +133,10 @@ function classifyCallOutcome(rawResult) {
     return { outcome: 'unknown', error: null };
   }
 
+  const statusFailure = isFailureStatus(rawResult.status);
   const failed = rawResult.success === false
     || rawResult.ok === false
-    || rawResult.status === 'error'
+    || statusFailure
     || (rawResult.error !== undefined
         && rawResult.error !== null
         && rawResult.success === undefined
@@ -124,6 +162,14 @@ function classifyCallOutcome(rawResult) {
     } else if (typeof raw.type === 'string' && raw.type.length > 0) {
       message = raw.type;
     }
+  } else if (statusFailure && typeof rawResult.errorMessage === 'string'
+             && rawResult.errorMessage.length > 0) {
+    // The repo's own failure shapes carry the text in `errorMessage`
+    // (src/trainer/modal-client.js returns { status: 'failed',
+    // exitCode: 1, errorMessage: msg }) and have no `error` key.
+    // Scoped to the status family so the success:false / ok:false
+    // paths keep their existing message resolution.
+    message = rawResult.errorMessage;
   } else if (typeof rawResult.statusCode === 'number') {
     message = `the call failed with status ${rawResult.statusCode}`;
   }
@@ -601,6 +647,13 @@ class ToolObservationProxy extends EventEmitter {
       //                                                    shape, not
       //                                                    produced by this
       //                                                    repo
+      //   { status: 'failed', errorMessage }             - this repo's OWN
+      //                                                    failure vocabulary
+      //                                                    (src/trainer/
+      //                                                    modal-client.js);
+      //                                                    'FAIL' from the
+      //                                                    scorer/calculator
+      //                                                    results
       //
       // An unrecognised shape is UNKNOWN, not success. "true" was a
       // claim the code could not support, and the CEF and CSV exports

@@ -363,6 +363,81 @@ test('RULE 5 — tool-observation-recorded (FCA-AG-P08, H)', () => {
   assert.ok(!idsOf(empty).includes('FCA-AG-P08'));
 });
 
+// Card `t_5bb37679` (2026-12-09). The predicate used to require `agentId`.
+// MEASURED against the live chain (322,832 records, 173 `tool_dispatch`,
+// read through this mapper's own `classify()`): `actor.agentId` is null on
+// **173 of 173** and `context.agentId` is null on 173 of 173 — so the rule
+// fired on **0 of 173** live records while the catalogue classed `FCA-AG-P08`
+// as `mapped`/H.
+//
+// RE-MEASURED 2026-12-11 (card `t_f52b4b0a`), same instrument
+// (`scripts/measure-fca-reachability.js` against the live chain): 322,831
+// records, 177 `tool_dispatch`, of which 175 fire the relaxed predicate.
+// `actor.agentId` is still null on **177 of 177**. The chain grew by 4
+// records; the conclusion is unchanged.
+//
+// The fixture below is the SHAPE OF THE LIVE RECORD: `actor.agentId` null,
+// `context.agentId` null, `action.parameters` non-empty. It must still fire,
+// because the theme's content (tool identity + parameters + call source) is
+// present. This is the case that was previously unreachable.
+test('RULE 5 — a tool_dispatch with actor.agentId === null still emits FCA-AG-P08 (t_5bb37679)', () => {
+  const mapper = newMapper(makeFakeAuditLogger());
+
+  const anns = classify(mapper, makeEvent({
+    action: {
+      type: 'tool_dispatch',
+      toolId: 'exec:bash',
+      target: 'echo hi',
+      reason: 'runtime_error:policy_invocation_failed',
+      parameters: { command: 'echo hi' }
+    },
+    actor: { agentId: null, role: null, trustScore: 1 },
+    context: {
+      pheromoneScores: {}, heuristicWeights: {},
+      policyId: 'tool-observation-runtime', policyVersion: '1.0.0',
+      callSource: 'acs:pre_tool_call', sessionId: null,
+      toolCatalogDecision: 'ALLOWED'
+    },
+    outcome: { success: false, outcome: 'denied', latencyMs: 0, errorMessage: 'runtime_error:policy_invocation_failed' }
+  }));
+
+  assert.ok(idsOf(anns).includes('FCA-AG-P08'),
+    'an unattributed dispatch with parameters must still emit P08');
+
+  // The agent attribution is EVIDENCE, not a gate: the annotation says the
+  // dispatch was recorded but NOT attributed to an agent.
+  const p08 = anns.find(a => a.matchedControls.includes('FCA-AG-P08'));
+  assert.strictEqual(p08.evidence.agentId, null);
+  assert.strictEqual(p08.evidence.agentAttributed, false);
+  assert.deepStrictEqual(p08.evidence.parameterKeys, ['command']);
+  assert.strictEqual(p08.evidence.toolId, 'exec:bash');
+});
+
+// NEGATIVE CONTROL for the relaxed predicate. The two conditions that
+// MUST still gate the rule, each on its own:
+//   (a) no parameters recorded  → no reconstructability, no evidence;
+//   (b) no tool named           → the record is not a tool dispatch at all.
+// A relaxed predicate that dropped either gate would fire on the empty
+// parameters case, which the case above proves it does not.
+test('RULE 5 — NEGATIVE CONTROL: empty parameters and a missing toolId still do NOT emit FCA-AG-P08', () => {
+  const mapper = newMapper(makeFakeAuditLogger());
+
+  const noParams = classify(mapper, makeEvent({
+    action: { type: 'tool_dispatch', toolId: 'exec:bash', target: '', parameters: {} },
+    actor: { agentId: null, role: null, trustScore: 1 }
+  }));
+  assert.ok(!idsOf(noParams).includes('FCA-AG-P08'),
+    'a dispatch with no parameters must not emit P08');
+
+  const noTool = classify(mapper, makeEvent({
+    action: { type: 'tool_dispatch', target: '/f', parameters: { path: '/f' } },
+    actor: { agentId: null, role: null, trustScore: 1 }
+  }));
+  assert.ok(!idsOf(noTool).includes('FCA-AG-P08'),
+    'a dispatch naming no tool must not emit P08');
+});
+
+
 test('RULE 6 — sandbox-deny-adversarial-content (FCA-AG-F07, H)', () => {
   const mapper = newMapper(makeFakeAuditLogger());
 

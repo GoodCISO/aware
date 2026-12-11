@@ -6,6 +6,31 @@
 **Supersedes:** nothing
 **Related:** ADR-050 (LLM Top 10), ADR-051 (MCP Top 10), ADR-055 (ISO/IEC 42001); `src/compliance/framework-mapper.js`; `scripts/coverage-summary.mjs`; `scripts/hooks/pre-push`; `docs/security/branch-discipline.md`
 
+**Note on numbering:** this document was written as **ADR-083** and was renumbered to
+**ADR-092** on 2026-12-07. An ADR number is a *citation key*: this repo cites
+decisions at section granularity, so two documents sharing a number make every
+reference ambiguous.
+
+`main` already carried `ADR-083-aware-compose-credential-single-source-of-truth.md`
+— an unrelated decision, cited 12+ times in `docker-compose.coordinator.yml`
+alone. Merging this branch would have landed a **second** ADR-083 on `main`, and
+the second to merge silently wins the key. `main`'s ADR-083 is merged and
+heavily cited, so it does not move; this document, which had never merged, was
+the cheaper side to renumber.
+
+**ADR-092** was free across all 397 refs at the time of measurement. A lower
+number was not: ADR-084..ADR-091 were all claimed (084 effect-verification,
+085 jose PQC, 086 private-documents, 087 per-agent-asymmetric-identity,
+088 per-agent-asymmetric-identity phase 1, 089 FCA AI-agents, 090 the
+UK-regulator cyber-risk catalogue, 091 the compose-store mode-and-cost-cap
+decision).
+
+**This renumber must land on every branch that carries this document.** The
+document travels on at least two open branches (this one and
+`docs/readme-whats-new-v2.12`, which shares the commit that added it). A
+renumber applied to one branch only leaves the repository holding **two numbers
+for one decision** — the same defect the collision itself was.
+
 ## 1. Context
 
 This ADR records two changes that share one root cause: **the documentation described capabilities the repository did not have, and the test suite could not be run reliably on a developer host.**

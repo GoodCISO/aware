@@ -33,23 +33,10 @@
 
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-
-const SCHEMA_DIR = path.join(__dirname, '..', '..', '..', 'docs', 'acs', 'schemas', 'agent-hooks-0.8');
+const { readEnum } = require('./schema-enums');
 
 /** The spec wire string this adapter speaks. */
 const SPEC_VERSION_0_8 = 'agent-hooks/0.8';
-
-function readEnum(file) {
-  const p = path.join(SCHEMA_DIR, file);
-  const raw = fs.readFileSync(p, 'utf8');
-  const parsed = JSON.parse(raw);
-  if (!Array.isArray(parsed.enum)) {
-    throw new Error(`vendored schema ${file} has no enum; the pin is corrupt`);
-  }
-  return Object.freeze(parsed.enum.slice());
-}
 
 /** §11 — the 13 reasons a host may synthesize. */
 const HOST_ERROR_REASONS = readEnum('HostErrorReason.json');

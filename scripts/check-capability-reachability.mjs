@@ -15,7 +15,7 @@
 //   - `createToolObservationProxy` (src/policies/tool-observation-proxy.js)
 //     HAD no call site outside its own definition and its re-export in
 //     src/policies/index.js. Nothing constructed a proxy at runtime.
-//     WIRED 2026-12-04 (ADR-086, t_d5ca01a0): the coordinator now
+//     WIRED 2026-12-04 (ADR-098, t_d5ca01a0): the coordinator now
 //     constructs it at startup through src/policies/runtime-tool-observer.js
 //     and routes announced tool calls through it.
 //   - `observeMcpMessage` (src/coordinator/index.js) is exported and has

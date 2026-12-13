@@ -1,0 +1,1182 @@
+{
+  "spec": "agent-hooks/draft (0.8 vectors via the draft path; no §13.3 claim)",
+  "sdk": "/private/tmp/agent-hooks-ctk/sdk/typescript",
+  "harness": "aware-acs",
+  "declared_surface": [
+    "model_calls",
+    "tool_calls"
+  ],
+  "parts": [
+    {
+      "part": "",
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-001",
+          "title": "All eight interception points fire in spec order with valid L0+L1 context",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-002",
+          "title": "Loop without tool calls omits pre/post_tool_call",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-010",
+          "title": "deny at pre_tool_call halts tool invocation; post_tool_call not emitted",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-011",
+          "title": "deny at input blocks the turn entirely",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-012",
+          "title": "deny at output prevents response from being returned",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-020",
+          "title": "whole-member args transform at pre_tool_call rewrites a single arg; tool receives transformed value",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-021",
+          "title": "whole-member args transform with no match predicate is accepted (formerly the $policy_target alias, which the draft removes)",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-022",
+          "title": "transform at agent_startup fails AgentStartupHookResponse and is treated as host_error:verdict_invalid",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-040",
+          "title": "evaluate_only mode records deny verdict but action proceeds",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-060",
+          "title": "§7.1 fold-through: second interceptor sees the first interceptor's transform",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-061",
+          "title": "§7: zero registered interceptors in enforce mode fails closed (host_error:no_interceptor)",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-070",
+          "title": "§6.3: interceptor raises → fail closed, tool not invoked",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-071",
+          "title": "§5/§6.3: interceptor returns malformed verdict (transform without body) → fail closed",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-074",
+          "title": "§6.1a: deny at agent_startup blocks the session; agent_shutdown still emitted",
+          "part": "",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "approval_seam",
+      "passed": 8,
+      "failed": 0,
+      "skipped": 1,
+      "vectors": [
+        {
+          "id": "AH-CTK-030",
+          "title": "liftable deny at pre_tool_call: approve lifts it; approval-stop truncation is recorded",
+          "part": "approval_seam",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-031",
+          "title": "liftable deny at pre_tool_call: reject leaves the deny standing",
+          "part": "approval_seam",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-032",
+          "title": "liftable deny with no registered resolver stands as a plain deny — conformant, not an error",
+          "part": "approval_seam",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-072",
+          "title": "resolution violating the §9 echo rule → deny host_error:approval_identity_mismatch",
+          "part": "approval_seam",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-073",
+          "title": "resolver failure on a liftable deny fails closed (deny; reserved-reason detail is SDK-pinned)",
+          "part": "approval_seam",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-098",
+          "title": "§9 resolution validation: approve carrying a deny is verdict_invalid (consistency step), consultation recorded as rejection",
+          "part": "approval_seam",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-099",
+          "title": "§9 redaction seam: the request identity is computed over the redacted context (resolver recomputes and echoes it; approval lifts only if they match)",
+          "part": "approval_seam",
+          "status": "skip",
+          "detail": "draft identity (0.1 AgentContext projection incl. sequence/agent/session/target) differs from 0.8 §10.2 Request projection; echo_recomputed cannot match a conformant 0.8 host",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-103",
+          "title": "approval resolution carrying a transform does not lift the deny: the tool is not invoked (§5.2, §7.6, §9)",
+          "part": "approval_seam",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-175",
+          "title": "typed contract: an approve resolution carrying a transform (not an allow) fails §9 resolution validation: deny host_error:verdict_invalid, recorded as rejection",
+          "part": "approval_seam",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "composition/parallel_strictest",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 4,
+      "vectors": [
+        {
+          "id": "AH-CTK-084",
+          "title": "parallel/strictest: peers see the untransformed snapshot; the single winning transform applies",
+          "part": "composition/parallel_strictest",
+          "status": "skip",
+          "detail": "composition parallel/strictest/stop outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-085",
+          "title": "parallel/strictest: two transforms against one snapshot conflict → host_error:transform_conflict",
+          "part": "composition/parallel_strictest",
+          "status": "skip",
+          "detail": "composition parallel/strictest/stop outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-086",
+          "title": "conflict with on_transform_conflict=approval: the arbitrating resolution substitutes AND carries the emission's §7.3 unions",
+          "part": "composition/parallel_strictest",
+          "status": "skip",
+          "detail": "composition parallel/strictest/stop outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-174",
+          "title": "typed contract: a parallel/strictest transform conflict resolved by an approve (allow) proceeds with the original snapshot; neither conflicting transform is applied (§7.5, §7.6, §9)",
+          "part": "composition/parallel_strictest",
+          "status": "skip",
+          "detail": "composition parallel/strictest/stop outside declared surface",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "composition/parallel_unanimous",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 2,
+      "vectors": [
+        {
+          "id": "AH-CTK-087",
+          "title": "parallel/unanimous: any non-allow is a disagreement → host_error:composition_disagreement",
+          "part": "composition/parallel_unanimous",
+          "status": "skip",
+          "detail": "composition parallel/unanimous/stop outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-088",
+          "title": "parallel/unanimous with on_disagreement=approval: arbitration permits; unions survive the substitution",
+          "part": "composition/parallel_unanimous",
+          "status": "skip",
+          "detail": "composition parallel/unanimous/stop outside declared surface",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "composition/sequential_first_deny",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 2,
+      "vectors": [
+        {
+          "id": "AH-CTK-080",
+          "title": "on_approval=resume: a permit substitutes and the fold continues to later interceptors",
+          "part": "composition/sequential_first_deny",
+          "status": "skip",
+          "detail": "composition sequential/first_deny/resume outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-105",
+          "title": "on_approval=resume: every subsequently encountered liftable deny MUST be consulted in turn (§7.4)",
+          "part": "composition/sequential_first_deny",
+          "status": "skip",
+          "detail": "composition sequential/first_deny/resume outside declared surface",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "composition/sequential_run_all",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 5,
+      "vectors": [
+        {
+          "id": "AH-CTK-081",
+          "title": "run_all: every interceptor runs past a plain deny; severity-max aggregate carries the unions",
+          "part": "composition/sequential_run_all",
+          "status": "skip",
+          "detail": "composition sequential/run_all/stop outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-082",
+          "title": "run_all: one consult lifts the all-liftable deny set; the permit proceeds",
+          "part": "composition/sequential_run_all",
+          "status": "skip",
+          "detail": "composition sequential/run_all/stop outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-083",
+          "title": "run_all: a single plain deny makes the set unliftable — the seam is never consulted",
+          "part": "composition/sequential_run_all",
+          "status": "skip",
+          "detail": "composition sequential/run_all/stop outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-097",
+          "title": "run_all: per-interceptor §6.3 substitution — a failing interceptor denies its slot, others compose normally (reserved-reason detail is SDK-pinned)",
+          "part": "composition/sequential_run_all",
+          "status": "skip",
+          "detail": "composition sequential/run_all/stop outside declared surface",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-102",
+          "title": "run_all: an output transform missing its required content (an unknown member does not stand in for it) fails OutputHookResponse, denies its slot with host_error:verdict_invalid, and the second interceptor still runs (§4.5, §5, §7.4)",
+          "part": "composition/sequential_run_all",
+          "status": "skip",
+          "detail": "composition sequential/run_all/stop outside declared surface",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "declaration/bindings",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 3,
+      "vectors": [
+        {
+          "id": "AH-CTK-124",
+          "title": "§7.7.5: bindings run only at their points; interceptors_registered, verdicts[].index and decided_by count the list bound at the emitted point",
+          "part": "declaration/bindings",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-125",
+          "title": "§7.7.5: a surface point with no binding fails closed in enforce mode (host_error:no_interceptor) and the record still stamps the contract",
+          "part": "declaration/bindings",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-126",
+          "title": "§7.7.5: an empty bindings array is the written-down empty-deny host; every enforce-mode emission is host_error:no_interceptor",
+          "part": "declaration/bindings",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "declaration/load",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 14,
+      "vectors": [
+        {
+          "id": "AH-CTK-120",
+          "title": "§7.7: a minimal host declaration loads; every record stamps the contract version and the resolved defaults",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-121",
+          "title": "§7.7: a full declaration (parallel/unanimous, two bindings, resolver by reference, explicit surface) loads and its resolved composition is what the record stamps",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-122",
+          "title": "§7.7: a declaration selecting evaluate_only validates a transform without applying it and stamps the mode and contract",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-123",
+          "title": "§7.7.7: the value, JSON, file and builder paths resolve one declaration to one canonical form and one set of records",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-127",
+          "title": "§4.5, §7.7.6: the legacy declaration member is an unknown member of the draft format and is ignored; the document loads with the spec-only resolved form",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-130",
+          "title": "§4.5, §7.7.6: an unknown top-level member is ignored, never honoured: the document loads and the member leaves no trace in the resolved form",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-131",
+          "title": "§4.5, §7.7.6: an unknown nested member is ignored: the document loads with the known composition members only",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-132",
+          "title": "§4.5.3, §8: an unknown mode value takes the fail-safe value enforce",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-135",
+          "title": "§4.5, §7.7.4: an unknown surface member (legacy declaration_versions) is ignored and the document loads",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-140",
+          "title": "§7.7.3: records.max_buffered at the bound (2^53 - 1) loads and the resolved form canonicalises on every path",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-142",
+          "title": "§7.7.6: an integer at the bound (2^53 - 1) inside a binding config loads and the resolved form canonicalises on every path",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-155",
+          "title": "§6.3, 7.7.3: omitted on_error defaults to deny for every binding",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-158",
+          "title": "§6.3.1: on_error is valid in a draft declaration selected by spec",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-188",
+          "title": "§7.2: with sequential/first_deny declared and on_approval omitted, the knob defaults to stop",
+          "part": "declaration/load",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "declaration/refusal",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 12,
+      "vectors": [
+        {
+          "id": "AH-CTK-128",
+          "title": "§7.7.6: a declaration without spec is refused as spec_unsupported",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-129",
+          "title": "§7.7.6: a document written for another wire major is refused as spec_unsupported",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-133",
+          "title": "§7.7.3: a knob the declared profile does not consult is refused as inconsistent, not silently cleared",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-134",
+          "title": "§7.7.4: a surface that omits a §3.2 floor point is refused as inconsistent",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-136",
+          "title": "§7.7.6: a custom identity provider no host code registered is refused as reference_unresolved at load, not per emission",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-137",
+          "title": "§7.7.5: a binding kind with no registered resolver is refused as kind_unknown",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-138",
+          "title": "§7.7.5: a kind resolver that refuses its config fails the load as binding_rejected",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-139",
+          "title": "§7.7.5: two bindings with one id are refused as inconsistent",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-141",
+          "title": "§7.7.3: records.max_buffered above 2^53 - 1 is refused as invalid_field at /configuration/records/max_buffered",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-143",
+          "title": "§7.7.6: an integer above 2^53 - 1 inside a binding config is refused as invalid_field at /bindings/0/config/key",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-160",
+          "title": "§7.7.4: a surface naming incremental_output without model_calls, and so without both model points, is refused as inconsistent; incremental mediation happens at post_model_call",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-187",
+          "title": "§4.5: a present on_approval value this version does not define has no fail-safe fallback and is refused, not mapped to stop or resume",
+          "part": "declaration/refusal",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "enforcement/deny",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-179",
+          "title": "deny at output: the response is not returned to the caller; agent_shutdown is still emitted",
+          "part": "enforcement/deny",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "enforcement/evaluate_only",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-101",
+          "title": "evaluate_only with zero interceptors: no_interceptor deny recorded, every action proceeds (§7, §8)",
+          "part": "enforcement/evaluate_only",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "enforcement/isolation",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 1,
+      "vectors": [
+        {
+          "id": "AH-CTK-104",
+          "title": "an interceptor that mutates its received context cannot affect enforcement, identity, or sibling interceptors (§7, TM-05)",
+          "part": "enforcement/isolation",
+          "status": "skip",
+          "detail": "composition sequential/run_all/stop outside declared surface",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "enforcement/post_action_deny",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-100",
+          "title": "deny at post_tool_call: the tool result is discarded, not incorporated into agent state; the deny surfaces to the model in some form, transcript shape unprescribed (§6.1)",
+          "part": "enforcement/post_action_deny",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-178",
+          "title": "deny at post_tool_call: the tool runs exactly once and is not re-executed, and the record carries the deny and its reason",
+          "part": "enforcement/post_action_deny",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "fail_closed/verdict_gate",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-092",
+          "title": "§5.3: evidence beyond 10240 canonical bytes fails the §5 gate as verdict_invalid",
+          "part": "fail_closed/verdict_gate",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "failure_posture/continue",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 9,
+      "vectors": [
+        {
+          "id": "AH-CTK-145",
+          "title": "§6.3.1: on_error continue and a hanging interceptor: allow with host_warning:control_failed, substituted_for host_error:interceptor_timeout, the next binding still runs, the principal is told, tool invoked",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-146",
+          "title": "§6.3.1: on_error continue and an interceptor that raises: allow with host_warning:control_failed, substituted_for host_error:interceptor_failed, the principal is told, tool invoked",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-147",
+          "title": "§6.3.1: on_error continue and an interceptor that returns a §5-invalid value: allow with host_warning:control_failed, substituted_for host_error:verdict_invalid, the principal is told, tool invoked",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-150",
+          "title": "§6.3.1, §7: a managed interceptor reports cancelled under on_error continue: deny host_error:interceptor_failed, no substitution, tool not invoked",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-151",
+          "title": "§6.3.1, §9: the approval resolver raises on a liftable deny from a binding with on_error continue: still deny (resolved_by rejection), tool not invoked",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-152",
+          "title": "§7.7.3, §7.7.5: configuration.failure.on_error continue is inherited by a binding that states no on_error: the raise is substituted and recorded",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-154",
+          "title": "§7.7.5: a binding's on_error continue overrides an explicit document default of deny: the raise is substituted and recorded",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-159",
+          "title": "§6.3.1, §7.3: run_all with one binding that continues and one that denies: the deny wins, the control_failed warning is still in the union, substituted_for is on the continuing slot, the principal is told",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-189",
+          "title": "§4.5, §6.3.1, §9: an approve resolution whose verdict carries an undefined decision fails §9 resolution validation on a binding with on_error continue: deny host_error:verdict_invalid stands (no substitution), recorded as rejection, tool not invoked",
+          "part": "failure_posture/continue",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "failure_posture/deny",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 5,
+      "vectors": [
+        {
+          "id": "AH-CTK-144",
+          "title": "§6.3.1: on_error deny (explicit) and a hanging interceptor: deny host_error:interceptor_timeout in the failing slot, tool not invoked",
+          "part": "failure_posture/deny",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-148",
+          "title": "§6.3.1: on_error deny (explicit) and an interceptor that raises: deny host_error:interceptor_failed, unchanged from §6.3",
+          "part": "failure_posture/deny",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-149",
+          "title": "§6.3.1: on_error deny (explicit) and an interceptor that returns a §5-invalid value: deny host_error:verdict_invalid, unchanged from §6.3",
+          "part": "failure_posture/deny",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-153",
+          "title": "§7.7.5: a binding's on_error deny overrides a document default of continue: the raise denies, tool not invoked",
+          "part": "failure_posture/deny",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-157",
+          "title": "§4.5.3, §6.3.1: an unknown on_error value takes the fail-safe value deny: a §5-invalid verdict denies with host_error:verdict_invalid and the tool is not invoked",
+          "part": "failure_posture/deny",
+          "status": "skip",
+          "detail": "capability host_declaration not declared",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "identity_provider",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 3,
+      "vectors": [
+        {
+          "id": "AH-CTK-089",
+          "title": "identity_provider=null: unbound records (null identities) and a null echo through the seam",
+          "part": "identity_provider",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-090",
+          "title": "jcs-sha256 provider rejects an integral beyond 2^53 fail-closed at the first emission whose preimage carries it",
+          "part": "identity_provider",
+          "status": "skip",
+          "detail": "capability int64_json not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-091",
+          "title": "raw-text funnel rejects an integer literal beyond u64 that serde-class parsers silently coerce to a double",
+          "part": "identity_provider",
+          "status": "skip",
+          "detail": "capability bigint_json not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-095",
+          "title": "a transform that pushes the context outside the I-JSON domain fails closed at finalize (deny context_invalid, null enforced identity)",
+          "part": "identity_provider",
+          "status": "skip",
+          "detail": "capability int64_json not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-096",
+          "title": "a failing identity provider denies context_invalid at the first emission (agent_startup) — §10.1 provider-failure rule, session never starts",
+          "part": "identity_provider",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "record/decided_by",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-094",
+          "title": "§10.3: a §6.3 failure deny carries the failing interceptor's index in decided_by (first_deny)",
+          "part": "record/decided_by",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "record/projection",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-093",
+          "title": "§10.3: a transform-winning record keeps decision transform and drops the transform payload",
+          "part": "record/projection",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "streaming/incremental",
+      "passed": 0,
+      "failed": 0,
+      "skipped": 4,
+      "vectors": [
+        {
+          "id": "AH-CTK-110",
+          "title": "incremental mediation: a fully permitted stream is released segment by segment, each release under a covering verdict (§12.1 exception item 1; the covering-verdict bite on a denied stream is AH-CTK-111)",
+          "part": "streaming/incremental",
+          "status": "skip",
+          "detail": "capability incremental_output not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-111",
+          "title": "incremental mediation: a terminating deny withholds the unreleased remainder — the denied segment and every chunk behind it, harmless or not — while the prefix released under covering verdicts stays released (§12.1 exception items 1–2; with the watermark-gated bound a permitted segment is released on its verdict, so the withheld-but-permitted clause of item 2 is structurally empty here and is exercised on the durable side by AH-CTK-113)",
+          "part": "streaming/incremental",
+          "status": "skip",
+          "detail": "capability incremental_output not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-112",
+          "title": "incremental mediation: residue no emission evaluated fails closed at end of stream — the truncated tail is self-denied host_error:streaming_unsupported, withheld, and never settles clean (§12.1 exception item 3, the same failure mode as the non-assembling host)",
+          "part": "streaming/incremental",
+          "status": "skip",
+          "detail": "capability incremental_output not declared",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-113",
+          "title": "incremental mediation: durable incorporation is gated by the same discipline as release — content withheld at the terminating deny, the withheld-but-permitted included, and content no emission evaluated never becomes durable; the released prefix MAY be persisted and is not pinned (§12.1 exception item 4, §6.1 restated at segment granularity)",
+          "part": "streaming/incremental",
+          "status": "skip",
+          "detail": "capability incremental_output not declared",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "typed_contract/allow",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-161",
+          "title": "typed contract: an allow response envelope at every interception point lets the run complete, and every recorded request validates against its <Hook>Request schema",
+          "part": "typed_contract/allow",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "typed_contract/deny",
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-162",
+          "title": "typed contract: a deny response at pre_model_call prevents the model request; post_model_call is not emitted (§6, §6.2)",
+          "part": "typed_contract/deny",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-163",
+          "title": "typed contract: a deny response at post_model_call discards the model response; its tool call is never dispatched (§6.1)",
+          "part": "typed_contract/deny",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-164",
+          "title": "typed contract: a deny response at agent_shutdown is recorded but imposes no further obligation; the already returned output stands (§6.1a)",
+          "part": "typed_contract/deny",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "typed_contract/extensions",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-173",
+          "title": "typed contract: response extensions are accepted as metadata only; they do not change enforcement and are not copied into the record (§5.5, §10.3)",
+          "part": "typed_contract/extensions",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "typed_contract/invalid_response",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-170",
+          "title": "typed contract: a transform at agent_shutdown fails AgentShutdownHookResponse and is recorded as deny host_error:verdict_invalid (§5, §6.3)",
+          "part": "typed_contract/invalid_response",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-171",
+          "title": "typed contract: a pre_tool_call transform naming another hook's member ({output}) fails PreToolHookResponse: deny host_error:verdict_invalid, tool not invoked (§5.1.2.4, §6.3)",
+          "part": "typed_contract/invalid_response",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "typed_contract/transform",
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-165",
+          "title": "typed contract: a whole-member {input} transform replaces the ingress request; the model sees only the replacement (§5.1.2.4)",
+          "part": "typed_contract/transform",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-166",
+          "title": "typed contract: a whole-member {messages} transform at pre_model_call is applied; the enforced identity differs from the input identity (§5.1.2.4, §10.1)",
+          "part": "typed_contract/transform",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-167",
+          "title": "typed contract: a whole-member {response} transform at post_model_call replaces the model response; the replacement becomes the output (§5.1.2.4)",
+          "part": "typed_contract/transform",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-168",
+          "title": "typed contract: a whole-member {value} transform at post_tool_call replaces the tool result the model sees next (§5.1.2.4)",
+          "part": "typed_contract/transform",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-169",
+          "title": "typed contract: a whole-member {output} transform replaces the final response returned to the caller (§5.1.2.4)",
+          "part": "typed_contract/transform",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-186",
+          "title": "a pre_tool_call args transform that carries extra args and edits one known arg is accepted; the tool receives exactly the replacement, and unknown tool_call members outside the target are unchanged (§4.5, §5.1.2.4)",
+          "part": "typed_contract/transform",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "typed_contract/unknown_decision",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-185",
+          "title": "§4.5.3, §5.1: a verdict whose decision is not one this host implements is treated as deny host_error:verdict_invalid; the tool is not invoked",
+          "part": "typed_contract/unknown_decision",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "typed_contract/unknown_member",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-172",
+          "title": "typed contract: an unknown top-level member in a response envelope is ignored (§4.5): the allow stands and the turn completes",
+          "part": "typed_contract/unknown_member",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "typed_contract/verdict_invalid",
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-180",
+          "title": "§5.1: an interceptor verdict whose reason starts with host_error: is treated as deny host_error:verdict_invalid",
+          "part": "typed_contract/verdict_invalid",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-181",
+          "title": "§5.1/§11.1: an interceptor warning whose reason starts with host_warning: is treated as deny host_error:verdict_invalid",
+          "part": "typed_contract/verdict_invalid",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-182",
+          "title": "§5.1: result_labels that is not an array of strings is treated as deny host_error:verdict_invalid",
+          "part": "typed_contract/verdict_invalid",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-183",
+          "title": "§5.1: evidence that is not an object is treated as deny host_error:verdict_invalid",
+          "part": "typed_contract/verdict_invalid",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        },
+        {
+          "id": "AH-CTK-184",
+          "title": "§5.5: a response extensions namespace key outside ^[a-z][a-z0-9_]*$ fails the response schema and is treated as deny host_error:verdict_invalid",
+          "part": "typed_contract/verdict_invalid",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    },
+    {
+      "part": "verdict/warnings",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "vectors": [
+        {
+          "id": "AH-CTK-050",
+          "title": "allow with warnings proceeds unchanged; the warning lands on the record",
+          "part": "verdict/warnings",
+          "status": "pass",
+          "detail": "",
+          "failures": []
+        }
+      ]
+    }
+  ],
+  "passed": 52,
+  "failed": 0,
+  "skipped": 65
+}

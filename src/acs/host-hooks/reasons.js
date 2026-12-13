@@ -116,6 +116,111 @@ function isUnknownReason(reason) {
   return !HOST_ERROR_SET.has(reason) && !HOST_WARNING_SET.has(reason);
 }
 
+/**
+ * §11 — build a HOST-SYNTHESIZED deny.
+ *
+ * The host may synthesize a deny only with one of the 13 §11 reasons.
+ * Anything else is a programming error in the host, not a runtime
+ * condition, so it throws rather than inventing a reason: an invented
+ * `host_error:` value would be indistinguishable from a real one to every
+ * downstream reader.
+ *
+ * @param {string} reason - one of HOST_ERROR_REASONS
+ * @param {string} [message] - human-readable, no sensitive values (§19)
+ * @returns {{decision:'deny', reason:string, message:string}}
+ * @throws {Error} when the reason is not registered
+ */
+function hostDeny(reason, message) {
+  if (!HOST_ERROR_SET.has(reason)) {
+    throw new Error(
+      `hostDeny: ${JSON.stringify(reason)} is not a registered §11 host reason. ` +
+      'The host may synthesize a deny only with one of the 13 host_error:* values.',
+    );
+  }
+  return {
+    decision: 'deny',
+    reason,
+    message: message || `host denied: ${reason}`,
+  };
+}
+
+/**
+ * §6.3.1 — the substituted ALLOW for `on_error: continue`.
+ *
+ * The slot's verdict is an allow carrying exactly one warning,
+ * `host_warning:control_failed`, whose message names the binding and the
+ * host_error reason that would have denied. The substituted allow carries
+ * NO reason of its own — §10.3 wants the entry's `reason` absent and the
+ * cause in `substituted_for`, so a reader that treats a host_error:* reason
+ * as a deny is not misled.
+ *
+ * NOTE: our declared posture is `on_error: deny`, so this is not used on
+ * the default path. It exists so a binding that declares `continue` gets
+ * the spec shape rather than an improvised one.
+ *
+ * @param {string} bindingName
+ * @param {string} hostErrorReason - the §11 reason the deny would have carried
+ * @returns {Object} an allow verdict with the control_failed warning
+ */
+function hostWarnAllow(bindingName, hostErrorReason) {
+  if (!HOST_ERROR_SET.has(hostErrorReason)) {
+    throw new Error(
+      `hostWarnAllow: ${JSON.stringify(hostErrorReason)} is not a registered §11 host reason.`,
+    );
+  }
+  return {
+    decision: 'allow',
+    warnings: [{
+      reason: 'host_warning:control_failed',
+      message: `control "${bindingName}" failed (${hostErrorReason}); continued past it (§6.3.1)`,
+    }],
+  };
+}
+
+/**
+ * The interceptor→host reason boundary.
+ *
+ * The ACS engine is an INTERCEPTOR under Agent Hooks 0.8, and its
+ * `runtime_error:*` reasons are its own vocabulary. Renaming them to
+ * `host_error:*` at the source would make the interceptor emit reserved
+ * reasons, which §11 forbids and wire.js rejects. Instead the HOST
+ * translates at the boundary, and only for failures:
+ *
+ *   runtime_error:policy_invocation_failed  -> host_error:interceptor_failed
+ *   runtime_error:policy_output_invalid     -> host_error:verdict_invalid
+ *   runtime_error:transform_invalid         -> host_error:verdict_invalid
+ *        (the engine's transform failures are verdict-shape failures;
+ *         host_error:transform_invalid is reserved for a validated
+ *         whole-member replacement that cannot be applied, §5.1.2.4)
+ *   any other runtime_error:*               -> host_error:interceptor_failed
+ *
+ * A POLICY reason (no reserved prefix) is the interceptor's own decision
+ * and is preserved verbatim — it is not a failure and the host must not
+ * rewrite it.
+ *
+ * A reason that arrives already carrying `host_error:` from the engine
+ * side is NEVER adopted: it becomes `host_error:verdict_invalid`. That is
+ * the confusion §11 exists to prevent, and trusting it would let a buggy
+ * interceptor impersonate the host.
+ *
+ * @param {*} reason - the engine-supplied reason
+ * @returns {string} the reason the host surfaces
+ */
+function translateEngineReason(reason) {
+  if (typeof reason !== 'string' || reason.length === 0) return 'host_error:interceptor_failed';
+  if (reason.startsWith(HOST_ERROR_PREFIX)) return 'host_error:verdict_invalid';
+  if (reason.startsWith(HOST_WARNING_PREFIX)) return 'host_error:verdict_invalid';
+  if (reason.startsWith('runtime_error:')) {
+    if (reason === 'runtime_error:policy_output_invalid'
+        || reason === 'runtime_error:transform_invalid'
+        || reason === 'runtime_error:transform_target_forbidden') {
+      return 'host_error:verdict_invalid';
+    }
+    return 'host_error:interceptor_failed';
+  }
+  return reason;
+}
+
 module.exports = {
   SPEC_VERSION_0_8,
   HOST_ERROR_REASONS,
@@ -129,4 +234,7 @@ module.exports = {
   mayInterceptorEmit,
   mayInterceptorEmitWarning,
   isUnknownReason,
+  hostDeny,
+  hostWarnAllow,
+  translateEngineReason,
 };

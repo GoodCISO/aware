@@ -119,7 +119,7 @@ async function runOne(binding, request, point) {
  * @param {Array<{verdict:Object, index:number, name?:string, substitutedFor?:string}>} slots
  * @returns {{verdict:Object, decidedBy:(number|null)}}
  */
-function aggregate(slots) {
+function aggregate(slots, approvalConsultedIndex) {
   let winner = null;
   let winnerSev = -1;
   let winnerIndex = null;
@@ -169,9 +169,23 @@ function aggregate(slots) {
     if (winner.decision !== 'deny' && labels.length > 0) verdict.result_labels = labels;
     else delete verdict.result_labels;
   }
+  // §10.3 — decided_by: the winning interceptor's index. null is RESERVED
+  // for pure-allow combinations, §5.1.2.4 transform-application failures,
+  // and profile-synthesized verdicts. An approval resolution (§7.6) that
+  // substitutes for a consulted liftable deny KEEPS that interceptor's
+  // index even though the combined verdict is an allow — hence the
+  // approvalConsulted input: when the seam was consulted, the consulted
+  // slot decides, allow or not. A §6.3.1 substituted allow follows the
+  // pure-allow rule (never the failing index).
+  let decidedBy;
+  if (approvalConsultedIndex !== undefined && approvalConsultedIndex !== null) {
+    decidedBy = approvalConsultedIndex;
+  } else {
+    decidedBy = everyAllow ? null : winnerIndex;
+  }
   return {
     verdict,
-    decidedBy: everyAllow ? null : winnerIndex,
+    decidedBy,
   };
 }
 
@@ -200,6 +214,7 @@ async function composeSequentialFirstDeny(input) {
   const slots = [];
   let foldTruncated = false;
   let resolvedBy; // 'approval' | 'rejection' | undefined
+  let approvalConsultedIndex; // index of the liftable deny the seam was consulted for (§10.3)
 
   const nameOf = (b, i) => b.name || `interceptor-${i}`;
 
@@ -245,6 +260,7 @@ async function composeSequentialFirstDeny(input) {
       const liftable = Boolean(verdict.approval);
       if (liftable && approve && mode === 'enforce') {
         // on_approval: stop — consult the seam here (§7.6).
+        approvalConsultedIndex = i;
         const resolution = await approve(working, verdict, i);
         if (resolution && resolution.permits) {
           resolvedBy = 'approval';
@@ -259,14 +275,16 @@ async function composeSequentialFirstDeny(input) {
         }
         resolvedBy = 'rejection';
         // §7.6: a rejected/unresolved/failed consultation leaves a deny
-        // standing. When the seam produced a HOST deny (echo mismatch,
-        // unresolved, resolver failure, invalid verdict), that host deny
-        // is the combined verdict — it replaces the liftable deny in the
-        // slot. When the resolver simply rejected with its own deny, the
-        // resolution's deny stands too.
+        // standing — and the RESOLUTION's deny is that deny. When the seam
+        // produced a host deny (echo mismatch, unresolved, resolver failure,
+        // invalid verdict) it stands; when the resolver rejected with its
+        // OWN deny (e.g. reason `ctk:rejected`), that deny stands too and
+        // replaces the liftable deny in the slot. Restricting substitution
+        // to host_error:* reasons kept the liftable deny's reason, which
+        // misreports WHICH deny decided (AH-CTK-031: recorded
+        // `ctk:requires_approval`, want `ctk:rejected`).
         if (resolution && resolution.verdict
-            && typeof resolution.verdict.reason === 'string'
-            && resolution.verdict.reason.startsWith('host_error:')) {
+            && typeof resolution.verdict === 'object') {
           slots[slots.length - 1] = {
             verdict: resolution.verdict, index: i, name: nameOf(bindings[i], i),
             substitutedFor: null,
@@ -279,7 +297,7 @@ async function composeSequentialFirstDeny(input) {
     }
   }
 
-  const agg = aggregate(slots);
+  const agg = aggregate(slots, approvalConsultedIndex);
   return {
     verdict: agg.verdict,
     decidedBy: agg.decidedBy,

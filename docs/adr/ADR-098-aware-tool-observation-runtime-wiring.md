@@ -1,4 +1,4 @@
-# ADR-086 — The tool observation proxy is constructed at startup by the coordinator, and observes announced tool calls
+# ADR-098 — The tool observation proxy is constructed at startup by the coordinator, and observes announced tool calls
 
 **Status:** Proposed (2026-12-08)
 **Author:** Forge (coder)

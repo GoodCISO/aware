@@ -31,6 +31,13 @@ const { getSchema, getReservedReasons } = require('./schemas');
 const manifest = require('./manifest');
 const { PolicyBridge, resolveManifestPath } = require('./policy-bridge');
 const yaml = require('./yaml');
+// Agent Hooks 0.8 host layer (src/acs/host-hooks/). Distinct export name:
+// ./host-adapter's AcsHostSession is the ACS-shaped session and keeps its
+// existing export above; this is the §3/§6 host that composes interceptors.
+const {
+  AcsHostSession: AcsHooksHostSession,
+  HookResult: AcsHookResult,
+} = require('./host-hooks/host-session');
 
 /**
  * Wire the ACS adapter into AWARE's evidence trail.
@@ -96,6 +103,10 @@ module.exports = {
   AcsHostSession,
   AcsHostResult,
   buildPolicyInput,
+
+  // Agent Hooks 0.8 host (src/acs/host-hooks/)
+  AcsHooksHostSession,
+  AcsHookResult,
 
   // Approvals
   ApprovalSeam,

@@ -258,3 +258,72 @@ test('wire: an invalid envelope denies as context_invalid without dispatching', 
 test('buildRequest is exported for callers that shape points directly', () => {
   assert.equal(typeof buildRequest, 'function');
 });
+
+test('§10.1: an unbound identity provider (null) dispatches with null identities', async () => {
+  const s = new AcsHostSession({ bindings: [allowB('aware-engine')], identityProvider: null });
+  const r = await s.preToolCall(toolCall(), { timestamp: TS });
+  assert.equal(r.verdict.decision, 'allow');
+  assert.equal(r.record.input_identity, null);
+  assert.equal(r.record.enforced_identity, null);
+  assert.equal(r.record.identity_provider, null);
+});
+
+test('§10.1: a throwing identity provider (ctk-fault) fails every emission closed pre-dispatch', async () => {
+  let ran = false;
+  const s = new AcsHostSession({
+    bindings: [{ name: 'aware-engine', invoke: async () => { ran = true; return { verdict: { decision: 'allow' } }; } }],
+    identityProvider: 'ctk-fault',
+  });
+  const r = await s.preToolCall(toolCall(), { timestamp: TS });
+  assert.equal(ran, false, 'no interceptor may run when the provider fails');
+  assert.equal(r.verdict.decision, 'deny');
+  assert.equal(r.verdict.reason, 'host_error:context_invalid');
+  assert.equal(r.record.input_identity, null);
+});
+
+test('§9: the approval redactor binds the echo to the REDACTED context; records stay unredacted', async () => {
+  const seen = [];
+  const s = new AcsHostSession({
+    bindings: [{
+      name: 'aware-engine',
+      invoke: async () => ({
+        verdict: { decision: 'deny', reason: 'ctk:requires_approval', approval: {} },
+      }),
+    }],
+    approvalRedactor: (req) => {
+      const out = JSON.parse(JSON.stringify(req));
+      out.tool_call.args.to = '[redacted]';
+      return out;
+    },
+    approvalResolver: async (req) => {
+      seen.push({ identity: req.context_identity, to: req.context.tool_call.args.to });
+      // Echo back exactly what was presented (what a conformant resolver does).
+      return { context_identity: req.context_identity, outcome: 'approve', verdict: { decision: 'allow' } };
+    },
+  });
+  const r = await s.preToolCall(toolCall(), { timestamp: TS });
+  assert.equal(r.verdict.decision, 'allow', 'approval over the redacted identity lifts the deny');
+  assert.equal(r.record.resolved_by, 'approval');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].to, '[redacted]', 'resolver sees only the redacted context');
+  // The record identities are computed over the UNREDACTED context (§10.3):
+  // they must differ from the redacted identity the resolver echoed.
+  assert.notEqual(r.record.input_identity, seen[0].identity);
+  assert.ok(r.record.input_identity.startsWith('sha256:'));
+});
+
+test('§9: a throwing approval redactor fails the consultation closed', async () => {
+  const s = new AcsHostSession({
+    bindings: [{
+      name: 'aware-engine',
+      invoke: async () => ({
+        verdict: { decision: 'deny', reason: 'ctk:requires_approval', approval: {} },
+      }),
+    }],
+    approvalRedactor: () => { throw new Error('redactor boom'); },
+    approvalResolver: async () => ({ outcome: 'approve', verdict: { decision: 'allow' } }),
+  });
+  const r = await s.preToolCall(toolCall(), { timestamp: TS });
+  assert.equal(r.verdict.decision, 'deny');
+  assert.equal(r.verdict.reason, 'host_error:approval_resolver_failed');
+});

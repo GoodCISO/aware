@@ -34,7 +34,7 @@ const SUPPORTED_KEYWORDS = new Set([
   'required', 'properties', 'additionalProperties', 'patternProperties',
   'propertyNames', 'dependentRequired', 'minProperties', 'maxProperties',
   'items', 'prefixItems', 'minItems', 'maxItems', 'uniqueItems', 'contains',
-  'minLength', 'maxLength', 'pattern',
+  'minLength', 'maxLength', 'pattern', 'format',
   'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
   'allOf', 'anyOf', 'oneOf', 'not',
   'if', 'then', 'else',
@@ -329,6 +329,58 @@ function validateString(value, schema, at, errors) {
   if (typeof schema.pattern === 'string' && !new RegExp(schema.pattern, 'u').test(value)) {
     errors.push({ path: at, message: `must match pattern ${schema.pattern}` });
   }
+  // `format` is an ANNOTATION in base JSON Schema, but the 0.8 schemas use
+  // `date-time` on the wire Timestamp (AH §4.1), and a malformed timestamp
+  // is an invalid envelope that must fail closed. We therefore ASSERT
+  // `date-time` (real RFC 3339) rather than ignoring it, and refuse any
+  // other format value outright — an unimplemented format must never
+  // silently pass. (Added 2026-12-12 for AH 0.8; the ACS schemas use no
+  // format at all, so this does not change ACS behaviour.)
+  if (typeof schema.format === 'string') {
+    if (schema.format === 'date-time') {
+      if (!isRfc3339DateTime(value)) {
+        errors.push({ path: at, message: 'must be a valid RFC 3339 date-time' });
+      }
+    } else {
+      throw new SchemaError(
+        `Unsupported string format "${schema.format}" at ${at}. Refusing to validate a schema this validator does not fully implement.`,
+        'schema_unsupported_keyword',
+        at,
+      );
+    }
+  }
+}
+
+/**
+ * RFC 3339 date-time, checked strictly (not via Date.parse leniency).
+ *
+ * Accepts: 2026-12-12T00:00:00Z, with fractional seconds and ±HH:MM
+ * offsets. Rejects: a bare date, a space separator, an offset without a
+ * colon, month 00/13, day 00, hour 24+, minute/second 60+ (leap seconds are
+ * not accepted — AH timestamps are host-generated instants).
+ *
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isRfc3339DateTime(value) {
+  if (typeof value !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!m) return false;
+  const [, y, mo, d, h, mi, s] = m;
+  const month = Number(mo);
+  const day = Number(d);
+  const hour = Number(h);
+  const minute = Number(mi);
+  const second = Number(s);
+  const year = Number(y);
+  if (month < 1 || month > 12) return false;
+  if (day < 1 || day > 31) return false;
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  // Day-in-month, including leap years.
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (day > dim) return false;
+  return true;
 }
 
 /**
@@ -661,4 +713,5 @@ module.exports = {
   assertValid,
   deepEqual,
   resolveRef,
+  isRfc3339DateTime,
 };

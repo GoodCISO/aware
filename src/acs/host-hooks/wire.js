@@ -31,8 +31,12 @@
 
 const { validate } = require('../validator');
 const { readEnum } = require('./schema-enums');
+const { canonicalize } = require('./identity');
 const { mayInterceptorEmit, mayInterceptorEmitWarning } = require('./reasons');
 const { SPEC_VERSION_0_8 } = require('./reasons');
+
+/** §5.3 — the evidence size cap, in bytes of canonical JSON. */
+const MAX_EVIDENCE_BYTES = 10240;
 
 /** The per-point request schema files, vendored under agent-hooks-0.8/. */
 const REQUEST_SCHEMAS = Object.freeze({
@@ -213,6 +217,18 @@ function validateResponse(point, response) {
   if (verdict.evidence !== undefined
       && (verdict.evidence === null || typeof verdict.evidence !== 'object' || Array.isArray(verdict.evidence))) {
     return invalid('evidence is not an object');
+  }
+  // §5.3 — the evidence size cap. Measured as the UTF-8 byte length of the
+  // RFC 8785 canonical JSON serialization of the EVIDENCE MEMBER alone. A
+  // verdict whose evidence exceeds 10240 bytes fails §5 validation and the
+  // host MUST treat the WHOLE verdict as
+  // {decision:"deny", reason:"host_error:verdict_invalid"} — so this check
+  // applies to a deny exactly as it does to an allow.
+  if (verdict.evidence !== undefined) {
+    const evidenceBytes = Buffer.byteLength(canonicalize(verdict.evidence), 'utf8');
+    if (evidenceBytes > MAX_EVIDENCE_BYTES) {
+      return invalid(`evidence exceeds the ${MAX_EVIDENCE_BYTES}-byte §5.3 cap (${evidenceBytes} bytes)`);
+    }
   }
   if (verdict.result_labels !== undefined && !isStringArray(verdict.result_labels)) {
     return invalid('result_labels is not an array of strings');

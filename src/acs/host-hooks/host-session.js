@@ -63,15 +63,24 @@ class AcsHostSession {
    * @param {string} [config.mode] - enforce | evaluate_only (default enforce)
    * @param {Function} [config.approvalResolver] - (§9) (request, denyVerdict) ->
    *   {outcome, verdict?} | null. Absent = no resolver (liftable denies stand).
+   * @param {Function} [config.approvalRedactor] - (§9) (request) -> redacted
+   *   request presented to the resolver; the presented identity is computed
+   *   over the redacted form. A throwing redactor fails closed.
    * @param {Function} [config.onRecord] - called with each §10.3 record
    * @param {number} [config.timeoutMs] - default per-binding timeout (5000)
+   * @param {string|null} [config.identityProvider] - 'jcs-sha256' (default),
+   *   null (unbound), or 'ctk-fault' (throwing provider, §10.1 CTK fault).
    */
   constructor(config = {}) {
     this.bindings = config.bindings || [];
     const modeChecked = failSafeValue('mode', config.mode || 'enforce');
     this.mode = modeChecked.value;
+    this.identityProviderMode = config.identityProvider === undefined
+      ? 'jcs-sha256' : config.identityProvider;
     this.approvalResolver = typeof config.approvalResolver === 'function'
       ? config.approvalResolver : null;
+    this.approvalRedactor = typeof config.approvalRedactor === 'function'
+      ? config.approvalRedactor : null;
     this.onRecord = typeof config.onRecord === 'function' ? config.onRecord : null;
     this.timeoutMs = config.timeoutMs === undefined ? 5000 : config.timeoutMs;
     this.sequence = 0;
@@ -109,13 +118,44 @@ class AcsHostSession {
     if (!this.approvalResolver) {
       return { permits: false, verdict: denyVerdict, resolvedBy: 'rejection' };
     }
+    // §9/§14: the host's approval redactor minimizes the context egressing
+    // through the seam. The identity presented to the resolver (and echoed
+    // back) is computed over the REDACTED context — binding the approval to
+    // what the approver saw — while the record's identities stay unredacted.
+    // A throwing redactor fails the consultation closed (§9).
+    let presented = request;
+    let presentedIdentity = identity;
+    if (typeof this.approvalRedactor === 'function') {
+      try {
+        presented = this.approvalRedactor(request);
+      } catch (err) {
+        return {
+          permits: false,
+          verdict: hostDeny('host_error:approval_resolver_failed', 'approval redactor raised'),
+          resolvedBy: 'rejection',
+        };
+      }
+      if (this.identityProviderMode !== null) {
+        try {
+          presentedIdentity = contextIdentity(presented);
+        } catch (err) {
+          return {
+            permits: false,
+            verdict: hostDeny('host_error:context_invalid', err.message),
+            resolvedBy: 'rejection',
+          };
+        }
+      } else {
+        presentedIdentity = null;
+      }
+    }
     let resolution;
     try {
       resolution = await this.approvalResolver({
-        context_identity: identity,
+        context_identity: presentedIdentity,
         interception_point: request.interception_point,
         verdict: denyVerdict,
-        context: request,
+        context: presented,
       });
     } catch (err) {
       return {
@@ -128,7 +168,7 @@ class AcsHostSession {
     // (1) Echo rule — byte for byte, null echoes as null.
     const echoed = resolution && Object.prototype.hasOwnProperty.call(resolution, 'context_identity')
       ? resolution.context_identity : undefined;
-    if (echoed !== identity) {
+    if (echoed !== presentedIdentity) {
       return {
         permits: false,
         verdict: hostDeny(
@@ -201,8 +241,13 @@ class AcsHostSession {
   async emit(point, fields, opts = {}) {
     this.sequence += 1;
 
-    // §6.1a: a denied startup means no further points may be emitted.
-    if (this.startupDenied && point !== 'agent_shutdown') {
+    // §6.1a: a denied startup means no further points may be emitted — in
+    // ENFORCE mode. In evaluate_only nothing is enforced (§8), so a startup
+    // deny is recorded but does not latch: the session proceeds and each
+    // later point gets its own verdict (AH-CTK-101: evaluate_only with zero
+    // interceptors records host_error:no_interceptor at EVERY point, with
+    // every action proceeding).
+    if (this.startupDenied && point !== 'agent_shutdown' && this.mode === 'enforce') {
       const v = hostDeny('host_error:context_invalid', 'agent_startup was denied; session must not process input (§6.1a)');
       const record = this._record(point, v, null, null, null, [], undefined, undefined);
       return this._finish(point, v, null, record, null, false);
@@ -222,14 +267,32 @@ class AcsHostSession {
 
     // §10.2: compute the identity over the projection BEFORE dispatch. A
     // provider rejection is a context_invalid deny (§10.2).
+    //
+    // Provider modes (config.identityProvider):
+    //   'jcs-sha256' (default) — compute as below.
+    //   null — unbound provider: identities are null, dispatch proceeds, and
+    //          the record names no provider (§10.1; AH-CTK-089).
+    //   'ctk-fault' — a THROWING provider: every emission is
+    //          context_invalid pre-dispatch (AH-CTK-096). Modelled here as a
+    //          config value rather than a wrapper so the failure is total
+    //          and cannot be bypassed by a binding.
     let inputIdentity = null;
-    try {
-      inputIdentity = contextIdentity(request);
-    } catch (err) {
-      const v = hostDeny('host_error:context_invalid', err.message);
+    const providerMode = this.identityProviderMode;
+    if (providerMode === 'ctk-fault') {
+      const v = hostDeny('host_error:context_invalid', 'identity provider failed (ctk-fault)');
       const record = this._record(point, v, null, null, null, [], undefined, undefined);
       if (point === 'agent_startup') this.startupDenied = true;
       return this._finish(point, v, request, record, null, false);
+    }
+    if (providerMode !== null) {
+      try {
+        inputIdentity = contextIdentity(request);
+      } catch (err) {
+        const v = hostDeny('host_error:context_invalid', err.message);
+        const record = this._record(point, v, null, null, null, [], undefined, undefined);
+        if (point === 'agent_startup') this.startupDenied = true;
+        return this._finish(point, v, request, record, null, false);
+      }
     }
 
     const atPoint = this._bindingsFor(point);
@@ -265,7 +328,7 @@ class AcsHostSession {
     // enforced_identity: after the fold; equal to input when nothing was
     // transformed, and always equal in evaluate_only (§10.3).
     let enforcedIdentity = inputIdentity;
-    if (composed.working !== request && this.mode === 'enforce') {
+    if (composed.working !== request && this.mode === 'enforce' && this.identityProviderMode !== null) {
       try {
         enforcedIdentity = contextIdentity(composed.working);
       } catch (err) {
@@ -296,11 +359,17 @@ class AcsHostSession {
   }
 
   _applyTransform(request, point, transform) {
-    // ACS-shaped transforms ({path,value}) are translated; 0.8 whole-member
+    // ACS-shaped transforms ({path, value}) are translated; 0.8 whole-member
     // payloads are applied directly. Both go through validate-before-commit.
+    //
+    // ⇒⇒⇒ DISPATCH IS ON `path`, NOT `value`. The 0.8 post_tool_call payload
+    //     member IS named `value` (§5.1.2.4), so testing for a `value` member
+    //     misroutes a legitimate whole-member replacement into the retired
+    //     ACS path grammar (AH-CTK-168: {value:"rewritten-result"} denied as
+    //     "missing a path or value member"). The ACS grammar's unique marker
+    //     is `path`.
     if (transform && typeof transform === 'object'
-        && (Object.prototype.hasOwnProperty.call(transform, 'path')
-            || Object.prototype.hasOwnProperty.call(transform, 'value'))) {
+        && Object.prototype.hasOwnProperty.call(transform, 'path')) {
       return translateAndApplyAcsTransform(request, point, transform);
     }
     return applyWholeMemberTransform(request, point, transform);
@@ -313,7 +382,7 @@ class AcsHostSession {
       verdict,
       inputIdentity,
       enforcedIdentity,
-      identityProvider: IDENTITY_PROVIDER,
+      identityProvider: this.identityProviderMode === 'jcs-sha256' ? IDENTITY_PROVIDER : this.identityProviderMode,
       timestamp: this._lastTimestamp,
       trace,
       decidedBy: decidedBy === undefined ? null : decidedBy,

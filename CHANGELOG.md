@@ -2,6 +2,32 @@
 
 All notable changes to AWARE Evolution are documented here.
 
+## [2.12.6] — 2026-12-13
+
+**ACS host migrated to Agent Hooks 0.8** (`feat/agent-hooks-0.8`, six commits,
+merged onto `main`). The 0.8 wire contract (§4–§5), the 13 `host_error:*`
+reason codes plus `host_warning:control_failed` (§11), whole-member transforms
+with validate-before-commit (§5.1.2.4), jcs-sha256 identity and §10.3 records
+into the hash chain (§10), and the declared composition surface — sequential,
+first_deny, on_approval `stop`, `int64_json: false`, `buffered_output: true`,
+5000 ms timeout, on_error deny (§6) — are implemented under
+`src/acs/host-hooks/` and exported from `src/acs/index.js`.
+
+Conformance evidence: the new CTK harness (`harness/acs-harness.mjs`, run by
+`npm run verify:hooks`) passes **52 of 52 applicable Agent Hooks 0.8 vectors**
+through the SDK's shipped draft runner, with the 65 inapplicable vectors
+skipped for named reasons (43 declaration vectors refused by upstream loader
+version skew — measured failing identically under upstream's own reference
+harness; 21 outside the declared surface; AH-CTK-099's draft identity
+recomputation, which cannot match a conformant 0.8 host). **No §13.3 claim is
+made**: the shipped SDK has no released 0.8 runner. `docs/acs/CONFORMANCE.md`
+carries the claim tuple as a target statement; `docs/acs/CTK-REPORT-0.8.md`
+records the full per-part evidence and the spec ambiguities found.
+
+Also: the conformance gate's issue-#83 source scan is now recursive — it
+previously did not cover `src/acs/host-hooks/` at all — and the gate gained a
+CTK check (7) that runs when an Agent Hooks SDK build is present.
+
 ## [2.12.5] — 2026-12-10
 
 **The first release published by trusted publishing.** v2.12.4 was cut as a

@@ -3,6 +3,15 @@
 // ADR (internal): Compliance Mapping & Reporting
 
 const { getFrameworkMapper } = require('./framework-mapper');
+const {
+  ADVISORY_CAVEAT,
+  ADVISORY_STATUS_TERM,
+  AWARE_MINTED_PROVENANCE,
+  isAdvisoryFramework,
+  advisoryTermForControl,
+  assertTierABAllowed,
+  renderAdvisoryControl
+} = require('./advisory-gate');
 
 /**
  * Compliance Status
@@ -158,6 +167,59 @@ class PostureCalculator {
       return { error: 'FRAMEWORK_NOT_FOUND' };
     }
 
+    // ADR-089 §D1 (Tier D) / §D4: an advisory regulatory framework gets
+    // NO compliance score and NO regulatory status. A number computed
+    // from "COMPLIANT" assessments on FCA themes would read as a
+    // regulatory outcome, which is exactly what the FCA's own status
+    // sentence denies. What the advisory path returns is the AWARE-side
+    // coverage class per theme — a description of AWARE's surface, not
+    // the firm's regulatory posture.
+    //
+    // MEASURED DEFECT (reviewer major finding M2, t_045878ac): this
+    // was a BRANCH with nothing behind it. Ablating only this `if`
+    // block made the advisory framework fall through to the Tier A/B
+    // path, where it got `{"score":1,"percentage":100,"status":
+    // "EXCELLENT"}` and entered `calculateOverallPosture().frameworks`
+    // as a SCORING framework. The code's own comment claimed "a
+    // structural backstop at every point that stamps a Tier A/B
+    // status", and that claim was FALSE here.
+    //
+    // The backstop is now here, at the point that stamps the Tier A/B
+    // status: `assertTierABAllowed` refuses an advisory framework, so
+    // removing this branch makes the stamp THROW rather than silently
+    // render an advisory theme as a compliance row. The comment's
+    // claim is now true as written.
+    if (isAdvisoryFramework(framework)) {
+      return this.calculateAdvisoryPosture(framework);
+    }
+
+    return this.calculateTierABPosture(framework);
+  }
+
+  /**
+   * Calculate the TIER A/B posture for a framework.
+   *
+   * This is the Tier A/B STAMP, and it is a SEPARATE, NAMED method so
+   * that the backstop inside it can be tested directly. (reviewer major
+   * finding M2, t_045878ac: the backstop used to sit in the same
+   * method as the advisory branch, so no test could distinguish "the
+   * branch was removed" from "the backstop was removed" — the
+   * assertion pinned neither.)
+   *
+   * `assertTierABAllowed` is the FIRST line: this method stamps a
+   * Tier A/B `status`, so an advisory framework is refused here rather
+   * than rendered with a compliance score.
+   *
+   * @param {Object} framework
+   * @returns {Object}
+   */
+  calculateTierABPosture(framework) {
+    const frameworkId = framework.id;
+
+    // The structural refusal, at the point that stamps a Tier A/B
+    // `status` onto this framework's controls.
+    assertTierABAllowed(framework, 'calculateTierABPosture');
+
     const controls = this.frameworkMapper.getFrameworkControls(frameworkId);
     let totalWeight = 0;
     let achievedWeight = 0;
@@ -198,6 +260,74 @@ class PostureCalculator {
       compliantControls: this.getCompliantCount(frameworkId),
       nonCompliantControls: this.getNonCompliantCount(frameworkId),
       openGaps: this.getOpenGapCount(frameworkId)
+    };
+  }
+
+  /**
+   * Calculate the ADVISORY (Tier D) posture for a framework.
+   *
+   * ADR-089 §D1 / §D4. Deliberately NOT a compliance score:
+   *
+   *   - `status` is 'advisory expectation' — the only status-shaped term
+   *     the Tier D vocabulary permits (R-D1.1). It is not COMPLIANT,
+   *     PARTIAL or NON_COMPLIANT, because none of those is a regulatory
+   *     outcome the FCA's material supports.
+   *   - `coverage` is the AWARE-internal awareness class per theme
+   *     (mapped | partial | gap). It describes AWARE's surface.
+   *   - `provenance` is 'AWARE-minted' (R-D1.3).
+   *   - `caveat` is the standing R-D1.4 caveat.
+   *
+   * @param {Object} framework
+   * @returns {Object}
+   */
+  calculateAdvisoryPosture(framework) {
+    const controls = this.frameworkMapper.getFrameworkControls(framework.id);
+
+    const coverage = { mapped: 0, partial: 0, gap: 0, total: controls.length };
+
+    // MEASURED DEFECT (t_4989fe9d, 2026-12-06): this built the theme
+    // object by hand and copied `control.description` across VERBATIM,
+    // with no vocabulary scan. So a poisoned description rendered into
+    // the posture — and the posture is what
+    // GET /api/compliance/posture returns and what the D6 test
+    // serialises. The scan was not "missing from the posture"; it was
+    // missing from the ONE surface that reaches the operator directly.
+    //
+    // The fix is delegation, not a second scan: the posture is built
+    // from `renderAdvisoryControl`, which is the single Tier D render
+    // path and which already scans the name, the description and the
+    // relatedObligations labels. One render path, one scan, no second
+    // implementation that can drift from the first.
+    const themes = controls.map((control) => {
+      const awareness = control.awareness || null;
+      if (awareness === 'mapped') coverage.mapped += 1;
+      else if (awareness === 'partial') coverage.partial += 1;
+      else if (awareness === 'gap') coverage.gap += 1;
+
+      const assessment = this.assessments.get(`${framework.id}:${control.id}`);
+
+      const rendered = renderAdvisoryControl(framework, control, {
+        assessment: assessment || null
+      });
+
+      return {
+        ...rendered,
+        coverage: awareness
+      };
+    });
+
+    return {
+      frameworkId: framework.id,
+      frameworkName: framework.name,
+      // No `score`, no `percentage`, no `status` in the compliance sense.
+      // `status` is the advisory term, and it is what the caller sees.
+      status: ADVISORY_STATUS_TERM,
+      advisory: true,
+      binding: 'advisory',
+      coverage,
+      themes,
+      provenance: AWARE_MINTED_PROVENANCE,
+      caveat: ADVISORY_CAVEAT
     };
   }
 
@@ -301,6 +431,13 @@ class PostureCalculator {
     for (const frameworkId of frameworks) {
       const posture = this.calculateFrameworkPosture(frameworkId);
       if (posture.error) continue;
+
+      // ADR-089 §D4: an advisory (Tier D) framework contributes NO score
+      // to the overall compliance posture. Its posture object carries no
+      // `score` field by design — summing it would poison the aggregate
+      // with NaN and, worse, would let advisory themes move a number an
+      // operator reads as a compliance percentage.
+      if (posture.advisory) continue;
 
       postures.push(posture);
 

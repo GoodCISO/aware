@@ -103,7 +103,8 @@
     "test:acs": "node --test --test-force-exit 'test/unit/acs/*.test.js'",
     "verify:acs": "bash scripts/verify-acs-conformance.sh",
     "prepack": "node scripts/prepack-guard.mjs",
-    "postpack": "node scripts/prepack-guard.mjs --restore"
+    "postpack": "node scripts/prepack-guard.mjs --restore",
+    "verify:hooks": "node harness/run-ctk.mjs --json --out docs/acs/ctk-report-0.8.json"
   },
   "keywords": [
     "cluster",

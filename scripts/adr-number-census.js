@@ -332,13 +332,56 @@ function refTipDocs(includeAllRefs) {
 // The reservation registry: numbers held by an OPEN decision that has not
 // yet produced a document. A reserved number is not free.
 // ---------------------------------------------------------------------------
+// The registry file carries TWO tables:
+//
+//   "## Format"          — the reservations table. A row here HOLDS a number.
+//   "## Retired numbers" — a table of numbers that must never be reused.
+//
+// The retired table NAMES ADR numbers in order to forbid their reuse, so it
+// must NOT be read as reservations. The cut is therefore made at the
+// retired-numbers heading: only what precedes it is scanned.
+const RETIRED_HEADING_RE = /^#{1,6}\s*retired\s+numbers/i;
+
 function loadReservations() {
   const file = path.join(REPO_ROOT, DOCS_DIR, 'ADR-NUMBER-RESERVATIONS.md');
   if (!fs.existsSync(file)) return [];
   const text = fs.readFileSync(file, 'utf8');
+  const lines = text.split('\n');
+  const retiredAt = lines.findIndex((l) => RETIRED_HEADING_RE.test(l));
+  const region = retiredAt === -1 ? lines : lines.slice(0, retiredAt);
   const out = [];
-  // A reservation line is: "- ADR-NNN — <subject> — reserved <date> — <ref>"
-  for (const line of text.split('\n')) {
+  let inFence = false;
+  for (const line of region) {
+    // A fenced block is an EXAMPLE, not a reservation. The registry
+    // documents the legacy bullet form inside one, and a fenced example
+    // that happened to carry a real number would otherwise be read as a
+    // live reservation.
+    if (/^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    // CANONICAL form — a row of the reservations table, which is the format
+    // docs/adr/ADR-NUMBER-RESERVATIONS.md instructs the author to use:
+    //   "| ADR-NNN | <subject> | <date> | <by> | <basis> |"
+    const pipe = line.match(/^\s*\|\s*(ADR-\d+)\s*\|(.*)$/);
+    if (pipe) {
+      const cols = pipe[2].split('|');
+      // The reservations table has FIVE columns (Number | Subject | Reserved
+      // on | Reserved by | Basis). A row with fewer columns is not a
+      // reservation row — this is the second guard against the retired-numbers
+      // table (three columns) false-positiving if its heading is ever
+      // reworded and the heading cut above stops matching it.
+      if (cols.length < 4) continue;
+      out.push({
+        number: pipe[1],
+        subject: cols[0].trim(),
+      });
+      continue;
+    }
+    // ALTERNATE form — a bullet line, kept for compatibility with any
+    // reservation written before the table was the documented format:
+    //   "- ADR-NNN — <subject> — reserved <date> — <ref>"
     const m = line.match(/^\s*[-*]\s*(ADR-\d+)\b/);
     if (m) {
       const rest = line.slice(line.indexOf(m[1]) + m[1].length);

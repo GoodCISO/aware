@@ -84,7 +84,8 @@
     "publish:guard": "node scripts/publish-guard.mjs",
     "prepublishOnly": "node scripts/publish-guard.mjs --tag v$(node -p \"require('./package.json').version\") --audit-worktree",
     "test:acs": "node --test --test-force-exit 'test/unit/acs/*.test.js'",
-    "verify:acs": "bash scripts/verify-acs-conformance.sh"
+    "verify:acs": "bash scripts/verify-acs-conformance.sh",
+    "verify:hooks": "node harness/run-ctk.mjs --json --out docs/acs/ctk-report-0.8.json"
   },
   "keywords": [
     "cluster",

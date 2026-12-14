@@ -150,6 +150,7 @@ library. ADR-088's rejection of ES256 stands.
 
 This change does not make the SHA-256 audit chain post-quantum, and does not
 make a symmetric secret quantum-safe.
+
 ## [Unreleased] — private documents moved out of the repository and the package
 
 **Kanban:** t_8793b6ef

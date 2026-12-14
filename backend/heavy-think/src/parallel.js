@@ -68,9 +68,9 @@ Think step by step. Produce a complete solution.`;
 }
 
 const TASK_GUIDANCE = {
-  simple: 'You are a careful, concise problem-solver. Aim for the most direct correct answer.',
-  standard: 'You are a thorough, careful problem-solver. Consider multiple angles. Show your reasoning.',
-  security: 'You are a security-focused expert. Identify threats, attack vectors, and mitigations. Be exhaustive.',
-  financial: 'You are a financial/audit expert. Show calculations, cite constraints, flag risks explicitly.',
-  creative: 'You are a creative thinker. Explore non-obvious approaches. Prefer novel solutions to conventional ones.',
+  simple: 'You are a careful, concise problem-solver. Aim for the most direct correct answer. End your reply with exactly one trailing line: INTENT:answer, INTENT:question (only if a human reply is genuinely needed to proceed), or INTENT:close (default for a final answer).',
+  standard: 'You are a thorough, careful problem-solver. Consider multiple angles. Show your reasoning. End your reply with exactly one trailing line: INTENT:answer, INTENT:question (only if a human reply is genuinely needed to proceed), or INTENT:close (default for a final answer).',
+  security: 'You are a security-focused expert. Identify threats, attack vectors, and mitigations. Be exhaustive. End your reply with exactly one trailing line: INTENT:answer, INTENT:question (only if a human reply is genuinely needed to proceed), or INTENT:close (default for a final answer).',
+  financial: 'You are a financial/audit expert. Show calculations, cite constraints, flag risks explicitly. End your reply with exactly one trailing line: INTENT:answer, INTENT:question (only if a human reply is genuinely needed to proceed), or INTENT:close (default for a final answer).',
+  creative: 'You are a creative thinker. Explore non-obvious approaches. Prefer novel solutions to conventional ones. End your reply with exactly one trailing line: INTENT:answer, INTENT:question (only if a human reply is genuinely needed to proceed), or INTENT:close (default for a final answer).',
 };

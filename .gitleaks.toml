@@ -50,6 +50,13 @@ paths = [
     # Filter-hooks test fixtures (literal banned patterns by design -
     # used to verify the BLOCK behavior of the privacy filter)
     '''tests/security/filter-hooks\.test\.js''',
+    # Tool-observation runtime test fixture (deliberate placeholder
+    # credentials by design - 'sk-liv...3456', 'Bearer super-secret-token-
+    # value', 'hunter2' - used to PROVE that a secret in the parameters
+    # never reaches the decision chain). gitleaks' built-in
+    # generic-api-key rule fires on the 'api_key:' line. The values are
+    # literals in an assertion, not credentials.
+    '''test/unit/policies/tool-observation-runtime\.test\.js''',
     # CI/script files that contain the rule's OWN regex patterns as
     # literals - gitleaks matches the rule against the rule definition,
     # producing false positives. The patterns in these files are

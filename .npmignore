@@ -26,6 +26,14 @@ src/ui/.cache/
 # Internal / non-publishable document trees.
 # docs/ is enumerated in package.json "files"; these are belt-and-suspenders
 # so a future edit that re-adds a broad "docs/" entry cannot re-open the leak.
+#
+# docs/investor/ is now a BACKSTOP only. The material was moved OUT of this
+# repository on 2026-12-02 to a separate private repository
+# (~/src/aware-investor-private/, private remote alvin/aware-investor-private)
+# and .gitignore now excludes the path as well. Keep this line: if anyone
+# ever copies the material back into the tree, npm must still refuse to
+# ship it. The 2.12.0 leak proved that the working tree, not the tag, is
+# what npm publishes.
 docs/investor/
 docs/research/
 docs/design/

@@ -63,6 +63,19 @@ COPY --chown=aware:aware src/config       ./src/config
 COPY --chown=aware:aware src/audit        ./src/audit
 COPY --chown=aware:aware src/agents       ./src/agents
 COPY --chown=aware:aware src/acs          ./src/acs
+# src/acs/schemas.js reads the PINNED ACS JSON Schema documents from
+# docs/acs/schemas/ at runtime (SCHEMA_DIR, src/acs/schemas.js:18) and
+# THROWS when one is unreadable — which makes the whole ACS surface fail
+# closed with runtime_error:policy_output_invalid on every evaluation.
+# Shipping src/acs without docs/acs therefore produced an image whose
+# POST /api/acs/evaluate fails closed on EVERY request: /app/docs did
+# not exist. docs/acs is RUNTIME DATA, not documentation, so it travels
+# with the module that reads it.
+#
+# The licence notice (docs/acs/LICENSE.acs) and the provenance record
+# (docs/acs/VENDORED.md) ship with it deliberately: the MIT notice must
+# travel with the vendored material it covers.
+COPY --chown=aware:aware docs/acs          ./docs/acs
 COPY --chown=aware:aware src/compliance   ./src/compliance
 COPY --chown=aware:aware src/election     ./src/election
 COPY --chown=aware:aware src/kill-switch  ./src/kill-switch

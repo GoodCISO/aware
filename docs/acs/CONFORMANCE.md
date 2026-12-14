@@ -19,7 +19,7 @@ vendored under `docs/acs/schemas/agent-hooks-0.8/` (drift-pinned, see
 (framework, adapter-version, spec-version, capabilities, profiles,
  identity-provider, sdk-lang@sdk-version)
 =
-(aware-acs, 2.12.4+agent-hooks-0.8 (unreleased branch),
+(aware-acs, 2.12.6,
  agent-hooks/0.8,
  [model_calls, tool_calls],
  [sequential/first_deny],

@@ -132,6 +132,21 @@ export async function awareRlPipeline(options) {
     const confidence = typeof result.confidence === 'number'
       ? result.confidence
       : null;
+    // Turn-intent (2026-12-13): strip a trailing INTENT tag from the
+    // selected/refined text before it reaches consumers, and surface it
+    // as a typed envelope field. Tag is machine metadata (stripped
+    // visible, propagated typed); silence must never reach here as a
+    // problem (handled upstream by suppression, not forwarded).
+    let intent = null;
+    for (const _k of ['selected', 'refined']) {
+      if (typeof result[_k] === 'string') {
+        const _m = result[_k].match(/\n?INTENT:(answer|question|close)\s*$/i);
+        if (_m) {
+          intent = _m[1].toLowerCase();
+          result[_k] = result[_k].slice(0, _m.index).trimEnd();
+        }
+      }
+    }
     const autonomy_level = confidence == null
       ? null
       : confidence < 0.6 ? 'L1_suggest'
@@ -142,6 +157,7 @@ export async function awareRlPipeline(options) {
       ...result,
       pair_path: result.pair_path || pairPath || null,
       autonomy_level,
+      ...(intent ? { intent } : {}),
     };
     // Sum __retriedAttempts across every upstream call in the pipeline:
     // K parallel reasoning attempts + K PRM scores + 1 refinement. Each

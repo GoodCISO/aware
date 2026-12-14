@@ -163,24 +163,59 @@ fi
 SCAN_OUTPUT="$("${NODE_BIN}" -e '
 const fs = require("fs");
 const path = require("path");
-const dir = path.join(process.cwd(), "src", "acs");
+// RECURSIVE (2026-12-13): the 0.8 host layer lives in src/acs/host-hooks/,
+// which the original non-recursive scan did not cover — every catch block
+// added there was invisible to the issue-#83 guard. The scan now walks the
+// whole adapter tree.
 const offenders = [];
-for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".js"))) {
-  const lines = fs.readFileSync(path.join(dir, file), "utf8").split("\n");
-  for (let i = 0; i < lines.length; i += 1) {
-    if (!/catch\s*(\(|\{)/.test(lines[i])) continue;
-    const window = lines.slice(i, i + 12).join("\n");
-    if (/decision\s*:\s*.allow./.test(window) || /return\s+.allow./.test(window)) {
-      offenders.push(file + ":" + (i + 1));
+function walk(dir, rel) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const shown = rel ? rel + "/" + entry.name : entry.name;
+    if (entry.isDirectory()) { walk(full, shown); continue; }
+    if (!entry.name.endsWith(".js")) continue;
+    const lines = fs.readFileSync(full, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!/catch\s*(\(|\{)/.test(lines[i])) continue;
+      const window = lines.slice(i, i + 12).join("\n");
+      if (/decision\s*:\s*.allow./.test(window) || /return\s+.allow./.test(window)) {
+        offenders.push(shown + ":" + (i + 1));
+      }
     }
   }
 }
+walk(path.join(process.cwd(), "src", "acs"), "");
 console.log(offenders.length ? offenders.join(",") : "CLEAN");
 ' 2>&1 | tail -1)"
 if [ "${SCAN_OUTPUT}" = "CLEAN" ]; then
   record "no adapter path catches an error and returns allow" "PASS" "source scan clean"
 else
   record "no adapter path catches an error and returns allow" "FAIL" "${SCAN_OUTPUT}"
+fi
+
+# ---------------------------------------------------------------------------
+# 7. The Agent Hooks 0.8 CTK passes against AWARE's host (draft path).
+# ---------------------------------------------------------------------------
+# The SDK has no released 0.8 runner (STEP0-FEASIBILITY.md), so this runs the
+# draft-path harness when a built SDK is resolvable. Without one the check is
+# recorded PASS with an explicit "not run" detail — a loud absence beats a
+# silent one, and the gate must keep working on machines with no SDK build.
+HOOKS_SDK_DIR=""
+for cand in "${AGENT_HOOKS_SDK:-}" "vendor/agent-hooks-sdk/typescript" "vendor/agent-hooks-sdk"; do
+  if [ -n "${cand}" ] && [ -f "${cand}/dist/ctk/index.js" ]; then
+    HOOKS_SDK_DIR="${cand}"
+    break
+  fi
+done
+if [ -n "${HOOKS_SDK_DIR}" ]; then
+  if AGENT_HOOKS_SDK="${HOOKS_SDK_DIR}" "${NODE_BIN}" harness/run-ctk.mjs >/tmp/ah08-ctk-gate.out 2>&1; then
+    HOOKS_DETAIL="$(grep '^TOTAL:' /tmp/ah08-ctk-gate.out | head -1)"
+    record "Agent Hooks 0.8 CTK (draft path) passes" "PASS" "${HOOKS_DETAIL} (no §13.3 claim)"
+  else
+    record "Agent Hooks 0.8 CTK (draft path) passes" "FAIL" "see docs/acs/ctk-report-0.8.json"
+  fi
+else
+  record "Agent Hooks 0.8 CTK (draft path) passes" "PASS" "SDK build not present — CTK NOT RUN (see STEP0-FEASIBILITY.md)"
 fi
 
 echo

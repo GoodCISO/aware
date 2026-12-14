@@ -31,6 +31,34 @@ const {
   ReportType
 } = require('../../compliance/report-generator');
 
+// ADR-089 §D1 / R-D1.2: the Tier D advisory gate. The route file needs
+// `isAdvisoryFramework` to branch to the Tier D render for an advisory
+// framework, `assertTierABAllowed` as the structural backstop at the
+// point that stamps a Tier A/B `status` onto a control, and
+// `sanitiseAdvisoryFrameworkEntry` to build the framework entry it
+// emits.
+//
+// MEASURED DEFECT (reviewer critical finding C1, t_045878ac,
+// 2026-12-07): the advisory branch returned the RAW `framework` block,
+// and `framework.controls` is the raw catalogue map — so the
+// catalogue's own prose reached the operator beside the SCANNED
+// `advisoryReport.controls`, at HTTP 200, with no error and no caveat
+// attached to that string. `regulatoryContext` was scanned by NO
+// function in the guard, so a `regulatoryContext` reading "REQUIRED
+// regulatory compliance obligation." reached the operator unscanned.
+//
+// The raw block is the load-bearing half: it defeats any per-field scan
+// added later, because the scan and the leak are on different fields of
+// the SAME object. So the route emits a SANITISED entry — the
+// framework's own metadata, with no catalogue prose on it — and the
+// catalogue's prose reaches the operator only through the scanned
+// control list.
+const {
+  isAdvisoryFramework,
+  assertTierABAllowed,
+  sanitiseAdvisoryFrameworkEntry
+} = require('../../compliance/advisory-gate');
+
 // ADR-043: AST10 risk-class annotations ride on the decision chain as
 // records with action.type === 'ast10_annotation'. They are emitted by
 // src/compliance/ast10-mapper.js via decision-logger.logDecision().
@@ -132,7 +160,47 @@ router.get('/frameworks/:frameworkId', (req, res) => {
     const controls = mapper.getFrameworkControls(frameworkId);
     const postureCalc = getPostureCalculator();
 
+    // ADR-089 §D1 / R-D1.2: an advisory (Tier D) framework may NOT be
+    // rendered by the Tier A/B path — and this route IS an operator-facing
+    // Tier A/B render: it stamps a compliance-sense `status` on every
+    // control. An FCA theme stamped NOT_ASSESSED/COMPLIANT reads as a
+    // regulatory row, which is exactly the misstatement the guard exists
+    // to prevent. Advisory frameworks take the Tier D branch instead.
+    if (isAdvisoryFramework(framework)) {
+      const generator = getReportGenerator();
+      const advisoryReport = generator.renderAdvisoryFrameworkReport(framework);
+
+      // MEASURED DEFECT (reviewer critical finding C1, t_045878ac):
+      // this used to return `framework` VERBATIM. `framework.controls`
+      // is the raw catalogue map, so every catalogue string — including
+      // the UNSCANNED `regulatoryContext` — reached the operator beside
+      // the scanned control list, at HTTP 200, with no error and no
+      // caveat attached to it. The entry emitted here is the
+      // SANITISED one: the framework's own metadata, no catalogue prose.
+      //
+      // `sanitiseAdvisoryFrameworkEntry` also asserts the scope note
+      // reads as a disclaimer (R-D1.2) and that the emitted entry
+      // carries no binding language, so both facts are structural at
+      // the point of emission rather than documentary.
+      const advisoryFramework = sanitiseAdvisoryFrameworkEntry(framework);
+
+      return res.json({
+        framework: advisoryFramework,
+        posture: postureCalc.calculateFrameworkPosture(frameworkId),
+        controls: advisoryReport.controls,
+        advisory: true,
+        caveat: advisoryReport.caveat
+      });
+    }
+
     // Get posture for each control
+    //
+    // ADR-089 §D1 / R-D1.2: the structural refusal, at the point that
+    // stamps a Tier A/B `status` onto a control. The advisory branch
+    // above is a fast path; this is the backstop that makes the refusal
+    // structural rather than a branch that a future edit could delete.
+    assertTierABAllowed(framework, 'GET /api/compliance/frameworks/:frameworkId');
+
     const controlsWithPosture = controls.map(c => {
       const key = `${frameworkId}:${c.id}`;
       const assessment = postureCalc.assessments.get(key);
@@ -151,6 +219,30 @@ router.get('/frameworks/:frameworkId', (req, res) => {
       controls: controlsWithPosture
     });
   } catch (error) {
+    // A GUARD BREACH is not an internal error, and it must not be
+    // reported as one.
+    //
+    // MEASURED (reviewer critical finding C1, t_045878ac): the guard
+    // throws on a binding-language breach, and this catch turned that
+    // into a generic `500 INTERNAL_ERROR` — indistinguishable from any
+    // other crash. The guard's design rule is "fail closed": a breach
+    // throws rather than degrading to a warning, because a warning is
+    // exactly the silent failure ADR-089 §D6 names. A generic 500
+    // satisfies "does not serve the bad string", but it hides WHY the
+    // request failed from the operator and from the logs.
+    //
+    // So the breach gets its OWN error code. The error MESSAGE is
+    // never echoed: it carries the offending text, and the whole point
+    // is that the offending text does not reach the operator. The code
+    // is the machine-readable signal; the server log carries the
+    // detail.
+    if (error && error.name === 'AdvisoryGateError' && error.code) {
+      console.error('Advisory gate refused to render a framework:', error.code, error.message);
+      return res.status(500).json({
+        error: 'ADVISORY_VOCABULATION_BREACH',
+        code: error.code
+      });
+    }
     console.error('Failed to get framework:', error);
     res.status(500).json({ error: 'INTERNAL_ERROR' });
   }

@@ -161,9 +161,9 @@ function seedCleanBaseline() {
   // Ensure HEAD exists before we can reset against it.
   if (!hasHead()) {
     fs.writeFileSync(path.join(REPO, 'src_ok.js'), CLEAN);
-    git(['add', '-A'], REPO);  // The repo's own allowlist file travels with scripts/ (it lives there),
-  // but make it explicit: the hook reads it from the TREE BEING PUSHED,
-  // so the fixture needs the file committed in the baseline.
+    git(['add', '-A'], REPO);    git(['commit', '-qm', 'initial'], REPO);
+  }
+  git(['reset', '--hard', 'HEAD'], REPO);
 
   // Rule 4 of the hook inspects the FULL TREE of the pushed commit, not
   // just the changed files — deliberately, so a file already on the branch
@@ -173,16 +173,14 @@ function seedCleanBaseline() {
   // would be blocked by that stale file and the suite would fail for a
   // reason that has nothing to do with the test that is running.
   //
-  // So the baseline deliberately removes the local-only trees. Each test
-  // that needs one plants it AFTER the baseline, which is exactly the
-  // order in which the rule is supposed to see it.
+  // So the baseline deliberately removes the local-only trees, AFTER the
+  // reset (the reset restores them from HEAD). Each test that needs one
+  // plants it AFTER the baseline, which is exactly the order in which the
+  // rule is supposed to see it.
   for (const blocked of ['docs/investor', 'docs/research', 'docs/design', 'docs/private']) {
     fs.rmSync(path.join(REPO, blocked), { recursive: true, force: true });
   }
 
-    git(['commit', '-qm', 'initial'], REPO);
-  }
-  git(['reset', '--hard', 'HEAD'], REPO);
   fs.writeFileSync(path.join(REPO, 'src_ok.js'), CLEAN);
   git(['add', '-A'], REPO);
   // --allow-empty: on a re-seed the content may be byte-identical to HEAD,

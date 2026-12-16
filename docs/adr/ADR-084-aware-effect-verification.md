@@ -200,7 +200,7 @@ The register's 1.7.8 entry is updated to describe exactly what now exists and ex
 
 ### 4.1 The proxy's runtime caller (RESOLVED 2026-12-08)
 
-> **Status: RESOLVED for the tree; NOT YET SERVED BY THE DEPLOYED STACK.** The proxy now has a runtime caller. The text below is kept because it records HOW the gap was closed and WHY the gap existed — a reader who wants to know whether the capability is exercised must be able to check the wiring rather than take this ADR's word for it. **Read §4.2.1 before claiming the capability is "exercised in production": the deployed gateway + coordinator stack does not mount the ACS route, so as deployed the observation is not reachable.**
+> **Status: RESOLVED for the tree AND, since ADR-095 (2026-12-10), exercised in the deployed coordinator stack on `/coordinate`.** The proxy now has a runtime caller. The text below is kept because it records HOW the gap was closed and WHY the gap existed — a reader who wants to know whether the capability is exercised must be able to check the wiring rather than take this ADR's word for it. **Read §4.2.1 before claiming the capability is "exercised in production": as of ADR-095 the deployed coordinator observes announced tool calls, but the ACS route is still not mounted, and the effect-verification _finding_ still needs a host-supplied `observeState`.**
 
 The effect verification was implemented, tested and wired into the observation proxy — and the observation proxy was not instantiated anywhere in the deployed path. ADR-080 recorded the same for the annotation hooks.
 
@@ -257,7 +257,7 @@ So the advisory path is separate, and it:
 |---|---|---|---|
 | `Dockerfile` (default) | `npm start` → `node src/api/index.js` | `src/api/index.js` | **yes** — the ACS router is mounted at `/api/acs` (`src/api/index.js:335`), and the route requires the runtime directly |
 | `Dockerfile.gateway` | `node src/gateway/server.js` | `src/gateway/server.js` | **no** — it is a byte-for-byte passthrough proxy to the coordinator and mounts no policy router |
-| `Dockerfile.coordinator` | `node src/coordinator/http-server.js` | `src/coordinator/http-server.js` | **not yet** — it serves `/coordinate`, which is a REASONING call, not a tool dispatch. The coordinator has no tool-executor surface, so there is no tool call to observe there. It does already write `coordinate` records to the chain. |
+| `Dockerfile.coordinator` | `node src/coordinator/http-server.js` | `src/coordinator/http-server.js` | **yes — since ADR-095 (2026-12-10, card `t_d5ca01a0`)** — the coordinator constructs the observation runtime at startup and observes every ANNOUNCED tool call on `/coordinate`. It still has no tool-EXECUTOR surface: it observes the host's announcement, it does not perform the call. It does already write `coordinate` records to the chain. |
 
 ### 4.2.1 The DEPLOYED stack does not mount the ACS route (measured 2026-12-08)
 
@@ -280,6 +280,20 @@ So the ACS intervention point — the only surface that observes a tool call —
 2. The coordinator gains a tool-dispatch surface and observes it. Larger, and the coordinator has no tool-executor surface today.
 
 Neither is in scope for the wiring card; both are follow-up work. Until one lands, the capability register must describe 1.7.8 as **wired but not yet served by the deployed stack**.
+
+> **UPDATE 2026-12-10 (ADR-095, card `t_d5ca01a0`).** The second option above — *"the coordinator gains a tool-dispatch surface and observes it"* — has now landed, in a form the ACS-route framing did not anticipate.
+>
+> The coordinator does **not** gain a tool-EXECUTOR surface. It gains the observation of the tool calls the host **already announces** to it. Measured: the OpenClaw plugin (`~/src/aware-plugin/src/hook.js:170-181`) POSTs every intercepted tool call to `/coordinate` with the tool's name in `context.intercepted_tool` and in the `[intercepted <tool>]` prefix on `problem`, and `intercepted_tool` appeared **nowhere** in AWARE's `src/` — the coordinator received the tool's identity and dropped it.
+>
+> So the deployed coordinator stack **does** now produce the observation evidence, on a route it already serves, for the surface the existing plugin already uses. The honest status is therefore: **wired and exercised in the default image; and, since ADR-095, in the deployed coordinator stack on `/coordinate`.**
+>
+> Two things do **not** change, and the register must keep saying that they do not:
+> - **The effect-verification _finding_ still needs a host-supplied `observeState`.** The observation evidence is produced; the before/after comparison is not, because no caller in `src/` supplies an observer. AWARE observes the CALL; it does not attest to the TARGET's state.
+> - **The gateway still cannot observe.** It mounts the shared audit volume read-only (`aware-2-gateway -> aware-2-audit-data -> /data/audit rw=false`), so it could not write the observation evidence. The coordinator mounts the same volume read-write and sees the same announcements.
+>
+> The ACS route remains unmounted in the deployed stack, and ADR-095 does not change that. The two wirings are complementary: the ACS route is the surface a host would use if it integrated over ACS; `/coordinate` is the surface the existing plugin already POSTs to today.
+>
+> See `docs/adr/ADR-095-aware-coordinator-tool-observation-wiring.md`.
 
 **The finding the card asked for.** The card says: *"If there is NO runtime tool-dispatch path at all, that is the finding — report it, because then the right fix is to BUILD the dispatch path, not to wire a proxy into nothing."* Measured: **AWARE has no tool EXECUTOR.** The `ToolCatalog` describes tools (`http_request:GET`, `file:read`, `exec:bash`, …) and the policy engine evaluates calls to them, but nothing in `src/` executes one — there is no `executeTool`, no tool registry dispatch, and no route that takes a tool call and performs it. The gateway is a passthrough proxy and the coordinator is a reasoning service.
 

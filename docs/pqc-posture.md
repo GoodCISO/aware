@@ -3,11 +3,14 @@
 **Status:** Public posture statement. Dated.
 **Date:** 2026-12-16 (content re-verified against the tree named below; originally
 published 2026-12-06).
-**Baseline:** `main` @ `a739d200` — the branch this document describes. The three
-changes it documents are on that branch as `5ecd35e9` (post-quantum capability
-adoption and ADR-085), `e870dfd7` (attestation signature verification) and the
+**Baseline:** the published branch (`main`) as of 2026-12-16, carrying the three
+changes this document describes: `5ecd35e9` (post-quantum capability adoption and
+ADR-085), `e870dfd7` (attestation signature verification) and the
 vulnerability-disclosure scope change, which is in `SECURITY.md` under
-*Cryptographic Vulnerabilities (in scope)*.
+*Cryptographic Vulnerabilities (in scope)*. The baseline is named by content
+rather than by a branch SHA on purpose: a SHA of `main` is stale the moment
+anything else lands on it, and this document is re-verified against the tree it
+describes — not against a commit that has since moved.
 ADR-087 and ADR-088 are cited here but are **not yet on the default branch** — see §8.
 **Measured on:** Node **v26.13.0**, npm **11.20.0**, OpenSSL **4.1.0**
 

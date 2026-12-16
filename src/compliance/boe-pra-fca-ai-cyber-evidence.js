@@ -62,6 +62,25 @@ const EVIDENCE_SOURCE_TYPE = {
  * @returns {Object}
  */
 function readRegistryState() {
+  // The Agent model exits the process at require-time when no credential
+  // pepper is configured (src/api/models/Agent.js: a module-level
+  // process.exit(1)). Requiring it here therefore cannot be made safe by
+  // the try/catch below: exit is not an exception. A compliance collector
+  // must degrade to `verified: false`, never take the gateway down — the
+  // gateway lazy-requires this whole surface precisely so a compliance
+  // failure cannot stop it booting. So: if no pepper is configured, do
+  // not require the model at all.
+  if (!process.env.AWARE_CREDENTIAL_PEPPER && !process.env.SECRET_KEY) {
+    return {
+      verified: false,
+      reason: 'agent registry unavailable: no credential pepper configured',
+      agentCount: 0,
+      byState: {},
+      revokedCount: 0,
+      revokedAgentIds: [],
+      observedAt: new Date().toISOString()
+    };
+  }
   try {
     const { Agent, AgentState } = require('../api/models/Agent');
     const agents = Agent.all ? Agent.all() : [];

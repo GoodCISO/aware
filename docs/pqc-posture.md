@@ -1,9 +1,13 @@
 # AWARE — Post-Quantum Cryptographic Posture
 
 **Status:** Public posture statement. Dated.
-**Date:** 2026-12-06
-**Baseline:** `main` @ `5ecd35e9` (post-quantum capability adoption and ADR-085), `e870dfd7`
-(attestation signature verification), `d66099e2` (vulnerability-disclosure scope, PR #46).
+**Date:** 2026-12-16 (content re-verified against the tree named below; originally
+published 2026-12-06).
+**Baseline:** `main` @ `a739d200` — the branch this document describes. The three
+changes it documents are on that branch as `5ecd35e9` (post-quantum capability
+adoption and ADR-085), `e870dfd7` (attestation signature verification) and the
+vulnerability-disclosure scope change, which is in `SECURITY.md` under
+*Cryptographic Vulnerabilities (in scope)*.
 ADR-087 and ADR-088 are cited here but are **not yet on the default branch** — see §8.
 **Measured on:** Node **v26.13.0**, npm **11.20.0**, OpenSSL **4.1.0**
 
@@ -35,7 +39,7 @@ Every primitive below was read from the code at the commit named above.
 | Component | Primitive | Location | Purpose |
 |---|---|---|---|
 | Audit and disclosure hash chain | **SHA-256** | `src/audit/decision-logger.js:111`; verification method published as `recompute-sha256-chain` at `src/disclosure/disclosure-record.js:417` | Tamper-evidence: each record's hash covers its canonical form plus the previous hash |
-| Agent credential storage | **PBKDF2-SHA512**, 100,000 iterations, 32-byte random salt, pepper, constant-time compare | `src/api/models/Agent.js:27,45` | Store a verifier, not the secret |
+| Agent credential storage | **PBKDF2-SHA512**, 100,000 iterations, 32-byte random salt, pepper, constant-time compare | `src/api/models/Agent.js:12` (salt length), `:26` (salt generated), `:27,45` (the two PBKDF2 calls), `:52` (constant-time compare) | Store a verifier, not the secret |
 | Human password storage | **PBKDF2-SHA512**, 100,000 iterations | `src/api/models/User.js:69` | As above |
 | Agent identity token | **HS256** over a shared secret, `algorithms: ['HS256']` allowlist | `src/agents/agent-token-verifier.js:41,72` | Agent identity and attestation |
 | Human session token | **HS256** | `src/api/middleware/auth.js:95` | Human sessions (a different subject; out of the agent migration's scope) |

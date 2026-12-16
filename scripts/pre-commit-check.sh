@@ -68,12 +68,12 @@ done
 #       any retired ADR number
 #   (e) H1 <-> filename consistency — the "# ADR-NNN" H1 must match
 #       the ADR-NNN in its filename
-#   (g) MERGED-TREE uniqueness — merging this branch must not CREATE a
-#       duplicate ADR number. Rules (a) and (e) read the working tree, so
-#       two branches can each own ADR-NNN and both pass; the collision only
-#       becomes real at merge time. Measured 2026-12-07: FOUR documents
-#       claimed ADR-084 across four branches and this gate returned rc=0 on
-#       every one of them.
+#   (f) BRANCH-POPULATION uniqueness — no ADR number may be claimed by
+#       two documents across the working tree AND every live ref tip.
+#       Rules (a) and (e) only ever saw the working tree, so two ADRs
+#       on two different branches could both own ADR-NNN and this gate
+#       passed with rc=0. See the 2026-12-06 incident: ADR-084 was
+#       claimed by four documents and ADR-089 by two.
 #
 # The retired numbers list is data, not hard-coded. New retirements get
 # appended to RETIRED_ADR_NUMBERS below. The historical fix record at
@@ -104,11 +104,6 @@ if [[ -d docs/adr ]]; then
     RETIRED_EXEMPT_FILES=(
         "scripts/pre-commit-check.sh"
         "docs/adr/AWARE-FIX-2026-07-13.md"
-        # The reservation registry is the canonical place where a RETIRED
-        # number is recorded, so it must be able to name one. Without this
-        # exemption the registry cannot be added to a tree at all: the
-        # rule's own grep pattern is the retired number. Same exemption as
-        # the sibling card t_76448ad3 (7a84f063).
         "docs/adr/ADR-NUMBER-RESERVATIONS.md"
     )
     # Build the grep alternation for the retired numbers
@@ -211,6 +206,54 @@ if [[ -d docs/adr ]]; then
         fi
     done
 
+    # (f) BRANCH-POPULATION uniqueness.
+    #
+    # Rules (a) and (e) above run over the WORKING TREE only. That is the
+    # wrong population: an ADR number is a citation key that outlives the
+    # branch it was written on, and two branches can each write a document
+    # claiming the same number without either tree seeing the other.
+    #
+    # Measured 2026-12-06: ADR-084 was claimed by four documents across
+    # four branches and ADR-089 by two, and this gate returned rc=0.
+    #
+    # The population is the working tree AND every live ref tip. "Live" is
+    # defined in scripts/adr-number-census.js: it excludes the
+    # refs/original, refs/pull and refs/tmp namespaces, and it drops STALE
+    # MIRRORS (a ref that is an ancestor of another ref with the same
+    # branch name is the same proposal, fetched before it advanced).
+    #
+    # A number RESERVED in docs/adr/ADR-NUMBER-RESERVATIONS.md is also a
+    # claim: a reserved number whose document does not yet exist is not
+    # free.
+    #
+    # The census reads the git object database directly and takes ~15s.
+    # If it cannot run, the rule FAILS the commit: a broken instrument
+    # must not read as "no collision".
+    echo "🔍 Checking ADR number uniqueness across the working tree AND every live ref..."
+    if command -v node >/dev/null 2>&1 && [[ -f scripts/adr-collision-report.js ]]; then
+        set +e
+        ADR_COLLISION_OUT=$(node scripts/adr-collision-report.js 2>&1)
+        ADR_COLLISION_RC=$?
+        set -e
+        if [[ $ADR_COLLISION_RC -eq 0 ]]; then
+            echo "✅ ADR numbers: each number is claimed by exactly one document (working tree + live refs)."
+        elif [[ $ADR_COLLISION_RC -eq 1 ]]; then
+            echo "$ADR_COLLISION_OUT"
+            FAILED=1
+        else
+            echo "❌ The ADR collision census could not be produced (rc=$ADR_COLLISION_RC):"
+            echo "$ADR_COLLISION_OUT" | sed 's/^/    /'
+            echo "   A broken census must not read as 'no collision'. Fix the census"
+            echo "   (scripts/adr-number-census.js) or run with --no-verify, and do"
+            echo "   NOT assume the numbering is clean."
+            FAILED=1
+        fi
+    else
+        echo "❌ node or scripts/adr-collision-report.js is missing — rule (f) cannot run."
+        echo "   ADR number uniqueness across branches cannot be checked."
+        FAILED=1
+    fi
+
     # (c) Stale-name check: staged content must not reference the
     # un-prefixed filenames that resulted from the original collision.
     # Built from the retired numbers list (any file named
@@ -290,57 +333,6 @@ if [[ -d docs/adr ]]; then
         done
         echo "   See docs/adr/AWARE-FIX-2026-07-13.md for the history."
         echo "   Update the file to use a current ADR-NNN."
-        FAILED=1
-    fi
-
-    # (g) MERGED-TREE ADR uniqueness — the check that catches the collision
-    #     this rule set could not see.
-    #
-    # Rules (a) and (e) read the WORKING TREE. That is the wrong population
-    # for the question that matters: "will MERGING this branch create a
-    # duplicate ADR number?" Two branches can each carry ADR-NNN and the
-    # working-tree gate passes with rc=0 on both, because each branch's tree
-    # holds exactly one ADR-NNN. The collision only becomes real at merge
-    # time, when the second document silently wins the citation key.
-    #
-    # Measured 2026-12-07: FOUR distinct documents claimed ADR-084 across
-    # four branches, and this gate returned rc=0 on every one of them.
-    #
-    # scripts/adr-merged-tree-check.mjs computes the merge result with
-    # `git merge-tree --write-tree` (no working tree touched, safe inside a
-    # hook) and compares its ADR numbering against the baseline.
-    #
-    # The rule is a DELTA: the branch must not ADD a collision. A collision
-    # the base already carries is inherited, reported as context, and is not
-    # a failure — a gate that can never go green protects nothing.
-    #
-    # If the check cannot run, the commit FAILS: a broken instrument must
-    # not read as "no collision".
-    if command -v node >/dev/null 2>&1 && [[ -f scripts/adr-merged-tree-check.mjs ]]; then
-        echo "🔍 Checking ADR number uniqueness in the MERGED tree..."
-        set +e
-        ADR_MERGE_OUT=$(node scripts/adr-merged-tree-check.mjs 2>&1)
-        ADR_MERGE_RC=$?
-        set -e
-        case "$ADR_MERGE_RC" in
-            0)
-                echo "$ADR_MERGE_OUT" | grep -E '^(✅|   Inherited|     ADR)' || true
-                ;;
-            1)
-                echo "$ADR_MERGE_OUT"
-                FAILED=1
-                ;;
-            *)
-                echo "❌ The merged-tree ADR check could not be produced (rc=$ADR_MERGE_RC):"
-                echo "$ADR_MERGE_OUT" | sed 's/^/    /'
-                echo "   A broken check must not read as 'no collision'. Do NOT assume"
-                echo "   the numbering is clean."
-                FAILED=1
-                ;;
-        esac
-    else
-        echo "❌ node or scripts/adr-merged-tree-check.mjs is missing — rule (g) cannot run."
-        echo "   ADR uniqueness across the merged tree cannot be checked."
         FAILED=1
     fi
 fi

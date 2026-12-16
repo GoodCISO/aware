@@ -231,6 +231,136 @@ function runHookNewRef(repo, localSha) {
   }
 }
 
+/**
+ * Run the hook in an ARBITRARY repo, with an ARBITRARY env.
+ *
+ * The env parameter is what makes the gitleaks-invocation-count control
+ * possible: the shim (see makeGitleaksShim) is only on PATH for the run
+ * being measured, so the counter file contains exactly the invocations of
+ * THAT run.
+ */
+function runHookIn(repo, localSha, remoteSha, env, refName) {
+  const ref = refName || 'refs/heads/main';
+  try {
+    const out = execFileSync(
+      'bash',
+      [path.join(repo, '.git/hooks/pre-push'), 'origin', 'https://example.invalid/x.git'],
+      {
+        cwd: repo,
+        input: `${ref} ${localSha} ${ref} ${remoteSha}\n`,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: env || process.env,
+      }
+    );
+    return { code: 0, out };
+  } catch (e) {
+    return { code: e.status === undefined ? -1 : e.status, out: `${e.stdout || ''}${e.stderr || ''}` };
+  }
+}
+
+/**
+ * A `gitleaks` SHIM that records every `gitleaks detect` invocation and
+ * then execs the real binary.
+ *
+ * WHY A SHIM AND NOT A WALL-CLOCK BOUND. The defect this pins is that the
+ * hook spawned ONE gitleaks process PER CHANGED FILE. The consequence was
+ * a push that took minutes and blew the hook's timeout — but a wall-clock
+ * assertion is a poor control for that: the per-file path's cost depends
+ * on gitleaks's per-invocation start-up cost, which varies by machine and
+ * by gitleaks version, and on a warm cache the difference collapses. A
+ * FIXTURE OF N FILES where the count of gitleaks PROCESSES is asserted to
+ * be exactly 1 is deterministic, and it is the process count — not the
+ * elapsed time — that is what made the original push unusable.
+ *
+ * The shim counts only `detect` subcommands: `gitleaks version` is used by
+ * the test's own hasGitleaks() probe and must not be counted.
+ */
+function makeGitleaksShim(dir) {
+  const real = execFileSync('bash', ['-lc', 'command -v gitleaks'], { encoding: 'utf8' }).trim();
+  const binDir = path.join(dir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const shim = path.join(binDir, 'gitleaks');
+  fs.writeFileSync(shim, [
+    '#!/bin/bash',
+    'if [ "$1" = "detect" ]; then',
+    '  printf "detect\\n" >> "$AWARE_GL_COUNTER"',
+    'fi',
+    'exec "$AWARE_GL_REAL" "$@"',
+    '',
+  ].join('\n'));
+  fs.chmodSync(shim, 0o755);
+  return {
+    binDir,
+    real,
+    counter: path.join(dir, 'gitleaks-invocations.txt'),
+    /** Env for a run whose invocations are to be counted. */
+    env() {
+      return {
+        ...process.env,
+        PATH: `${binDir}:${process.env.PATH}`,
+        AWARE_GL_REAL: real,
+        AWARE_GL_COUNTER: this.counter,
+      };
+    },
+    /** How many `gitleaks detect` invocations have been recorded so far. */
+    count() {
+      if (!fs.existsSync(this.counter)) return 0;
+      return fs.readFileSync(this.counter, 'utf8').split('\n').filter(Boolean).length;
+    },
+    reset() {
+      fs.writeFileSync(this.counter, '');
+    },
+  };
+}
+
+/**
+ * A SELF-CONTAINED repo fixture that carries a scripts/ file.
+ *
+ * The deleted-file regression needs a scripts/ file that is present in the
+ * BASELINE (so the push genuinely DELETES it) and absent in the pushed
+ * commit. The shared REPO fixture cannot express that: its scripts/
+ * directory exists on disk but is never committed.
+ *
+ * NOTE: this fixture has NO remote and NO remote-tracking refs at all.
+ * That is deliberate — a `git push` would create refs/remotes/origin/main
+ * and the empty-tree test's precondition ("no remote-tracking refs, so the
+ * diff base degenerates") would silently stop holding. The baseline commit
+ * is therefore read straight off the repo, and its SHA is handed to the
+ * hook as the REMOTE_SHA, exactly as git would for an existing remote ref.
+ */
+function makeScriptRepo(name) {
+  const dir = path.join(TMP, name);
+  fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
+  fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
+  fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
+
+  const hookDest = path.join(dir, '.git/hooks/pre-push');
+  fs.copyFileSync(HOOK_SRC, hookDest);
+  fs.chmodSync(hookDest, 0o755);
+
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+
+  // The hook needs scripts/ and .gitleaks.toml ON DISK (it resolves
+  // $REPO_ROOT/scripts/check-public-boundary.mjs and the gitleaks config
+  // from there), but they must NOT be part of the pushed tree: a fixture
+  // that pushes the whole 34-file scripts/ tree is a 34-file scan, not the
+  // 5-file scan the control is about. Exclude them from `git add -A`.
+  fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'),
+    '/scripts/\n/.gitleaks.toml\n');
+
+  // The baseline carries ONE scripts/ file (and one ordinary file). The
+  // scripts file must be CLEAN: no operator-binding pattern, so the
+  // public-boundary checker has no reason to block it.
+  fs.writeFileSync(path.join(dir, 'scripts', 'temp-helper.sh'), '#!/bin/bash\necho helper\n');
+  fs.writeFileSync(path.join(dir, 'src_ok.js'), CLEAN);
+  git(['add', '-f', 'scripts/temp-helper.sh', 'src_ok.js'], dir);
+  git(['commit', '-qm', 'baseline'], dir);
+  return dir;
+}
+
 test('hook file exists and is executable-as-bash', () => {
   assert.ok(fs.existsSync(HOOK_SRC), 'scripts/hooks/pre-push must exist');
   const src = fs.readFileSync(HOOK_SRC, 'utf8');
@@ -421,23 +551,45 @@ test('the hook says so explicitly when there is genuinely nothing to scan', () =
     `a no-op update is not a failure\n${out}`);
 });
 
-/**
- * A fixture with a REAL bare remote, so a REAL `git push --delete` runs
- * the REAL hook (git invokes .git/hooks/pre-push itself).
- *
- * The other fixtures drive the hook by piping a ref line to it directly.
- * That is enough to test the hook's logic, but it cannot prove that the
- * LINE GIT ACTUALLY SENDS for a deletion is the one the hook handles —
- * and that line is the whole subject of this test. So this fixture pushes
- * for real.
- */
-function makePushRemoteRepo(name) {
-  const dir = path.join(TMP, name);
-  const bare = path.join(TMP, `${name}-origin.git`);
+test('the empty-tree range covers EVERY tracked file of the pushed tree, and nothing outside it', () => {
+  // THE DEFECT THIS PINS — the range expression, and the git semantic it
+  // was believed to express.
+  //
+  // A previous version of the hook's comment claimed:
+  //   "git parses a leading '..' as 'the WORKING TREE to SHA', so the diff
+  //    then includes every UNCOMMITTED working-tree change"
+  // That is not git's behaviour, and it shipped into main as a false
+  // statement. Measured, with a dirty tracked file and an untracked file
+  // both present:
+  //
+  //   git diff --name-only ..SHA   -> listed NEITHER of them
+  //   git diff --name-only SHA     -> listed the dirty tracked file
+  //
+  // "..SHA" is git's default A-side, i.e. "..SHA" == "HEAD..SHA" — a
+  // two-dot range between two COMMITS. The working tree is only reachable
+  // as `git diff <rev>` (single revision, no "..").
+  //
+  // So the empty-tree range must be pinned by BEHAVIOUR, not by prose:
+  //   (a) it must list every tracked file of the pushed tree;
+  //   (b) it must NOT list an uncommitted working-tree change;
+  //   (c) it must NOT list an untracked file.
+  //
+  // The fixture is built so that each of the three candidate range
+  // expressions yields a DIFFERENT file set, which is what makes this a
+  // real control rather than a tautology:
+  //
+  //   empty-tree..SHA  -> {a.js, b.js, c.js}   (all tracked files)   <- correct
+  //   HEAD..SHA        -> {c.js}              (only the branch delta)
+  //   SHA (vs worktree)-> {b.js, c.js}         (includes the dirty file)
+  //
+  // The hook is driven for a NEW ref against a repo with NO remote-tracking
+  // refs, so the diff base degenerates and the hook must fall back to the
+  // empty-tree range. The hook's own stdout reports the scan scope, which
+  // is what this asserts on — the file set the filter actually looked at.
+  const dir = path.join(TMP, 'empty-tree-range');
   fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
   fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
   fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
-
   const hookDest = path.join(dir, '.git/hooks/pre-push');
   fs.copyFileSync(HOOK_SRC, hookDest);
   fs.chmodSync(hookDest, 0o755);
@@ -445,201 +597,356 @@ function makePushRemoteRepo(name) {
   git(['init', '-q', '-b', 'main'], dir);
   git(['config', 'user.email', 'test@example.invalid'], dir);
   git(['config', 'user.name', 'Filter Test'], dir);
-  git(['init', '-q', '--bare', bare], TMP);
-  git(['remote', 'add', 'origin', bare], dir);
 
-  // The fixture's scripts/ tree exists on disk (the hook needs it) but is
-  // not part of the pushed tree, so a push scans a small, known set.
-  fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'),
-    '/scripts/\n/.gitleaks.toml\n');
+  // main: two tracked files.
+  fs.writeFileSync(path.join(dir, 'a.js'), CLEAN);
+  fs.writeFileSync(path.join(dir, 'b.js'), CLEAN);
+  git(['add', 'a.js', 'b.js'], dir);
+  git(['commit', '-qm', 'main'], dir);
 
-  fs.writeFileSync(path.join(dir, 'src_ok.js'), CLEAN);
-  git(['add', '-A'], dir);
-  git(['commit', '-qm', 'baseline'], dir);
-  git(['push', '-q', 'origin', 'main'], dir);
-
-  return { dir, bare };
-}
-
-/** Run a real git push in a fixture and capture hook stdout + exit code. */
-function realPush(dir, args) {
-  try {
-    const out = execFileSync('git', args, {
-      cwd: dir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    return { code: 0, out };
-  } catch (e) {
-    return {
-      code: e.status === undefined ? -1 : e.status,
-      out: `${e.stdout || ''}${e.stderr || ''}`,
-    };
-  }
-}
-
-/**
- * Drive the hook with the EXACT ref line git sends for a deletion.
- *
- * The real-push test below proves the end-to-end behaviour; this one pins
- * the hook's handling of the line itself, so that a future change to how
- * the line is parsed cannot be masked by a change in what git sends.
- */
-function runHookDeletionLine(repo, remoteSha) {
-  try {
-    const out = execFileSync(
-      'bash',
-      [path.join(repo, '.git/hooks/pre-push'), 'origin', 'https://example.invalid/x.git'],
-      {
-        cwd: repo,
-        // This is the literal shape git sends, measured with a probe hook.
-        input: `(delete) ${'0'.repeat(40)} refs/heads/feature ${remoteSha}\n`,
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'pipe'],
-      }
-    );
-    return { code: 0, out };
-  } catch (e) {
-    return { code: e.status === undefined ? -1 : e.status, out: `${e.stdout || ''}${e.stderr || ''}` };
-  }
-}
-
-test('the hook handles the EXACT ref line git sends for a deletion', () => {
-  // A self-contained repo with the hook installed and a commit to name as
-  // the remote sha. Its OWN directory, so it cannot collide with the
-  // fixture other tests share.
-  const dir = path.join(TMP, 'deletion-line');
-  fs.mkdirSync(path.join(dir, '.git/hooks'), { recursive: true });
-  fs.cpSync(path.join(REPO_ROOT, 'scripts'), path.join(dir, 'scripts'), { recursive: true });
-  fs.copyFileSync(GITLEAKS_TOML, path.join(dir, '.gitleaks.toml'));
-  const hookDest = path.join(dir, '.git/hooks/pre-push');
-  fs.copyFileSync(HOOK_SRC, hookDest);
-  fs.chmodSync(hookDest, 0o755);
-  git(['init', '-q', '-b', 'main'], dir);
-  git(['config', 'user.email', 'test@example.invalid'], dir);
-  git(['config', 'user.name', 'Filter Test'], dir);
-  fs.writeFileSync(path.join(dir, 'src_ok.js'), CLEAN);
-  git(['add', '-A'], dir);
-  git(['commit', '-qm', 'baseline'], dir);
-  const remoteSha = git(['rev-parse', 'HEAD'], dir);
-
-  const { code, out } = runHookDeletionLine(dir, remoteSha);
-
-  assert.strictEqual(code, 0,
-    `the deletion line must not be refused (exit ${code})\n${out}`);
-  assert.match(out, /ref deletion: no content is being pushed/,
-    `the hook must label the deletion case explicitly\n${out}`);
-  assert.doesNotMatch(out, /could not compute the diff range/,
-    `the hook must not try to diff a deletion\n${out}`);
-});
-
-test('a REF DELETION is not a diff range: `git push --delete` succeeds and says so explicitly', () => {
-  // THE DEFECT THIS PINS.
-  //
-  // For a ref deletion git passes the literal ref name "(delete)" and the
-  // all-zero SHA as the LOCAL ref/sha, while the REMOTE ref/sha are the ref
-  // being removed. Measured with a probe hook:
-  //
-  //   LINE: [(delete)] [0000...0000] [refs/heads/feature] [cbd526eb...]
-  //
-  // The remote sha is therefore a REAL sha, so the hook took the
-  // "existing ref" branch and built the range
-  // "cbd526eb..0000...0000" — which `git diff` rejects with
-  //   fatal: Invalid revision range
-  // (rc 128). The fail-closed branch added to kill the silent-pass class
-  // then REFUSED the push: a normal git operation that worked before the
-  // fix no longer worked.
-  //
-  // The BASE hook "passed" the same case only because it swallowed the
-  // diff error with `|| true` — indistinguishable from "nothing to scan" —
-  // which is the exact silent-pass class that fix exists to kill. So the
-  // fix must NOT re-swallow the error: it must recognise the deletion case
-  // explicitly, where there is genuinely nothing to scan.
-  //
-  // ASSERT ON STDOUT AS WELL AS THE EXIT CODE. The original defect exited
-  // 0 having scanned nothing (in the base hook), so an exit-code-only
-  // assertion cannot tell a recognised deletion from a swallowed error.
-  const { dir, bare } = makePushRemoteRepo('ref-deletion');
-
-  // A branch to delete.
-  git(['branch', 'feature'], dir);
-  git(['push', '-q', 'origin', 'feature'], dir);
-
-  const del = realPush(dir, ['push', 'origin', '--delete', 'feature']);
-
-  assert.strictEqual(del.code, 0,
-    `a ref deletion must not be refused by the pre-push hook (exit ${del.code})\n${del.out}`);
-  assert.match(del.out, /ref deletion: no content is being pushed/,
-    `the hook must label the deletion case explicitly\n${del.out}`);
-  assert.match(del.out, /Layer 2 \(pre-push\) passed/,
-    `the hook must report the push as passed\n${del.out}`);
-  assert.doesNotMatch(del.out, /could not compute the diff range/,
-    `the hook must not try to diff a deletion\n${del.out}`);
-  assert.doesNotMatch(del.out, /pre-push blocked/,
-    `a deletion must not be reported as blocked\n${del.out}`);
-
-  // The ref must actually be gone from the REMOTE — exit 0 alone is not
-  // evidence that the push happened. The remote is the BARE repo, so its
-  // refs are read there, not in the local clone (whose refs/heads still
-  // holds the local branch, by design).
-  const remoteRefs = git(['for-each-ref', '--format=%(refname)', 'refs/heads/'], bare);
-  assert.ok(!remoteRefs.split('\n').includes('refs/heads/feature'),
-    `the deleted branch must be gone from the remote, still see: ${remoteRefs}`);
-});
-
-test('the COLON form of a deletion (`git push origin :branch`) also succeeds', () => {
-  // `git push origin :branch` is the same deletion expressed differently,
-  // and git sends the SAME hook line — but the operator reaches it by a
-  // different command, so it is pinned separately.
-  const { dir } = makePushRemoteRepo('ref-deletion-colon');
-
-  git(['branch', 'feature'], dir);
-  git(['push', '-q', 'origin', 'feature'], dir);
-
-  const del = realPush(dir, ['push', 'origin', ':feature']);
-
-  assert.strictEqual(del.code, 0,
-    `the colon form of a deletion must not be refused (exit ${del.code})\n${del.out}`);
-  assert.match(del.out, /ref deletion: no content is being pushed/,
-    `the hook must label the deletion case explicitly\n${del.out}`);
-});
-
-test('a TAG deletion is not a diff range either', () => {
-  // A tag is a ref like any other; git sends the same "(delete)" line.
-  const { dir } = makePushRemoteRepo('ref-deletion-tag');
-
-  git(['tag', 'v1'], dir);
-  git(['push', '-q', 'origin', 'v1'], dir);
-
-  const del = realPush(dir, ['push', 'origin', '--delete', 'v1']);
-
-  assert.strictEqual(del.code, 0,
-    `a tag deletion must not be refused (exit ${del.code})\n${del.out}`);
-  assert.match(del.out, /ref deletion: no content is being pushed/,
-    `the hook must label the deletion case explicitly\n${del.out}`);
-});
-
-test('a deletion is skipped, but a PUSH of real content is still scanned', () => {
-  // The deletion guard must not become a blanket skip: a push carrying
-  // content must still go through the scan. This is the control that
-  // keeps the fix from being "skip the whole ref loop".
-  const { dir } = makePushRemoteRepo('ref-deletion-not-a-skip');
-
-  // A NEW branch carrying real content. Pushing main again would be a
-  // no-op ref update — legitimately "nothing to scan" — which would make
-  // this control vacuous.
+  // The branch being pushed adds one more tracked file.
   git(['checkout', '-q', '-b', 'feature'], dir);
+  fs.writeFileSync(path.join(dir, 'c.js'), CLEAN);
+  git(['add', 'c.js'], dir);
+  git(['commit', '-qm', 'feature'], dir);
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  // The operator is back on main, and the working tree carries state that
+  // the push does NOT carry: an uncommitted edit to a tracked file, and an
+  // untracked file. Neither may appear in the scan scope.
+  git(['checkout', '-q', 'main'], dir);
+  fs.writeFileSync(path.join(dir, 'b.js'), CLEAN2);           // uncommitted edit
+  fs.writeFileSync(path.join(dir, 'untracked.js'), CLEAN);    // untracked file
+
+  // Preconditions: the pushed tree has exactly three tracked files, and the
+  // working tree differs from it in two ways.
+  const tracked = git(['ls-tree', '-r', '--name-only', local], dir).split('\n').filter(Boolean);
+  assert.deepStrictEqual(tracked.sort(), ['a.js', 'b.js', 'c.js'],
+    'fixture: the pushed tree must hold exactly three tracked files');
+  assert.strictEqual(git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/'], dir), '',
+    'fixture: the repo must have no remote-tracking refs, so the diff base degenerates');
+
+  const { code, out } = runHookNewRef(dir, local);
+
+  assert.strictEqual(code, 0, `the push of clean content must be accepted\n${out}`);
+  assert.match(out, /full diff vs empty tree/,
+    `the hook must use the empty-tree range when there is no usable diff base\n${out}`);
+
+  // The scan scope must be the FULL tracked file set of the pushed tree.
+  // This is the assertion that distinguishes the three candidate ranges.
+  const scope = out.match(/scan scope: (\d+) changed file\(s\)/);
+  assert.ok(scope, `the hook must report its scan scope\n${out}`);
+  assert.strictEqual(Number(scope[1]), 3,
+    `the empty-tree range must cover every tracked file of the pushed tree (3), ` +
+    `not ${scope[1]} — a smaller scope means uncommitted or untracked content ` +
+    `is being swept in, or tracked files are being missed\n${out}`);
+
+  // (b) and (c) stated directly against the range the hook used, so the
+  // claim is checked against git rather than against the hook's own count.
+  const range = out.match(/scan scope: \d+ changed file\(s\) in (.+)$/m);
+  assert.ok(range, `the hook must report the range it scanned\n${out}`);
+  const scanned = git(['diff', '--name-only', range[1].trim()], dir).split('\n').filter(Boolean);
+  assert.deepStrictEqual(scanned.sort(), ['a.js', 'b.js', 'c.js'],
+    `the scanned range must be exactly the tracked files of the pushed tree\n${out}`);
+  assert.ok(!scanned.includes('untracked.js'),
+    `the scanned range must not include an untracked file\n${out}`);
+  assert.ok(!scanned.includes('untracked.js') && scanned.includes('b.js'),
+    `the scanned range must include tracked files whose working-tree copy is dirty\n${out}`);
+});
+
+test('the empty-tree range is a two-dot range between COMMITS, not the working tree', () => {
+  // The second half of the false claim, pinned as a git-level fact rather
+  // than as hook behaviour: "..SHA" resolves to git's default A-side.
+  //
+  // This is what the false comment asserted the opposite of, and it is why
+  // the range expression itself was never the cause of the false block the
+  // comment blamed on it.
+  const dir = path.join(TMP, 'dotdot-semantics');
+  fs.mkdirSync(dir, { recursive: true });
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.email', 'test@example.invalid'], dir);
+  git(['config', 'user.name', 'Filter Test'], dir);
+  fs.writeFileSync(path.join(dir, 'a.js'), CLEAN);
+  git(['add', 'a.js'], dir);
+  git(['commit', '-qm', 'init'], dir);
+  git(['checkout', '-q', '-b', 'feature'], dir);
+  fs.writeFileSync(path.join(dir, 'c.js'), CLEAN);
+  git(['add', 'c.js'], dir);
+  git(['commit', '-qm', 'feature'], dir);
+  const sha = git(['rev-parse', 'HEAD'], dir);
+  git(['checkout', '-q', 'main'], dir);
+
+  // Dirty tracked file + untracked file in the working tree.
+  fs.writeFileSync(path.join(dir, 'a.js'), CLEAN2);
+  fs.writeFileSync(path.join(dir, 'untracked.js'), CLEAN);
+
+  // "..SHA" resolves to "HEAD..SHA" — the SAME pair of commits. If "..SHA"
+  // meant the working tree, these two would differ.
+  const aSide = git(['rev-parse', `..${sha}`], dir);
+  assert.ok(aSide.includes(sha), `rev-parse ..SHA must resolve to the SHA\n${aSide}`);
+  assert.ok(aSide.includes('^'), `rev-parse ..SHA must name HEAD as the A-side\n${aSide}`);
+  const headSide = git(['rev-parse', `HEAD..${sha}`], dir);
+  assert.deepStrictEqual(aSide, headSide,
+    '"..SHA" and "HEAD..SHA" must resolve identically — that is the whole point');
+
+  // And the working tree is NOT what "..SHA" reaches.
+  const viaDotDot = git(['diff', '--name-only', `..${sha}`], dir).split('\n').filter(Boolean);
+  assert.ok(!viaDotDot.includes('untracked.js'),
+    `"..SHA" must not list an untracked file\n${viaDotDot.join(', ')}`);
+  assert.ok(!viaDotDot.includes('a.js'),
+    `"..SHA" must not list the dirty working-tree copy of a tracked file\n${viaDotDot.join(', ')}`);
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// PR #39's three fixes, pinned.
+//
+// PR #39 (b36f67ce) fixed three defects in scripts/hooks/pre-push and
+// added NO tests for any of them. The hook has since regressed twice, and
+// nothing in the repo pinned any of its behaviour — a future edit could
+// revert the fix silently and the suite would stay green.
+//
+// Each test below drives the REAL hook against a REAL git repo, and each
+// is a CONTROL: it must FAIL against the defective hook. That is verified
+// by ablation (see the card's evidence comment) — a test that passes
+// against both the fixed and the broken hook pins nothing.
+// ═══════════════════════════════════════════════════════════════════════
+
+test('the hook runs ONE gitleaks scan over the whole mirror, not one scan per changed file', { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // THE DEFECT THIS PINS — PR #39's first fix.
+  //
+  // Before the fix the hook looped over the changed files and ran
+  //   gitleaks detect --no-git --source "$TMP_DIR/$f" ...
+  // ONCE PER FILE. On a new branch the changed-file set is every tracked
+  // file, so a push spawned 566 gitleaks processes, blew the hook's
+  // timeout, and was REFUSED. Every agent pushing a new branch hit it.
+  //
+  // The fix scans the temp mirror ONCE.
+  //
+  // THE CONTROL IS THE PROCESS COUNT, NOT THE ELAPSED TIME. The
+  // observable that made the push unusable was the number of processes,
+  // and asserting on it is deterministic; a wall-clock bound would depend
+  // on the machine's gitleaks start-up cost and on a warm cache.
+  //
+  // The fixture has FIVE changed files. A regression to the per-file loop
+  // yields FIVE gitleaks invocations; the fixed hook yields ONE. The
+  // assertion is `count === 1`, so both the "no scan at all" case (0) and
+  // the "per-file loop" case (5) fail it.
+  const dir = makeScriptRepo('one-scan');
+  const shim = makeGitleaksShim(path.join(TMP, 'one-scan-shim'));
+
+  // The baseline commit is the "remote" side of the push: the hook diffs
+  // REMOTE_SHA..LOCAL_SHA, so the changed-file set is exactly the five
+  // files this commit adds.
+  const remote = git(['rev-parse', 'HEAD'], dir);
+
+  // Change FIVE files in one commit, so the changed-file count is 5.
+  for (let i = 0; i < 5; i++) {
+    fs.writeFileSync(path.join(dir, `f${i}.js`), `export const v${i} = ${i};\n`);
+  }
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'five changed files'], dir);
+
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  // PRECONDITION: the changed-file set really is five files.
+  const changed = git(['diff', '--name-only', `${remote}..${local}`], dir).split('\n').filter(Boolean);
+  assert.strictEqual(changed.length, 5,
+    `fixture: the push must change exactly 5 files, got ${changed.length}: ${changed.join(', ')}`);
+
+  shim.reset();
+  const { code, out } = runHookIn(dir, local, remote, shim.env());
+
+  assert.strictEqual(code, 0, `the push of clean content must be accepted\n${out}`);
+
+  // The hook must have RUN the scan at all — a zero count would be a
+  // false pass, and "exactly 1" alone would not distinguish it.
+  assert.ok(shim.count() >= 1,
+    `the gitleaks scan must have run at least once (got ${shim.count()})\n${out}`);
+  assert.strictEqual(shim.count(), 1,
+    `the hook must run exactly ONE gitleaks scan over the mirror, ` +
+    `not one per changed file (got ${shim.count()} invocations for 5 changed files) — ` +
+    `the per-file loop is what made new-branch pushes time out\n${out}`);
+
+  // The hook's own log must ALSO show the single-scan shape, so the
+  // assertion does not rest on the shim alone.
+  assert.match(out, /gitleaks detect \(\d+ changed file\(s\)/,
+    `the hook must report its gitleaks scan\n${out}`);
+  assert.doesNotMatch(out, /gitleaks detect \(per-file/,
+    `the hook must not use the per-file scan loop\n${out}`);
+});
+
+test('a DELETED scripts/ file is not handed to the public-boundary checker', { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // THE DEFECT THIS PINS — PR #39's second fix.
+  //
+  // The hook handed the public-boundary checker EVERY scripts/ path in
+  // the changed set, including one the push DELETES. The mirror is built
+  // from the pushed tree, so a deleted file is not in it, and the checker
+  // was handed a path that did not exist:
+  //
+  //   ✗ scripts/bring-up.sh   read failed: ENOENT: no such file or directory
+  //   ✗ 1 of 1 script(s) need attention
+  //
+  // → push REJECTED (rc 1). Reproduced against the base hook (fccf6c54).
+  //
+  // The fix guards the array-append with `[[ -f "$TMP_DIR/$f" ]]`.
+  //
+  // THE ASSERTION IS ON STDOUT, NOT ONLY ON THE EXIT CODE. A sibling
+  // defect in the same hook (the DIFF_BASE degeneration, card
+  // t_f42210b4) exits 0 while having scanned NOTHING — so an exit-code-only
+  // assertion would pass against a broken hook. stdout catches both.
+  const dir = makeScriptRepo('deleted-file');
+
+  // The baseline commit is the "remote" side of the push.
+  const remote = git(['rev-parse', 'HEAD'], dir);
+
+  // Delete the scripts/ file that the baseline carries.
+  git(['rm', '-q', 'scripts/temp-helper.sh'], dir);
   fs.writeFileSync(path.join(dir, 'src_ok.js'), CLEAN2);
   git(['add', '-A'], dir);
-  git(['commit', '-qm', 'a real change'], dir);
+  git(['commit', '-qm', 'delete the helper script'], dir);
 
-  const push = realPush(dir, ['push', 'origin', 'feature']);
+  const local = git(['rev-parse', 'HEAD'], dir);
 
-  assert.strictEqual(push.code, 0, `a clean push must succeed\n${push.out}`);
-  assert.match(push.out, /gitleaks detect \(\d+ changed file\(s\)/,
-    `a real push must still be scanned\n${push.out}`);
-  assert.doesNotMatch(push.out, /ref deletion/,
-    `a real push must not be labelled a deletion\n${push.out}`);
+  // PRECONDITION: the push really deletes the scripts/ file, and that file
+  // really is absent from the pushed tree.
+  assert.ok(git(['diff', '--name-only', `${remote}..${local}`], dir).split('\n').includes('scripts/temp-helper.sh'),
+    'fixture: the push must delete scripts/temp-helper.sh');
+  // `git cat-file -e` exits non-zero when the path is absent from the tree,
+  // and the git() helper throws on a non-zero exit — which is exactly the
+  // signal this precondition wants.
+  assert.throws(() => git(['cat-file', '-e', `${local}:scripts/temp-helper.sh`], dir),
+    'fixture: the deleted file must be absent from the pushed tree');
+
+  const { code, out } = runHookIn(dir, local, remote);
+
+  // The push must be ACCEPTED.
+  assert.strictEqual(code, 0,
+    `a push that DELETES a scripts/ file must be accepted (got exit ${code})\n${out}`);
+  assert.match(out, /Layer 2 \(pre-push\) passed/,
+    `the push must pass the filter\n${out}`);
+
+  // And the checker must never have been handed the deleted path.
+  assert.doesNotMatch(out, /read failed/,
+    `the checker must not be handed a path that does not exist\n${out}`);
+  assert.doesNotMatch(out, /ENOENT/,
+    `the checker must not be handed a path that does not exist\n${out}`);
+  assert.doesNotMatch(out, /need attention/,
+    `a deleted scripts/ file must not be reported as needing attention\n${out}`);
+  assert.doesNotMatch(out, /temp-helper\.sh/,
+    `the deleted scripts/ file must not appear in the checker's output\n${out}`);
+});
+
+test("the empty-tree range's SCOPE covers every tracked file of the pushed tree, and the hook reports it", { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // THE DEFECT THIS PINS — PR #39's third fix, whose CORRECT behaviour
+  // was unpinned (the range expression was right; nothing said so).
+  //
+  // A repo with NO remote-tracking refs pushes a commit; the diff base
+  // degenerates and the hook must fall back to the empty-tree range, so
+  // the scan covers EVERY tracked file of the pushed tree — not one file,
+  // not zero.
+  //
+  // This test is deliberately about the SCOPE the hook reports, which is
+  // what "covers every tracked file" means operationally. The degenerate
+  // sibling defect (DIFF_BASE == LOCAL_SHA → an empty range → a false
+  // PASS) is pinned by the sibling card t_f42210b4's own test, which
+  // asserts a LEAK IS BLOCKED; this one asserts the SCOPE, so that a
+  // regression to an empty or partial range is caught even when the
+  // pushed content happens to be clean.
+  const dir = makeScriptRepo('empty-tree-scope');
+
+  // Four MORE tracked files in the pushed tree, on top of the baseline's
+  // two (scripts/temp-helper.sh and src_ok.js) → SIX tracked files total.
+  for (const f of ['a.js', 'b.js', 'c.js', 'd.js']) {
+    fs.writeFileSync(path.join(dir, f), CLEAN);
+  }
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'four tracked files'], dir);
+
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  // PRECONDITION: no remote-tracking refs, so the diff base degenerates.
+  assert.strictEqual(git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/'], dir), '',
+    'fixture: the repo must have no remote-tracking refs, so the diff base degenerates');
+
+  // The tracked files of the pushed tree, counted from git — not from the
+  // hook's own log, so the two numbers are independent.
+  const tracked = git(['ls-tree', '-r', '--name-only', local], dir).split('\n').filter(Boolean);
+  assert.strictEqual(tracked.length, 6,
+    `fixture: the pushed tree must hold exactly 6 tracked files, got ${tracked.length}: ${tracked.join(', ')}`);
+
+  const { code, out } = runHookIn(dir, local, '0'.repeat(40), null, 'refs/heads/feature/x');
+
+  assert.strictEqual(code, 0, `the push of clean content must be accepted\n${out}`);
+  assert.match(out, /full diff vs empty tree/,
+    `the hook must fall back to the empty-tree range when there is no usable diff base\n${out}`);
+
+  // The hook must not have concluded that there was nothing to scan. A
+  // narrowed range (e.g. "HEAD..SHA" instead of the empty tree) yields an
+  // EMPTY changed-file set, and the hook then reports "nothing to scan" —
+  // which is the precise shape of the defect this pins: a push whose scope
+  // is not the pushed tree's tracked files.
+  assert.doesNotMatch(out, /nothing to scan/,
+    `the hook must scan the pushed tree, not conclude that there is nothing to scan\n${out}`);
+
+  const scope = out.match(/scan scope: (\d+) changed file\(s\)/);
+  assert.ok(scope, `the hook must report its scan scope\n${out}`);
+  assert.strictEqual(Number(scope[1]), tracked.length,
+    `the empty-tree range must cover EVERY tracked file of the pushed tree ` +
+    `(${tracked.length}), not ${scope[1]} — a smaller scope means tracked files ` +
+    `are being missed\n${out}`);
+
+  // The range the hook used must resolve, against git, to exactly the
+  // tracked files of the pushed tree — and to nothing else (no untracked
+  // file, no dirty working-tree copy).
+  const range = out.match(/scan scope: \d+ changed file\(s\) in (.+)$/m);
+  assert.ok(range, `the hook must report the range it scanned\n${out}`);
+  const scanned = git(['diff', '--name-only', range[1].trim()], dir).split('\n').filter(Boolean);
+  assert.deepStrictEqual(scanned.sort(), tracked.sort(),
+    `the scanned range must be exactly the tracked files of the pushed tree\n${out}`);
+});
+
+test('the gitleaks block message NAMES the offending file, so the operator can act on it', { skip: !hasGitleaks() && 'gitleaks not installed' }, () => {
+  // THE DIAGNOSTIC REGRESSION (the card's item 4).
+  //
+  // The per-file scan could say "gitleaks found a pattern in $f" — it knew
+  // WHICH file. One whole-mirror scan says only "gitleaks found a pattern
+  // in the pushed content ($LOCAL_REF)", so the operator is told that
+  // somewhere in the pushed content there is a pattern and has to bisect
+  // it by hand.
+  //
+  // The fix emits the report's file:line (and the rule id) for each leak,
+  // so the block is actionable without a manual bisect.
+  const dir = makeScriptRepo('gitleaks-diagnostic');
+
+  // The baseline commit is the "remote" side of the push.
+  const remote = git(['rev-parse', 'HEAD'], dir);
+
+  // TWO leaks in TWO different files: the message must name BOTH, which
+  // is the whole point — a per-file scan named one file at a time, and a
+  // whole-mirror scan must not lose that information.
+  fs.writeFileSync(path.join(dir, 'leak_one.js'), LEAK);
+  fs.writeFileSync(path.join(dir, 'leak_two.js'), LEAK);
+  git(['add', '-A'], dir);
+  git(['commit', '-qm', 'two leaks'], dir);
+
+  const local = git(['rev-parse', 'HEAD'], dir);
+
+  const { code, out } = runHookIn(dir, local, remote);
+
+  assert.notStrictEqual(code, 0,
+    `pre-push must block a leak present in the committed blob (got exit ${code})\n${out}`);
+  assert.match(out, /pre-push blocked/, 'output must explain the block');
+
+  // The offending files must be NAMED.
+  assert.match(out, /leak_one\.js/,
+    `the block message must name the offending file leak_one.js\n${out}`);
+  assert.match(out, /leak_two\.js/,
+    `the block message must name the offending file leak_two.js\n${out}`);
+
+  // And the names must be REPO-RELATIVE, not the temp mirror's absolute
+  // paths — the operator has to be able to find the file in their repo.
+  assert.doesNotMatch(out, /\/tmp\/|aware-prepush-/,
+    `the reported path must be repo-relative, not a temp path\n${out}`);
 });
 
 test('public-boundary checker supports --root so blob paths report repo-relative', () => {

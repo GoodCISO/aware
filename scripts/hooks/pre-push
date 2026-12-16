@@ -122,6 +122,34 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
     # The empty tree is used AS A REVISION so the range is
     # "empty-tree..LOCAL_SHA" rather than "HEAD..LOCAL_SHA": the empty tree
     # has no parent, so the diff covers every tracked file of the pushed tree.
+    #
+    # NOTE ON GIT SEMANTICS, because this has been got wrong before: a
+    # leading ".." is NOT the working tree. "..SHA" resolves to git's default
+    # A-side, i.e. "..SHA" == "HEAD..SHA" — a two-dot range between two
+    # COMMITS. The working tree is only reachable as `git diff <rev>` (a
+    # single revision, no ".."), which is a different argument form.
+    #
+    # Measured, with a dirty tracked file and an untracked file both present:
+    #   git diff --name-only ..SHA   -> listed NEITHER of them
+    #   git diff --name-only SHA     -> listed the dirty tracked file
+    # An earlier version of this comment asserted the opposite (that "..SHA"
+    # sweeps in uncommitted working-tree changes), and that false statement
+    # shipped into main.
+    #
+    # WHAT THE 14-FILE SYMPTOM ACTUALLY WAS. A clean five-file push reported
+    # 14 changed files, and the public-boundary check then failed with
+    # "read failed: ENOENT" for a file the mirror never contained. Reproduced:
+    # the extra files were COMMITTED files on the base branch that the pushed
+    # commit did not descend from — "HEAD..SHA" spans a DIVERGED history, so
+    # it also lists everything main gained after the branch point. In the
+    # reproduction: 5 branch files + 9 files main gained = 14. No
+    # uncommitted content was involved at all.
+    #
+    # And the file the checker could not read was DELETED in the pushed tree,
+    # not untracked: it was tracked on the base commit and removed in the
+    # pushed commit, so the mirror (built from the pushed tree) does not
+    # contain it. A deleted file is a legitimately different file set, and
+    # it is handled by the mirror's own existence check — not by the range.
     EMPTY_TREE_SHA="$(git hash-object -t tree /dev/null 2>/dev/null || true)"
     [[ -z "$EMPTY_TREE_SHA" ]] && EMPTY_TREE_SHA="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # well-known empty-tree SHA
 
@@ -203,6 +231,11 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
 
     # ── Materialise the pushed blobs ───────────────────────────────────
     # Everything scanned from here on is the content that will be pushed.
+    #
+    # The scan SCOPE is printed unconditionally (not only when gitleaks is
+    # installed), so the file set the filter actually looked at is visible in
+    # the log — and assertable by a test — on every machine.
+    echo "    -> scan scope: $(echo "$CHANGED_FILES" | wc -l | tr -d ' ') changed file(s) in $RANGE_OR_TREE"
     while IFS= read -r f; do
         [[ -z "$f" ]] && continue
         # A file deleted in this diff has no blob to scan.
@@ -261,12 +294,48 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
         # and LAN-IP regex patterns - a relative-path --source would
         # cause gitleaks to match its own rule definitions against
         # themselves.
+        # The report path lives OUTSIDE the scanned mirror: $TMP_DIR is the
+        # --source root, and a report file written inside it would be a file
+        # gitleaks had not scanned (it is written after the scan) and would
+        # make the mirror's contents depend on the scan's own output.
+        GITLEAKS_REPORT="$TMP_ROOT/gitleaks-report-$REF_INDEX.json"
+        rm -f "$GITLEAKS_REPORT"
         if ! gitleaks detect --no-git \
                 --source "$TMP_DIR" \
                 --config "$REPO_ROOT/.gitleaks.toml" \
-                --redact --no-banner --exit-code 1 >/dev/null 2>&1; then
+                --redact --no-banner --exit-code 1 \
+                --report-format json --report-path "$GITLEAKS_REPORT" >/dev/null 2>&1; then
             echo ""
             echo "✗ pre-push blocked: gitleaks found a pattern in the pushed content ($LOCAL_REF)."
+            # NAME THE OFFENDING FILES. The per-file scan this replaced could
+            # say "gitleaks found a pattern in $f"; one whole-mirror scan
+            # cannot, so without this the operator is told only that SOMEWHERE
+            # in the pushed content there is a pattern, and has to bisect it
+            # by hand. The report carries the file, the line and the rule.
+            if [[ -s "$GITLEAKS_REPORT" ]]; then
+                while IFS= read -r leak_line; do
+                    [[ -z "$leak_line" ]] && continue
+                    echo "    ✗ $leak_line"
+                done < <(node -e '
+const fs = require("fs");
+// With `node -e SCRIPT arg1 arg2`, argv is [node, arg1, arg2] — there is
+// no script path, so the first user argument is argv[1], not argv[2].
+const a = process.argv.slice(1);
+const report = a[0];
+const root = a[1] || "";
+let data = null;
+try { data = JSON.parse(fs.readFileSync(report, "utf8")); } catch (e) { process.exit(0); }
+if (!Array.isArray(data)) process.exit(0);
+const seen = new Set();
+for (const r of data) {
+  if (!r || typeof r.File !== "string") continue;
+  let f = r.File;
+  if (root && f.indexOf(root + "/") === 0) f = f.slice(root.length + 1);
+  const line = f + ":" + (r.StartLine || 0) + " (" + (r.RuleID || "rule") + ")";
+  if (!seen.has(line)) { seen.add(line); console.log(line); }
+}
+' "$GITLEAKS_REPORT" "$TMP_DIR" 2>/dev/null || true)
+            fi
             echo "  See .gitleaks.toml for the rule that fired."
             FAILED=1
         fi

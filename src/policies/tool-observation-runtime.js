@@ -46,7 +46,7 @@
 
 'use strict';
 
-const { ToolObservationProxy } = require('./tool-observation-proxy');
+const { ToolObservationProxy, createToolObservationProxy } = require('./tool-observation-proxy');
 const { getToolCatalog } = require('./tool-catalog');
 const { getShadowDetector } = require('./shadow-detector');
 const { getToolAuditLogger } = require('./tool-audit-logger');
@@ -197,7 +197,29 @@ class ToolObservationRuntime {
       ? config.enableATLASAnnotation === true
       : envFlag('AWARE_ATLAS_ANNOTATION_ENABLED');
 
-    this.proxy = config.proxy || new ToolObservationProxy({
+    // The FACTORY builds the proxy, not `new ToolObservationProxy(...)`.
+    //
+    // `createToolObservationProxy` is the function the card names: "every
+    // hit outside docs/ and test/ is the definition itself or the
+    // re-export in src/policies/index.js" — it had NO caller. Building
+    // the proxy here with the constructor left the factory dead, and a
+    // dead factory is a factory whose bugs nobody can reach: the
+    // hand-picked option list that dropped the annotation toggles was
+    // still in it.
+    //
+    // The factory now forwards the WHOLE config, so every toggle the
+    // caller sets reaches the constructor.
+    this.proxy = config.proxy || createToolObservationProxy({
+      // Every constructor option is forwarded by reference FIRST, so a
+      // new toggle does not have to be added here to be reachable. A
+      // toggle the runtime does not name is a toggle that cannot be
+      // turned on — which is how `enableAST10Annotation` was dead in the
+      // factory before this was fixed, and how the
+      // credential-classification toggle died in
+      // `createToolObservationProxy`.
+      ...config,
+      // The four values the runtime owns are then set explicitly, so
+      // they win over anything `config` carried.
       toolRegistry: config.toolRegistry || getToolCatalog(),
       shadowDetector: config.shadowDetector || getShadowDetector(),
       auditLogger: this.auditLogger,
@@ -431,6 +453,20 @@ function getToolObservationRuntime(config = {}) {
 }
 
 /**
+ * Is the process-wide runtime constructed YET?
+ *
+ * A cheap, side-effect-free probe for the health surface: it answers
+ * "is the observer wired?" WITHOUT constructing it. `getToolObservationRuntime`
+ * constructs on first use, so calling it to probe would change the state
+ * being probed.
+ *
+ * @returns {boolean} True when the process-wide runtime already exists.
+ */
+function isToolObservationRuntimeConstructed() {
+  return runtimeInstance !== null;
+}
+
+/**
  * Drop the process-wide runtime.
  *
  * Only for tests: a test that needs a fresh runtime (or a test that needs
@@ -444,6 +480,7 @@ module.exports = {
   ToolObservationRuntime,
   createToolObservationRuntime,
   getToolObservationRuntime,
+  isToolObservationRuntimeConstructed,
   resetToolObservationRuntime,
   createAuditSink,
   envList,

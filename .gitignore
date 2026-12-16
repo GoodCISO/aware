@@ -92,6 +92,27 @@ src/data/agents.json
 *.orig
 *.rej
 
+# Local-only document trees — NEVER committed, NEVER published.
+#
+# These hold material that is deliberately not public: the pitch deck, the
+# seed-fund pitch and the conference submission under docs/investor/, plus
+# working documents that were never reviewed for publication. They are
+# gitignored so they cannot reach a remote by accident, and the
+# publication gates (scripts/hooks/pre-push rule 4, scripts/prepack-guard.mjs,
+# scripts/check-publication-surface.mjs) block them independently, so the
+# gate still holds if one of these entries is edited away.
+#
+# Publishing one is a deliberate act: add the EXACT path to
+# scripts/public-publish-allowlist.txt in a reviewed commit.
+docs/investor/
+docs/research/
+docs/design/
+docs/private/
+
+# Backup written by scripts/prepack-guard.mjs while it narrows the npm
+# "files" array. Regeneratable; must never be committed.
+.prepack-files-backup.json
+
 # Private audit working notes (per-integration handoff docs)
 SECURITY-FINDINGS-INTEGRATION-*.md
 SECURITY-FINDINGS-*.md

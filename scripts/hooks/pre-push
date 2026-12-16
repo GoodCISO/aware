@@ -504,6 +504,65 @@ for (const r of data) {
             FAILED=1
         fi
     fi
+
+    # ── Rule 4: local-only document trees (docs/investor/** and friends) ──
+    # Added 2026-11-11 for work item t_8af1dea6 (audit finding t_62a46886).
+    #
+    # The audit REPRODUCED that this hook let `docs/investor/**` through to
+    # a public remote: the hook's only three content rules are
+    # docs/audits/*.md host paths, STATUS.md, and src/data/*.json — none
+    # of them match this tree.
+    #
+    # The rule is deliberately NOT left to gitleaks. The audit showed the
+    # gitleaks host-path rule is incidental here: it fires on the
+    # `/Users/...` string inside the HTML and the .py, MISSES the .pptx
+    # entirely (binary content), and would not stop a host-path-free
+    # pitch at all. A path rule blocks the whole tree regardless of what
+    # the content happens to contain.
+    #
+    # The path rules live in scripts/publication-surface.mjs so the git
+    # channel and the npm channel cannot drift apart. The allowlist is
+    # read from the TREE BEING PUSHED, not from the working tree, so the
+    # reviewed decision travels with the commit that authorises it.
+    #
+    # The rule inspects the FULL TREE of the pushed commit, not just the
+    # changed files. Changed-files alone would let a file already present
+    # on the branch through to a SECOND remote (e.g. pushed to the private
+    # gitea remote first, then to the public GitHub remote) — at which
+    # point the diff range is empty and nothing is checked.
+    PUBLICATION_SURFACE="$REPO_ROOT/scripts/publication-surface.mjs"
+    if [[ -f "$PUBLICATION_SURFACE" ]]; then
+        # Materialise the allowlist AS IT EXISTS IN THE PUSHED TREE, into a
+        # directory of its own so it cannot collide with the mirrored blob
+        # of the same path (which the loop above may already have written).
+        SURFACE_DIR="$TMP_ROOT/surface-$REF_INDEX"
+        mkdir -p "$SURFACE_DIR"
+        ALLOWLIST_BLOB="$SURFACE_DIR/public-publish-allowlist.txt"
+        if git cat-file -e "$LOCAL_SHA:scripts/public-publish-allowlist.txt" 2>/dev/null; then
+            git show "$LOCAL_SHA:scripts/public-publish-allowlist.txt" > "$ALLOWLIST_BLOB" 2>/dev/null || true
+        fi
+        # The full tree of the pushed commit, as a path list.
+        TREE_LIST="$SURFACE_DIR/tree-paths.txt"
+        git ls-tree -r --name-only "$LOCAL_SHA" > "$TREE_LIST" 2>/dev/null || true
+        if ! node "$PUBLICATION_SURFACE" --check-paths "$TREE_LIST" \
+                --allowlist "$ALLOWLIST_BLOB" --json > "$SURFACE_DIR/surface.json" 2>/dev/null; then
+            echo ""
+            echo "✗ pre-push blocked: local-only document tree in the pushed tree ($LOCAL_REF)."
+            node -e '
+                const fs = require("fs");
+                let report;
+                try { report = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { process.exit(0); }
+                for (const v of (report.violations || [])) {
+                    console.log("    " + v.path + " — " + v.reason);
+                }
+            ' "$SURFACE_DIR/surface.json"
+            echo "  These paths are local-only. If publication is intended, add the exact"
+            echo "  path to scripts/public-publish-allowlist.txt in a reviewed commit first."
+            FAILED=1
+        fi
+    else
+        echo "    (publication-surface checker not found at $PUBLICATION_SURFACE — rule 4 not evaluated)"
+    fi
 done
 
 if [[ $FAILED -eq 1 ]]; then

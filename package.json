@@ -59,7 +59,16 @@
     "CHANGELOG.md",
     "package.json",
     "config/rlm.yaml",
-    "config/rlm.schema.json"
+    "config/rlm.schema.json",
+    "!docs/investor/",
+    "!docs/research/",
+    "!docs/design/",
+    "!docs/private/",
+    "!*.bak",
+    "!*.orig",
+    "!*.rej",
+    "!*.tmp",
+    "!*.swp"
   ],
   "main": "src/index.js",
   "scripts": {
@@ -92,7 +101,9 @@
     "publish:guard": "node scripts/publish-guard.mjs",
     "prepublishOnly": "node scripts/publish-guard.mjs --tag v$(node -p \"require('./package.json').version\") --audit-worktree",
     "test:acs": "node --test --test-force-exit 'test/unit/acs/*.test.js'",
-    "verify:acs": "bash scripts/verify-acs-conformance.sh"
+    "verify:acs": "bash scripts/verify-acs-conformance.sh",
+    "prepack": "node scripts/prepack-guard.mjs",
+    "postpack": "node scripts/prepack-guard.mjs --restore"
   },
   "keywords": [
     "cluster",

@@ -79,13 +79,13 @@ Three constraints follow, and each is a test:
 
 ### 2.2.1 The RECORD is bounded; the DIGEST is not
 
-`types` is bounded to 64 names because it is what the RECORD carries. The digest is computed over the **full** type set, not the projection.
+`types` is bounded to 64 names because it is what the RECORD carries. The digest is computed over the **full sampled** type set, not the projection.
 
 This distinction is load-bearing, and getting it wrong is a defect that reports a real change as no change. If the digest were computed over the projection, then two states with the same 64-name projection but different type sets would hash identically — and the bounded projection would be deciding what "unchanged" means. A reader would be told "nothing changed" about a state whose type set measurably changed, and the flags that exist to expose exactly that (`types_total`, `types_truncated`) would be in neither the digest nor the record, so they would expose nothing.
 
-The bound that matters lives in the **record**, not in the detection. The digest stays a fixed-size hash, so the full type set never reaches the chain — only its digest does. This is ADR-085 D2's own rule ("the digest is computed over the full set, not the projection"), adopted here rather than waited for: the v1 record must be honest until v2 lands.
+The bound that matters lives in the **record**, not in the detection. The digest stays a fixed-size hash, so the full sampled type set never reaches the chain — only its digest does. This is ADR-085 D2's own rule ("the digest is computed over the full set, not the projection"), adopted here rather than waited for, and in this ADR "the full set" means the full SAMPLED set — the same scope §2.2.3 gives the delta's difference — so the v1 record must be honest until v2 lands.
 
-The digest's pre-image also carries `types_total`. It is **redundant** with the full set — the count of distinct types is determined by the set — and it is kept for two reasons that are about the record rather than about collision-resistance: it is the field a reader can check by eye, and it puts the count in the same pre-image as the set it describes, so anyone recomputing a digest by hand does not have to count the set themselves. The load-bearing field is the full set: a pre-image carrying `types_total` alone would still collide, because the count does not identify the set.
+The digest's pre-image also carries `types_total`. It is **redundant** with the full sampled set — the count of distinct types is determined by the set — and it is kept for two reasons that are about the record rather than about collision-resistance: it is the field a reader can check by eye, and it puts the count in the same pre-image as the set it describes, so anyone recomputing a digest by hand does not have to count the set themselves. The load-bearing field is the full sampled set: a pre-image carrying `types_total` alone would still collide, because the count does not identify the set.
 
 Redundancy is not the same as harmlessness, and the distinction matters to anyone reading this table. Removing `types_total` from the pre-image does **not** weaken the digest's ability to tell two states apart — two states with different **sampled** type sets still cannot collide — so no collision-covering test fails. It **does** change every digest value, so a digest written under one pre-image is not reproducible under the other. That makes `types_total` part of the **version boundary** recorded in §7.1, and it is why it cannot be dropped from an already-published version.
 
@@ -99,16 +99,16 @@ The fingerprint's `types_total` and `types_truncated` are not only on the in-mem
 
 A flag on an in-memory value that never reaches the record is a flag that no reader can see, and "a reader can tell 'the type set is bounded' from 'the type set changed'" is a claim about the RECORD, not about the module. Both sides are carried because the delta is a comparison: a bound on **one** side is enough to change what the delta can mean, and a reader cannot infer which side was truncated from a single flag.
 
-### 2.2.3 The DELTA is computed over the full type sets, and its projection says so
+### 2.2.3 The DELTA is computed over the full SAMPLED type sets, and its projection says so
 
-The delta's type difference is the difference of the two states' **full** type sets. The **names** it carries are projected — the 64 lexicographically smallest names of the true difference — and the projection travels with the delta's **true count** and a **truncation flag**:
+The delta's type difference is the difference of the two states' **full sampled** type sets — that is, the complete distinct-type sets collected over the fingerprint's `MAX_ITEMS` (512) sample, and **not** their 64-name projections. The **names** it carries are projected — the 64 lexicographically smallest names of the true difference — and the projection travels with the delta's **true count** and a **truncation flag**:
 
 | Field | Meaning |
 |---|---|
 | `types_added` | the 64 smallest names of the types present in the after state and not in the before state |
 | `types_removed` | the 64 smallest names of the types present in the before state and not in the after state |
-| `types_added_count` | how many types were **really** added — the count over the full sets, not `types_added.length` |
-| `types_removed_count` | how many types were **really** removed |
+| `types_added_count` | how many types were **really** added — the count over the full sampled sets, not `types_added.length` |
+| `types_removed_count` | how many types were **really** removed — the count over the full sampled sets |
 | `types_added_truncated` | whether `types_added` is a projection of a larger difference |
 | `types_removed_truncated` | whether `types_removed` is a projection of a larger difference |
 
@@ -191,12 +191,18 @@ The register's 1.7.8 entry is updated to describe exactly what now exists and ex
 > **1.7.8 Post-action verification (local, first-party, diagnostic)** — observes whether an authorised action had the effect it was expected to have
 > **PARTIALLY IMPLEMENTED**
 > `src/policies/effect-verifier.js` fingerprints the state a tool call affected, before and after, and reports the difference as evidence in the decision chain (`action.type = 'effect_verification'`, with the delta, the direction, and the per-side `types_total` / `types_truncated` in `action.parameters`). It is **diagnostic and fail-open**: it never blocks the call, and a broken observer produces no claim rather than a false one. The fingerprint is bounded and structural and carries **no content** — an audit record must not become a copy of the data the policy engine was protecting.
-> **The wiring is present in `src/policies/tool-observation-proxy.js` §5z, but the proxy has no runtime caller** — the same status ADR-080 records for the AST06/ATLAS annotation path. Nothing constructs it in the deployed entry points today, so the capability is implemented and NOT YET EXERCISED IN PRODUCTION.
+> **The wiring is present in `src/policies/tool-observation-proxy.js` §5z, and the proxy now HAS a runtime caller**: `src/policies/tool-observation-runtime.js` constructs it once per process and the ACS tool-call intervention points (`POST /api/acs/evaluate` with `pre_tool_call` / `post_tool_call`) route through it. The `tool_dispatch` chain record it writes is the event shape the AST10 and ATLAS mappers key their rules on, so the annotation branch is reachable at runtime for the first time.
+>
+> **The observation is ADVISORY.** It records and annotates; it never denies and never changes the ACS engine's verdict. The gateway's `observeAndForward` — which denies an unregistered tool — is a separate path and is not what the runtime uses. The reason is ADR-040: the observer fails OPEN, and a second hidden gate would be a design change that needs its own ADR.
+>
+> **The effect verification still needs a caller-supplied `observeState`.** Without an observer there is nothing to compare, and the verification reports `NOT_APPLICABLE` rather than guessing — so the capability is exercised for the DISPATCH path (the record, the shadow detection, the credential classification, the annotations) but the BEFORE/AFTER comparison itself only produces evidence for a host that supplies an observer. Measured 2026-12-08: no caller in `src/` supplies `observeState`, so on every path today the comparison itself produces no evidence. The default-image API gateway has no tool executor of its own, so it has nothing to observe: AWARE observes the call, not the target's state.
 > **This is NOT target-side enforcement (1.7.3) and NOT independent execution verification (1.7.4).** Both remain ROADMAP. It reads state the caller already has access to; it does not ask the target to attest and does not confirm anything with a third party.
 
-### 4.1 On the proxy having no runtime caller
+### 4.1 The proxy's runtime caller (RESOLVED 2026-12-08)
 
-The effect verification is implemented, tested and wired into the observation proxy — and the observation proxy is not yet instantiated anywhere in the deployed path. ADR-080 recorded the same for the annotation hooks.
+> **Status: RESOLVED for the tree AND, since ADR-095 (2026-12-10), exercised in the deployed coordinator stack on `/coordinate`.** The proxy now has a runtime caller. The text below is kept because it records HOW the gap was closed and WHY the gap existed — a reader who wants to know whether the capability is exercised must be able to check the wiring rather than take this ADR's word for it. **Read §4.2.1 before claiming the capability is "exercised in production": as of ADR-095 the deployed coordinator observes announced tool calls, but the ACS route is still not mounted, and the effect-verification _finding_ still needs a host-supplied `observeState`.**
+
+The effect verification was implemented, tested and wired into the observation proxy — and the observation proxy was not instantiated anywhere in the deployed path. ADR-080 recorded the same for the annotation hooks.
 
 "Deployed path" needs to be enumerated, because the repository builds more than one image and the entry points differ in what they reach. The images and their commands are:
 
@@ -214,11 +220,89 @@ The default image's entry point does reach the module: `src/api/index.js` requir
 
 (The npm package's own `main`, `src/index.js`, also reaches the module — it requires `src/api/index.js` — but it is a library entry point, not an image command.)
 
-**Loading the module is not instantiating it.** The default image loads `tool-observation-proxy.js` into the module cache, but nothing in `src/` ever constructs the proxy: the only construction sites in the tree are the factory `createToolObservationProxy` (`src/policies/tool-observation-proxy.js:1401`), which has no caller in `src/`, and the `new ToolObservationProxy(...)` calls in `test/`. So the conclusion is unchanged — the capability is implemented and **NOT YET EXERCISED IN PRODUCTION** — but the reason is precisely "never instantiated", not "never reached".
+**Loading the module is not instantiating it.** *(SUPERSEDED 2026-12-08 — see §4.2. The paragraph below records the state as of this ADR's writing; the proxy now HAS a runtime caller in the default image, and the capability is exercised there. It is NOT yet exercised by the DEPLOYED gateway + coordinator stack, which does not mount the ACS route — see §4.2.1. The reasoning is kept because it is what the gap was, and how it was found.)* The default image loads `tool-observation-proxy.js` into the module cache, but nothing in `src/` ever constructs the proxy: the only construction sites in the tree are the factory `createToolObservationProxy` (`src/policies/tool-observation-proxy.js:1401`), which has no caller in `src/`, and the `new ToolObservationProxy(...)` calls in `test/`. So the conclusion is unchanged — the capability is implemented and **NOT YET EXERCISED IN PRODUCTION** — but the reason is precisely "never instantiated", not "never reached".
 
 This is pre-existing and it is **not** a reason to withdraw the capability: the code is correct, the tests exercise it directly, and the proxy is the designated observation point for exactly this kind of evidence. But it **is** a reason the register must not say the gateway is doing it. Hence the second paragraph above.
 
-Wiring the proxy into a runtime path is a separate piece of work, and it is not this ADR's job.
+Wiring the proxy into a runtime path is a separate piece of work, and it is not this ADR's job. *(DONE — §4.2, card t_b1914e16, 2026-12-08.)*
+
+### 4.2 How the gap was closed (2026-12-08, card t_b1914e16)
+
+Three pieces, and the reasoning behind each:
+
+**1. `src/policies/tool-observation-runtime.js` — the owner of the proxy.**
+The runtime constructs ONE `ToolObservationProxy` per process. One, because the proxy holds shadow-detection state (the per-agent call history and the unregistered-call counters) and an audit logger; a per-request construction would lose the state and would write to a different sink than the one the chain is read from. It also supplies the three things the proxy's own factory defaults get wrong for a real deployment:
+
+| Component | The proxy's default | What the runtime supplies | Why it matters |
+|---|---|---|---|
+| Tool registry | `getTool` → `null` for every tool | the real `getToolCatalog()` | the default makes EVERY call an unregistered tool — every call a shadow candidate |
+| Shadow detector | a no-op stub | the real `getShadowDetector()` | the default records nothing, so the shadow path is unreachable |
+| Audit logger | implements `logToolObservation` / `logToolExecution` only | a composed sink that ALSO implements `logDecision` | the default cannot write a chain record, so the effect verification's evidence would be silently dropped |
+
+**2. The ADVISORY observation path (`observeToolCall` / `observeToolCompletion`).**
+The proxy already had `observeAndForward`, which EXECUTES the tool and returns `allowed: false` for an unregistered tool or an anomalous pattern. That is the right posture for a component that owns the decision — but AWARE does not own the decision at an ACS intervention point: the ACS engine does, and it has already decided by the time the observation runs. Wiring `observeAndForward` in would have made the observation a SECOND gate, and a second gate that fails open is a gate nobody can reason about. ADR-040 says the observer fails OPEN.
+
+So the advisory path is separate, and it:
+- records the observation in the tool log BEFORE any decision;
+- consults the catalogue and the shadow detector, and reports what it finds as a **finding** rather than a denial;
+- writes a `tool_dispatch` chain record — the event shape the AST10 and ATLAS mappers key their rules on — carrying the caller's own verdict, so the AST10 `denied-before-dispatch` rule (AST09) can fire on a call the caller denied;
+- runs the AST10 / ATLAS mappers over that record when their rollout toggles are on (`AWARE_AST10_ANNOTATION_ENABLED`, `AWARE_ATLAS_ANNOTATION_ENABLED`, both default OFF per ADR-048 §7.2/§7.3).
+
+**3. The runtime path: the ACS tool-call intervention points.**
+`POST /api/acs/evaluate` with `intervention_point` = `pre_tool_call` or `post_tool_call` IS a tool-call dispatch. The route now observes it. The observation is a side effect: the verdict the ACS engine produced is returned exactly as it was, and the observation's findings ride alongside it in the response.
+
+**Which deployed entry point takes the proxy, and why the others cannot.**
+
+| image | `CMD` | entry point | takes the proxy? |
+|---|---|---|---|
+| `Dockerfile` (default) | `npm start` → `node src/api/index.js` | `src/api/index.js` | **yes** — the ACS router is mounted at `/api/acs` (`src/api/index.js:335`), and the route requires the runtime directly |
+| `Dockerfile.gateway` | `node src/gateway/server.js` | `src/gateway/server.js` | **no** — it is a byte-for-byte passthrough proxy to the coordinator and mounts no policy router |
+| `Dockerfile.coordinator` | `node src/coordinator/http-server.js` | `src/coordinator/http-server.js` | **yes — since ADR-095 (2026-12-10, card `t_d5ca01a0`)** — the coordinator constructs the observation runtime at startup and observes every ANNOUNCED tool call on `/coordinate`. It still has no tool-EXECUTOR surface: it observes the host's announcement, it does not perform the call. It does already write `coordinate` records to the chain. |
+
+### 4.2.1 The DEPLOYED stack does not mount the ACS route (measured 2026-12-08)
+
+§4.1 says the proxy "has a runtime caller". That is true of the tree. It is **not yet true of the deployed stack**, and the difference matters because the capability register and the public site copy are both claims about what AWARE does in production.
+
+Measured, not inferred:
+
+- The operator bring-up (`scripts/aware-up`) runs `docker compose -f docker-compose.coordinator.yml -p aware-2 up -d`, which builds **`Dockerfile.gateway`** and **`Dockerfile.coordinator`**. The running containers agree: `aware-2-gateway` runs `node src/gateway/server.js`; `aware-2-coordinator` runs `node src/coordinator/http-server.js`.
+- **The gateway does not mount the ACS router.** `Dockerfile.gateway` COPYs `src/api` into the image, but `src/gateway/server.js` never mounts it — it mounts only the audit and compliance routers and proxies everything else to the coordinator. On the live container, `src/api/routes/acs.js` is **absent** from the image.
+- **The coordinator does not have `src/api` at all.** `Dockerfile.coordinator` does not COPY it; on the live container, `src/api` does not exist.
+- Measured on the running stack: `POST http://127.0.0.1:18080/api/acs/evaluate` → **401** (the gateway proxies the unknown path to the coordinator, which rejects it) and `POST http://127.0.0.1:8080/api/acs/evaluate` → **404**.
+
+So the ACS intervention point — the only surface that observes a tool call — is **not reachable in the deployed stack today**. The `Dockerfile` default image *does* mount it (`src/api/index.js:335`) and the route works there (verified end-to-end against a live express server on the real route: `observed: true`, and a `tool_dispatch` record written to the chain).
+
+**The honest status is therefore: wired and exercised in the default image; the deployed gateway + coordinator stack does not serve the route yet.** The register and the site copy must say THAT, not "exercised in production" and not "no runtime caller" — both of those are now wrong in opposite directions.
+
+**What closing this gap needs.** One of:
+
+1. The gateway mounts the ACS router (`src/api/routes/acs.js`) and forwards `/api/acs/*` to it, so the deployed gateway observes the tool calls it proxies. This is the smallest change that makes the deployed stack exercise the capability, but it changes the gateway from a passthrough into a policy-aware surface — a design change that wants its own ADR.
+2. The coordinator gains a tool-dispatch surface and observes it. Larger, and the coordinator has no tool-executor surface today.
+
+Neither is in scope for the wiring card; both are follow-up work. Until one lands, the capability register must describe 1.7.8 as **wired but not yet served by the deployed stack**.
+
+> **UPDATE 2026-12-10 (ADR-095, card `t_d5ca01a0`).** The second option above — *"the coordinator gains a tool-dispatch surface and observes it"* — has now landed, in a form the ACS-route framing did not anticipate.
+>
+> The coordinator does **not** gain a tool-EXECUTOR surface. It gains the observation of the tool calls the host **already announces** to it. Measured: the OpenClaw plugin (`~/src/aware-plugin/src/hook.js:170-181`) POSTs every intercepted tool call to `/coordinate` with the tool's name in `context.intercepted_tool` and in the `[intercepted <tool>]` prefix on `problem`, and `intercepted_tool` appeared **nowhere** in AWARE's `src/` — the coordinator received the tool's identity and dropped it.
+>
+> So the deployed coordinator stack **does** now produce the observation evidence, on a route it already serves, for the surface the existing plugin already uses. The honest status is therefore: **wired and exercised in the default image; and, since ADR-095, in the deployed coordinator stack on `/coordinate`.**
+>
+> Two things do **not** change, and the register must keep saying that they do not:
+> - **The effect-verification _finding_ still needs a host-supplied `observeState`.** The observation evidence is produced; the before/after comparison is not, because no caller in `src/` supplies an observer. AWARE observes the CALL; it does not attest to the TARGET's state.
+> - **The gateway still cannot observe.** It mounts the shared audit volume read-only (`aware-2-gateway -> aware-2-audit-data -> /data/audit rw=false`), so it could not write the observation evidence. The coordinator mounts the same volume read-write and sees the same announcements.
+>
+> The ACS route remains unmounted in the deployed stack, and ADR-095 does not change that. The two wirings are complementary: the ACS route is the surface a host would use if it integrated over ACS; `/coordinate` is the surface the existing plugin already POSTs to today.
+>
+> See `docs/adr/ADR-095-aware-coordinator-tool-observation-wiring.md`.
+
+**The finding the card asked for.** The card says: *"If there is NO runtime tool-dispatch path at all, that is the finding — report it, because then the right fix is to BUILD the dispatch path, not to wire a proxy into nothing."* Measured: **AWARE has no tool EXECUTOR.** The `ToolCatalog` describes tools (`http_request:GET`, `file:read`, `exec:bash`, …) and the policy engine evaluates calls to them, but nothing in `src/` executes one — there is no `executeTool`, no tool registry dispatch, and no route that takes a tool call and performs it. The gateway is a passthrough proxy and the coordinator is a reasoning service.
+
+So the honest scope of this change is: **AWARE now OBSERVES tool calls that arrive at its ACS intervention points; it does not execute them, and the executor lives in the host.** That is the shape the ACS adapter was built for (`src/acs/host-adapter.js` — "This module never executes a tool. It returns what the host must do."), so the observation lands on the surface that was designed for it.
+
+**What this does NOT change.**
+- The effect verification still needs a caller-supplied `observeState`. Without an observer there is nothing to compare and the verification reports `NOT_APPLICABLE`. AWARE observes the CALL; it does not attest to the TARGET's state.
+- 1.7.3 (target-side enforcement) and 1.7.4 (independent execution verification) remain ROADMAP.
+- The annotation toggles remain OFF by default. The dispatch record is written regardless — that is what makes the toggle a ROLLOUT switch rather than a WIRING switch.
 
 ---
 
@@ -285,16 +369,16 @@ The covering test for the defect itself is the unmet-expectation case: an unmet 
 
 **The truncation must not decide what "unchanged" means.** The fingerprint's type set is bounded to 64 names, and the digest is computed over the **full** set — the full set *of the sample* (§2.2's `types_total` row; the sample window is `t_ddae3fc0`'s to remove), so two states with the same 64-name projection but different sampled type sets cannot collide. The tests build their fixtures in **digest order**, not name order, because the type set holds digests of the discriminator values — a name that sorts late by name may sort early by digest, so a fixture that picks names by name order does not get the projection it thinks it gets. Two fixtures are used, and they answer different questions:
 
-- one holds the type **count** constant and varies only the types **beyond** the projection (so only the full set can tell the states apart), and
+- one holds the type **count** constant and varies only the types **beyond** the projection (so only the full sampled set can tell the states apart), and
 - one varies the type **count** (so `types_total` differs), which is the shape the defect was reported in.
 
-Both negative halves are asserted too: the projection still discriminates (a type *inside* it changes the digest), and two states agreeing on the full type set still hash identically (the fix did not make every pair collide).
+Both negative halves are asserted too: the projection still discriminates (a type *inside* it changes the digest), and two states agreeing on the full sampled type set still hash identically (the fix did not make every pair collide).
 
-**The delta must report WHICH type changed, not merely THAT one did.** The delta's type difference is computed over the full type sets (§2.2.3), and the tests cover both halves of that claim plus the projection's honesty:
+**The delta must report WHICH type changed, not merely THAT one did.** The delta's type difference is computed over the full sampled type sets (§2.2.3), and the tests cover both halves of that claim plus the projection's honesty:
 
 - a real **addition** whose name sorts beyond the 64-name projection **is** reported;
 - a real **removal** whose name sorts beyond it **is** reported;
-- the difference is computed over the full sets — asserted by **sweeping** the added type across digest ranks 64 to 139, so the test does not pass by luck at one rank;
+- the difference is computed over the full sampled sets — asserted by **sweeping** the added type across digest ranks 64 to 139, so the test does not pass by luck at one rank;
 - the count is the **true** count of the difference, and the names are the 64 smallest of it;
 - a difference that fits inside the bound is **not** flagged as truncated (a flag that is always `true` is as useless as no flag);
 - the counts and flags are present even when nothing was compared, so the delta's shape does not depend on the case;
@@ -302,7 +386,7 @@ Both negative halves are asserted too: the projection still discriminates (a typ
 
 The fixtures are built in **digest order**, and each asserts the projection-equality it depends on *inside* the test, so a fixture cannot silently stop exercising the defect. This discipline is not decorative: an earlier fixture on the sibling card was a false green for exactly this reason.
 
-The fix was **mutation-tested**. Nine mutations were applied to the committed tree and every one had to make the suite go red: restoring the exact `1.2.0` union projection, restoring the pre-PR-#41 independent projections, reporting the projected length as the count, a truncation flag that never fires, a truncation flag that is always true, dropping the counts and flags, not truncating the difference at all, computing the digest over the projection instead of the full set, and dropping the counts from the `NOT_APPLICABLE` delta. The harness itself was validated first — it verifies that each mutation changed the source bytes and aborts if it did not, because a harness that silently fails to apply its mutation reports "green" for every mutation and certifies nothing.
+The fix was **mutation-tested**. Nine mutations were applied to the committed tree and every one had to make the suite go red: restoring the exact `1.2.0` union projection, restoring the pre-PR-#41 independent projections, reporting the projected length as the count, a truncation flag that never fires, a truncation flag that is always true, dropping the counts and flags, not truncating the difference at all, computing the digest over the projection instead of the full sampled set, and dropping the counts from the `NOT_APPLICABLE` delta. The harness itself was validated first — it verifies that each mutation changed the source bytes and aborts if it did not, because a harness that silently fails to apply its mutation reports "green" for every mutation and certifies nothing.
 
 **`test/unit/policies/effect-verification-wiring.test.js`**, covering what is easy to get wrong:
 
@@ -329,18 +413,42 @@ The full unit suite was run before and after: **no new failures**. The 73 pre-ex
 
 `context.policyVersion` carries the verifier's version in the hashed payload of every chain record. That is the mechanism that makes old evidence readable — but it is a mechanism nobody reads unless the ADR says what the boundary MEANS.
 
-Three boundaries exist in the v1 line, and **a digest written on one side of either of the first two is not comparable with a digest written on the other**:
+Three boundaries exist in the v1 line. The `1.0.0` → `1.1.0` and the `1.1.0` → `1.2.0` boundaries are **digest** boundaries — a digest written on one side is not comparable with a digest written on the other. The `1.2.0` → `1.3.0` boundary is a **delta** boundary, and is described below. Which of the first two a `main` record actually sits on is stated after the table, because it is not the same thing as which side of the version history the commit is on:
 
 | Version | Meaning of the digest | Boundary |
 |---|---|---|
 | `1.0.0` | over `count`, `magnitude`, and the type names (untruncated-at-collect semantics, first 64 encountered) | — |
 | `1.1.0` | over `count`, `magnitude`, and the type names, where the names are **digests** of the discriminator values and the truncation is "the 64 lexicographically smallest" | `669434a9` (PR #38) |
-| `1.2.0` | over `count`, `magnitude`, the **full** type set, and `types_total` | PR #41 |
-| `1.3.0` | **unchanged** from `1.2.0` — over `count`, `magnitude`, the **full** type set, and `types_total` | this change |
+| `1.2.0` | over `count`, `magnitude`, the **full sampled** type set, and `types_total` | PR #41 |
+| `1.3.0` | **unchanged** from `1.2.0` — over `count`, `magnitude`, the **full sampled** type set, and `types_total` | this change |
 
-The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is PR #41: the digest's pre-image moved from the 64-name projection to the full type set.
+The `1.0.0` → `1.1.0` boundary is the PR #38 one: the type set changed from names to digests of names, so the same state hashes differently on the two sides. The `1.1.0` → `1.2.0` boundary is PR #41: the digest's pre-image moved from the 64-name projection to the full sampled type set.
 
-**The `1.2.0` → `1.3.0` boundary is a DELTA boundary, not a DIGEST boundary.** The digest's meaning did not change: it still hashes the full type set and `types_total`, so **digests ARE comparable across it**, and a digest written under `1.2.0` and one written under `1.3.0` mean the same thing. What changed is the **delta**: under `1.2.0` the type difference was computed over the 64 smallest names of the *union* of the two type sets, and under `1.3.0` it is computed over the full sets (§2.2.3).
+**The `1.0.0` row above describes a meaning that NEVER REACHED `main`, and a reader must know that before using the table.** The table lists versions; `main` records what shipped. Those two are not the same list, and the difference is the whole reason this section has to be read carefully.
+
+The meaning change happened at `57f6986c` — the type set went from names to digests of names — and **the label was not moved with it**. The label moved three commits later, at `8151e09d`, which is inside PR #41. So `main` never carried a `1.0.0` record whose digest meant "over the type names":
+
+| `main` commit | `VERIFIER_VERSION` | digest of `[{solid,10},{shell,5.75}]` |
+|---|---|---|
+| `57f6986c` (PR #38 branch) | `1.0.0` | `ff255cd8a3e98f59…` |
+| **`669434a9` (PR #38 merge — the FIRST version of this module on `main`)** | **`1.0.0`** | **`ff255cd8a3e98f59…`** |
+| `8151e09d` (PR #41) | `1.1.0` | `ff255cd8a3e98f59…` |
+| `fdafa13f` / `94f0b6ef` (PR #41) | `1.2.0` | `b78cc26145f31723…` |
+| `e219de34` (PR #41) | `1.3.0` | `b78cc26145f31723…` |
+
+`git log --first-parent refs/remotes/github/main -- src/policies/effect-verifier.js` returns exactly two commits — the PR #38 merge `669434a9` and the PR #41 merge `fccf6c54` — because `main` went from **no `effect-verifier.js` at all** to the digests-of-names meaning in a single merge. The names-only meaning existed at `6a658dc2`, which is reachable in `main`'s history as an ancestor of the PR #38 head, but it was never the content of any commit on `main` — so no record `main` ever wrote can carry it.
+
+Two consequences a reader of `main`'s records must carry:
+
+1. **Every record `main` ever wrote under the label `1.0.0` carries the digests-of-names digest** — `ff255cd8a3e98f59…` for the fixture above — which is the meaning the table attributes to **`1.1.0`**, not to `1.0.0`. A `main`-written record labelled `1.0.0` therefore maps onto the `1.1.0` row of the meaning table, not onto the `1.0.0` row. The `1.0.0` row describes a meaning that is not observable in any `main` record.
+
+2. **`1.1.0` is a LABEL boundary on `main`, not a DIGEST boundary.** The digest's meaning did not change between `669434a9` and `8151e09d` — both compute `ff255cd8a3e98f59…` for the same state. The `1.0.0` → `1.1.0` label change is therefore NOT a point where a `main` digest becomes incomparable with another `main` digest; the incomparability was created earlier, at `57f6986c`, and crossed into `main` by the merge `669434a9`.
+
+So, stated as the rule a reader can actually apply: **on `main`, digests are comparable within `1.0.0` and within `1.1.0` (same meaning, `ff255cd8…`), and become incomparable at `1.2.0` (`b78cc261…`)**. The `1.0.0` → `1.1.0` boundary exists in the version history and in any branch built on PR #38, but it separates two *meanings*, and only one of them is present in `main`'s history.
+
+This is the honest consequence of the label having moved three commits after the meaning did: the boundary was real, it shipped, and the record cannot say so. `1.0.0` is the one label that shipped under two different meanings, and it is forbidden from ever being reused — `test/unit/effect-verifier.test.js` asserts that, so a future meaning change cannot reintroduce the defect this card was filed for.
+
+**The `1.2.0` → `1.3.0` boundary is a DELTA boundary, not a DIGEST boundary.** The digest's meaning did not change: it still hashes the full sampled type set and `types_total`, so **digests ARE comparable across it**, and a digest written under `1.2.0` and one written under `1.3.0` mean the same thing. What changed is the **delta**: under `1.2.0` the type difference was computed over the 64 smallest names of the *union* of the two type sets, and under `1.3.0` it is computed over the full sampled sets (§2.2.3).
 
 This distinction matters, and it is the reason the version is stamped at all. A reader comparing two records' `context.policyVersion` sees the boundary; but what the boundary MEANS is not uniform across the fields of the record:
 

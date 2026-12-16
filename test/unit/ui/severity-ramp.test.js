@@ -145,6 +145,19 @@ test('measured figures match the ones documented in severityRamp.js', () => {
   }
 });
 
+// value (lowercased) -> every owner that publishes it. Arrays, not strings:
+// a duplicate is the bug, so it must not be collapsed.
+function paletteOwnersByValue(palette) {
+  const { paletteColours } = require('../helpers/ui-real-theme');
+  const ownersByValue = new Map();
+  for (const { owner, value } of paletteColours(palette)) {
+    const key = value.toLowerCase();
+    if (!ownersByValue.has(key)) ownersByValue.set(key, []);
+    ownersByValue.get(key).push(owner);
+  }
+  return ownersByValue;
+}
+
 test('no severity token aliases a semantic palette colour it must not merge with', () => {
   // WHY THIS SHAPE (a prior version of this guard named the same principle
   // but hardcoded two hexes -- PRIMARY_MAIN and MUI_INFO -- so it could only
@@ -153,7 +166,7 @@ test('no severity token aliases a semantic palette colour it must not merge with
   // are guarding, so the principle is what gets asserted: no severity step may
   // share a colour with ANY other palette entry, wherever that colour lives.
   //
-  // TWO TRAPS that made the earlier rewrite unfailable, both avoided here:
+  // THREE TRAPS that made the earlier rewrite unfailable, all avoided here:
   //   1. A Map<value, owner> COLLAPSES duplicates -- the second owner silently
   //      overwrites the first, so the exact collision this guard hunts becomes
   //      invisible. Map<string, string[]> keeps every owner.
@@ -161,17 +174,20 @@ test('no severity token aliases a semantic palette colour it must not merge with
   //      because theme.palette.severity IS a palette slot -- every severity
   //      value would be exempt and the guard could never fail. The exemption is
   //      therefore scoped to the specific owner, not the prefix.
-  const { realTheme, paletteColours } = require('../helpers/ui-real-theme');
+  //   3. THE LOOKUP CAN COME BACK EMPTY (t_5dbe808c). This guard asserts that
+  //      NO OTHER owner publishes a severity hex. If the `severity` palette
+  //      slot is renamed or removed, the lookup returns an EMPTY owner list,
+  //      there is no other owner to find, and the assertion below passes with
+  //      the slot it claims to protect GONE. MEASURED 2026-11-30 on
+  //      origin/main@09336260: with palette.severity renamed to
+  //      {unconstrained,t1,t2,t3,t4}, every severity hex resolved to owners []
+  //      and the whole file stayed green (12/12). The companion guard below --
+  //      'the resolved theme PUBLISHES the severity ramp' -- is what closes
+  //      that hole; this one keeps its own meaning (no FOREIGN owner).
+  const { realTheme } = require('../helpers/ui-real-theme');
   const palette = realTheme().palette;
 
-  // value (lowercased) -> every owner that publishes it. Arrays, not strings:
-  // a duplicate is the bug, so it must not be collapsed.
-  const ownersByValue = new Map();
-  for (const { owner, value } of paletteColours(palette)) {
-    const key = value.toLowerCase();
-    if (!ownersByValue.has(key)) ownersByValue.set(key, []);
-    ownersByValue.get(key).push(owner);
-  }
+  const ownersByValue = paletteOwnersByValue(palette);
 
   for (const level of SEVERITY_LEVELS) {
     const colour = SEVERITY_RAMP[level];
@@ -183,6 +199,68 @@ test('no severity token aliases a semantic palette colour it must not merge with
       `${level} is ${colour}, which is also published by ${foreignOwners.join(', ')}. ` +
       'A severity step that shares a colour with a semantic token merges two ' +
       'meanings into one; give it its own colour instead.');
+  }
+});
+
+test('the resolved theme PUBLISHES the severity ramp (the slot cannot go missing)', () => {
+  // WHY THIS GUARD EXISTS (t_5dbe808c). The guard above asserts that no
+  // FOREIGN owner publishes a severity hex. That assertion is satisfied by an
+  // EMPTY owner list, so it cannot tell "the ramp is published and alone"
+  // apart from "the ramp is published NOWHERE". MEASURED 2026-11-30 on
+  // origin/main@09336260: replacing theme.palette.severity with
+  // {unconstrained,t1,t2,t3,t4} left every severity hex resolving to owners
+  // [], and `node --test test/unit/ui/severity-ramp.test.js` stayed green
+  // (12/12) with the slot the guard claims to protect GONE.
+  //
+  // A palette slot that silently stops existing is not a cosmetic change:
+  // every consumer of theme.palette.severity.* resolves to undefined, so the
+  // ordinal ramp stops rendering. The published suite had nothing to say
+  // about that. This guard says it, and it can fail.
+  //
+  // TWO DISTINCT FAILURE MODES, TWO DISTINCT ASSERTIONS:
+  //   A. the `severity` slot is absent or renamed  -> assertion 1 (slot shape)
+  //   B. the slot exists but a level's hex is not the committed ramp value
+  //      -> assertion 2 (per-level owner path + value)
+  // Both were exercised as negative controls; see the card verdict.
+  const { realTheme } = require('../helpers/ui-real-theme');
+  const palette = realTheme().palette;
+
+  // ASSERTION 1 -- the slot itself is present, and it is a palette slot
+  // (an object of colour strings), not a string, a function, or gone.
+  const slot = palette.severity;
+  assert.ok(slot && typeof slot === 'object' && !Array.isArray(slot),
+    `theme.palette.severity is ${slot === undefined ? 'ABSENT' : JSON.stringify(slot)}; ` +
+    'the severity ramp must be PUBLISHED as a palette slot, otherwise every ' +
+    'theme.palette.severity.* consumer resolves to undefined and the ramp ' +
+    'stops rendering while the foreign-owner guard stays green on its empty ' +
+    'owner list.');
+
+  // ASSERTION 2 -- every canonical level is published under the canonical
+  // owner path `severity.<LEVEL>`, with the committed ramp value.
+  //
+  // Two sub-checks, one failure mode (the ramp is not published at its
+  // canonical path):
+  //   2a. the ramp colour is published by SOMEONE -- an empty owner list
+  //       means the ramp is published nowhere, which is the exact defect.
+  //   2b. and that someone is `severity.<LEVEL>` -- published under a
+  //       different path is the same silent breakage for a consumer reading
+  //       theme.palette.severity.<LEVEL>.
+  const ownersByValue = paletteOwnersByValue(palette);
+  for (const level of SEVERITY_LEVELS) {
+    const expectedOwner = `severity.${level}`;
+    const expectedValue = SEVERITY_RAMP[level];
+    const owners = ownersByValue.get(expectedValue.toLowerCase()) || [];
+
+    assert.ok(owners.length > 0,
+      `${level} is ${expectedValue} but NO palette entry publishes that colour: ` +
+      `the resolved palette has owners ${JSON.stringify(owners)}. The ramp is ` +
+      'not published in the theme, so the ramp is not rendered.');
+
+    assert.ok(owners.includes(expectedOwner),
+      `${level} is ${expectedValue}, published by ${JSON.stringify(owners)}; ` +
+      `expected the owner ${expectedOwner}. The ramp must be published under ` +
+      'its canonical palette path, so a consumer reading ' +
+      `theme.palette.severity.${level} gets the ramp colour.`);
   }
 });
 

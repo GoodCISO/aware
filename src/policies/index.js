@@ -60,8 +60,29 @@ const {
   ToolObservationRuntime,
   createToolObservationRuntime,
   getToolObservationRuntime,
+  isToolObservationRuntimeConstructed,
   resetToolObservationRuntime
 } = require('./tool-observation-runtime');
+
+// The coordinator's tool-observation seam (t_d5ca01a0). It parses an
+// ANNOUNCED tool call out of a `/coordinate` request and routes it
+// through the process-wide runtime above.
+const {
+  constructToolObserverAtStartup,
+  isToolObserverConstructed,
+  observeAnnouncedToolCall,
+  observeAnnouncedRequest
+} = require('./announced-tool-observation');
+
+const {
+  parseToolAnnouncement,
+  parseToolAnnouncementDetail
+} = require('./tool-announcement');
+
+const {
+  resolveCatalogueToolName,
+  isKnownCatalogueTool
+} = require('./tool-identity');
 
 const {
   validateParameters,
@@ -123,7 +144,18 @@ module.exports = {
   ToolObservationRuntime,
   createToolObservationRuntime,
   getToolObservationRuntime,
+  isToolObservationRuntimeConstructed,
   resetToolObservationRuntime,
+
+  // The coordinator's tool-observation seam (t_d5ca01a0)
+  constructToolObserverAtStartup,
+  isToolObserverConstructed,
+  observeAnnouncedToolCall,
+  observeAnnouncedRequest,
+  parseToolAnnouncement,
+  parseToolAnnouncementDetail,
+  resolveCatalogueToolName,
+  isKnownCatalogueTool,
 
   // Parameter Validation
   validateParameters,

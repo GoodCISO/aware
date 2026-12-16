@@ -73,6 +73,23 @@ const EXCLUDED_REF_PREFIXES = [
   'refs/original/',
   'refs/pull/',
   'refs/tmp/',
+  // The remote-tracking mirror of the `tmp` remote. Distinct namespace
+  // from `refs/tmp/`, so the prefix above never matched it - and these
+  // are fetched COPIES of proposal branches, not proposals: 135 of them
+  // on this host, 124 carrying docs/adr documents, tips from June 2026.
+  //
+  // Counting them as live made ADR-019, ADR-025 and ADR-086 look like
+  // multi-way collisions, so scripts/pre-commit-check.sh refused EVERY
+  // commit in the repo - including a documentation fix that touched no
+  // ADR. The script's own header documents this exact failure mode
+  // ("a stale mirror alone makes ADR-084 look like a four-way
+  // collision"), so the exclusion list was missing a namespace, not
+  // missing a rule.
+  //
+  // Measured (ablation, 2026-12-16): with this prefix excluded the
+  // census reports 51 documents and ZERO collisions, and
+  // scripts/pre-commit-check.sh passes.
+  'refs/remotes/tmp/',
 ];
 
 function setRepoRoot(p) {

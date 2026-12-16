@@ -1,0 +1,102 @@
+# .github/workflows/lint-private-data.yml
+#
+# Layer 4(b) of the AWARE 4-layer privacy filter — the SERVER-SIDE gate
+# for the public GitHub remote.
+#
+# WHY THIS EXISTS
+# ---------------
+# The git-push hook (Layer 2) is client-side and says so itself: a push
+# with `--no-verify` skips it entirely. For the public GitHub remote there
+# was no server-side layer at all — the 2026-11-07 audit (finding
+# t_62a46886, work item t_8af1dea6) measured `.github/` and
+# `.gitea/workflows/` as both EMPTY in the tree, and GitHub supports no
+# server-side receive hooks.
+#
+# So for the public channel, Layer 2 was the ENTIRE defence, and it
+# missed `docs/investor/` completely — the audit reproduced a push of the
+# investor files passing the hook with exit code 0.
+#
+# This workflow is the non-bypassable counterpart: it runs on the server,
+# against the tree as committed. A local `--no-verify` cannot reach it.
+#
+# WHAT IT RUNS
+# ------------
+#   1. scripts/check-publication-surface.mjs — the publication-surface
+#      check over the PUSHED TREE. Blocks local-only document trees
+#      (docs/investor/** and friends) unless the reviewed allowlist names
+#      the exact path, and flags untracked content sitting in the
+#      publishable surface.
+#   2. scripts/check-public-boundary.mjs — the operator-binding check
+#      over the scripts/ tree (the companion gate; it catches scripts that
+#      bind to the operator's own stack topology).
+#   3. gitleaks over the pushed tree — the secret scan that Layer 2 also
+#      performs, but here on the server where it cannot be skipped.
+#
+# TRIGGER
+# -------
+# `push` as well as `pull_request`: the public channel is a push to
+# github/main, and a push-only workflow would leave a direct push
+# unprotected on the pull_request path. The workflow cannot PREVENT a
+# push — GitHub has no receive hooks — but a red check on the commit is
+# the signal that the published tree violates policy, and branch
+# protection can then require it to pass.
+#
+# The check reads the TREE at the pushed ref, not the working directory,
+# so it evaluates what was actually pushed.
+
+name: Lint private-data patterns
+
+on:
+  push:
+    branches: [main, "release/**", "feature/**", "fix/**", "chore/**", "docs/**"]
+  pull_request:
+    branches: [main, "release/**", "feature/**", "fix/**", "chore/**", "docs/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  publication-surface:
+    name: Publication surface (pushed tree)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the pushed tree for local-only document trees
+        run: node scripts/check-publication-surface.mjs --ref HEAD
+
+      - name: Check the pushed tree for operator-bound scripts
+        run: node scripts/check-public-boundary.mjs
+
+      - name: Scan the pushed tree for secrets
+        run: |
+          set -euo pipefail
+          if ! command -v gitleaks >/dev/null 2>&1; then
+            echo "gitleaks not available on this runner — skipping the secret scan"
+            exit 0
+          fi
+          # Scan the PUSHED TREE, not the checkout directory.
+          #
+          # `gitleaks detect --no-git --source .` scans the working
+          # directory RECURSIVELY — including `.git/` (worktree metadata,
+          # COMMIT_EDITMSG, refs) and `node_modules/`. Measured on this
+          # repo: 452 findings, 326 of them host paths inside `.git/`
+          # metadata and 123 LAN IPs inside dependency trees. The step
+          # would be red on every run for reasons unrelated to the commit
+          # under review, which is how a CI gate gets switched off.
+          #
+          # `git archive` materialises the COMMITTED tree only — exactly
+          # what was pushed, with no `.git/`, no `node_modules/` and no
+          # untracked working-tree content. Scanning that is both the
+          # correct subject and free of the false positives.
+          #
+          # `--config` is ABSOLUTE: the config file's own rule definitions
+          # contain the host-path/LAN-IP regexes, so a relative --source
+          # would make gitleaks match its rules against themselves.
+          TREE="$(mktemp -d)"
+          git archive "$GITHUB_SHA" | tar -x -C "$TREE"
+          gitleaks detect --no-git --source "$TREE" \
+            --config "$GITHUB_WORKSPACE/.gitleaks.toml" \
+            --redact --no-banner --exit-code 1

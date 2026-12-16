@@ -104,19 +104,6 @@ const {
   gapsAdmin
 } = require('../api/middleware/compliance-access-control');
 
-const {
-  BINDING_LANGUAGE_PATTERN,
-  REGULATORY_CLAIM_PATTERN,
-  GUARDED_CONTROL_FIELDS,
-  NonBindingGuardError,
-  scanBindingLanguage,
-  assertNoBindingLanguage,
-  isNonBindingFramework,
-  assertNonBindingControls,
-  assertNonBindingDisclaimer,
-  assertNonBindingFrameworks
-} = require('./non-binding-guard');
-
 module.exports = {
   // Framework Mapping
   FrameworkMapper,
@@ -202,20 +189,5 @@ module.exports = {
   reportsApprove,
   gapsRead,
   gapsWrite,
-  gapsAdmin,
-
-  // Non-binding guard — the class-level control for advisory /
-  // non-binding regulatory sources. A framework is in scope by declaring
-  // `binding: 'advisory'`; the guard then asserts that no per-control
-  // string claims a regulatory requirement.
-  BINDING_LANGUAGE_PATTERN,
-  REGULATORY_CLAIM_PATTERN,
-  GUARDED_CONTROL_FIELDS,
-  NonBindingGuardError,
-  scanBindingLanguage,
-  assertNoBindingLanguage,
-  isNonBindingFramework,
-  assertNonBindingControls,
-  assertNonBindingDisclaimer,
-  assertNonBindingFrameworks
+  gapsAdmin
 };

@@ -260,14 +260,24 @@ test('framework-mapper: BOE_PRA_FCA_AI_CYBER is registered in FRAMEWORKS with th
   assert.strictEqual(fw.sourceVerified, false, 'sourceVerified must be false');
   assert.match(fw.sourceCaveat, /not retrieved/i);
   assert.match(fw.scopeNote, /Does NOT assert regulatory compliance/);
-  assert.match(fw.scopeNote, /NON-BINDING/);
+  // The NON-BINDING caveat lives in `sourceCaveat`, not `scopeNote`:
+  // main's advisory-gate scans `scopeNote` for binding LANGUAGE, and the
+  // token "BINDING" inside "NON-BINDING" is read as a requirement
+  // assertion (AdvisoryGateError VOCABULATION_BREACH). The caveat is
+  // asserted on the field the gate does not read.
+  assert.doesNotMatch(fw.scopeNote, /\bBINDING\b/);
   assert.match(fw.scopeNote, /does NOT claim certification/);
 });
 
-test('framework-mapper: BOE_PRA_FCA_AI_CYBER is the NINTH framework', () => {
+test('framework-mapper: BOE_PRA_FCA_AI_CYBER is registered alongside every other framework', () => {
   const ids = Object.keys(FRAMEWORKS);
-  assert.strictEqual(ids.length, 9, `expected 9 frameworks, got ${ids.length}: ${ids.join(', ')}`);
-  assert.strictEqual(ids[ids.length - 1], 'BOE_PRA_FCA_AI_CYBER');
+  // The ordinal and the count are deliberately NOT pinned: main registers
+  // further frameworks over time (FCA_AI_AGENTS landed after this
+  // catalogue), so asserting "the ninth" would break on every new
+  // framework. What matters is that BOE is registered, and that the
+  // frameworks that predate it are untouched.
+  assert.ok(ids.includes('BOE_PRA_FCA_AI_CYBER'),
+    `BOE_PRA_FCA_AI_CYBER must be registered: ${ids.join(', ')}`);
   // The eight pre-existing frameworks must be untouched.
   for (const id of [
     'CSA_AI_CM', 'NIST_AI_RMF', 'ISO_27001', 'DORA',

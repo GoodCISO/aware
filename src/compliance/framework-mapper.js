@@ -5,6 +5,7 @@
 const { AICM_V1_DOMAINS, AICM_V1_CONTROL_IDS } = require('./aicm-v1-catalog');
 const { MCP_TOP_10_CONTROLS, MCP_TOP_10_CONTROL_IDS } = require('./mcp-top10-catalog');
 const { ISO_42001_CONTROLS, ISO_42001_CONTROL_IDS } = require('./iso42001-catalog');
+const { assertNonBindingFrameworks } = require('./non-binding-guard');
 const {
   BOE_PRA_FCA_AI_CYBER_CONTROLS,
   BOE_PRA_FCA_AI_CYBER_CONTROL_IDS,
@@ -242,7 +243,7 @@ const FRAMEWORKS = {
       // driven by `binding`, never by a framework id, so the next
       // non-binding catalogue is guarded by setting one field.
       binding: 'advisory',
-      scopeNote: 'Control-surface mapping only. Does NOT assert regulatory compliance, does NOT claim conformity with any supervisory expectation, and does NOT claim certification. Source is NON-BINDING guidance.'
+      scopeNote: 'Control-surface mapping only. Does NOT assert regulatory compliance, does NOT claim conformity with any supervisory expectation, and does NOT claim certification. Advisory good practice, not a regulatory requirement; AWARE coverage is not a compliance assertion.'
     },
   DORA: {
     id: 'DORA',
@@ -417,6 +418,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // earlier draft; it is a GAP (ADR-089 §D9.3) because the agent registry
     // writes no decision-chain record.
     'FCA_AI_AGENTS': ['FCA-AG-F02'],
+    'BOE_PRA_FCA_AI_CYBER': ['2.3', '4.2', '9.1']
   },
 
   // Phase 1.2: Per-Agent Sandbox Policies — execution isolation, input validation.
@@ -458,7 +460,8 @@ const AWARE_COMPONENT_MAPPINGS = {
     // ADR-055 §D5 / research §4: behavioral-baseline provides the reference
     // distribution for A.6.2.4 (V&V) and out-of-scope detection for A.9.4
     // (intended use).
-    'ISO_42001': ['A.6.2.4', 'A.9.4']
+    'ISO_42001': ['A.6.2.4', 'A.9.4'],
+    'BOE_PRA_FCA_AI_CYBER': ['11.1']
   },
 
   // Phase 1.4: Kill Switch — emergency termination of misbehaving agents.
@@ -478,6 +481,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // surface (FCA-AG-P02, consumer control) and part of the escalation
     // arrangements (FCA-AG-F06).
     'FCA_AI_AGENTS': ['FCA-AG-P02', 'FCA-AG-P08', 'FCA-AG-F06'],
+    'BOE_PRA_FCA_AI_CYBER': ['8.5', '9.1', '10.2']
   },
 
   // Phase 2.1: Pheromone Specialists — specialised detection heuristics (per Good CISO SimuRA).
@@ -548,6 +552,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // it is a GAP (ADR-089 §D9.3) — the identity provider writes no
     // decision-chain record.
     'FCA_AI_AGENTS': ['FCA-AG-F02'],
+    'BOE_PRA_FCA_AI_CYBER': ['9.1']
   },
 
   // Phase 3.1B: Behavioural Anomaly Detection — detect anomalous AI agent behaviour.
@@ -579,6 +584,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // earlier draft; both are gaps (ADR-089 §D9.3) — anomaly-detection
     // writes no decision-chain record.
     'FCA_AI_AGENTS': ['FCA-AG-P08', 'FCA-AG-F07'],
+    'BOE_PRA_FCA_AI_CYBER': ['8.2', '10.2', '10.4']
   },
 
   // Phase 3.1C: Tool Access Control — fine-grained tool invocation control.
@@ -614,6 +620,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // controls) were mapped here in the earlier draft; both are gaps
     // (ADR-089 §D9.3).
     'FCA_AI_AGENTS': ['FCA-AG-P09', 'FCA-AG-PX05', 'FCA-AG-F02', 'FCA-AG-F03', 'FCA-AG-FX03'],
+    'BOE_PRA_FCA_AI_CYBER': ['6.6']
   },
 
   // Phase 3.x: Tool Observation Proxy — observes model-input classifications
@@ -673,6 +680,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // no information-protection signal and no customer instruction to compare
     // against.
     'FCA_AI_AGENTS': ['FCA-AG-P08'],
+    'BOE_PRA_FCA_AI_CYBER': ['4.4', '7.5']
   },
 
   // Phase 3.2: Compliance Mapping — cross-framework mapping + posture reporting.,
@@ -709,6 +717,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // draft; all three are gaps (ADR-089 §D9.3) — the report generator writes
     // no decision-chain record.
     'FCA_AI_AGENTS': ['FCA-AG-P08', 'FCA-AG-PX07', 'FCA-AG-F01', 'FCA-AG-F06'],
+    'BOE_PRA_FCA_AI_CYBER': ['2.3', '4.2', '8.2', '8.5', '10.4', '10.5', '11.1']
   },
 
   // ADR-051 §2.2 — AWARE components not yet in the framework-mapper
@@ -738,6 +747,7 @@ const AWARE_COMPONENT_MAPPINGS = {
     // approval not considered), FCA-AG-F02 (mandate) and FCA-AG-F03
     // (permitted actions).
     'FCA_AI_AGENTS': ['FCA-AG-P02', 'FCA-AG-P09', 'FCA-AG-PX05', 'FCA-AG-F02', 'FCA-AG-F03'],
+    'BOE_PRA_FCA_AI_CYBER': ['6.6']
   },
 
   // Tool-level shadow detection: src/policies/shadow-detector.js flags
@@ -762,20 +772,20 @@ const AWARE_COMPONENT_MAPPINGS = {
   // adapter and is deferred.
   'credential-classifier': {
     'OWASP_MCP_TOP_10': ['MCP01'],
-    'OWASP_MCP_TOP_10': ['MCP01'],
-    'OWASP_MCP_TOP_10': ['MCP01'],
-    'OWASP_MCP_TOP_10': ['MCP01'],
-    'OWASP_MCP_TOP_10': ['MCP01'],
-    'OWASP_MCP_TOP_10': ['MCP01'],
-    'OWASP_MCP_TOP_10': ['MCP01'],
-    'OWASP_MCP_TOP_10': ['MCP01'],
-    'OWASP_MCP_TOP_10': ['MCP01'],'BOE_PRA_FCA_AI_CYBER': ['2.3', '4.2', '8.2', '8.5', '10.4', '10.5', '11.1'],'BOE_PRA_FCA_AI_CYBER': ['4.4', '7.5'],'BOE_PRA_FCA_AI_CYBER': ['6.6'],'BOE_PRA_FCA_AI_CYBER': ['8.2', '10.2', '10.4'],'BOE_PRA_FCA_AI_CYBER': ['9.1'],'BOE_PRA_FCA_AI_CYBER': ['8.5', '9.1', '10.2'],'BOE_PRA_FCA_AI_CYBER': ['11.1'],'BOE_PRA_FCA_AI_CYBER': ['2.3', '4.2', '9.1'],
     // ADR-055 §D5 / research §4: credential-classifier covers A.7.4
     // (data quality for sensitive content — only the secret/PII quality
     // dimension is wired today).
-    'ISO_42001': ['A.7.4']
+    'ISO_42001': ['A.7.4'],
+    'BOE_PRA_FCA_AI_CYBER': ['4.4', '7.5']
   }
 };
+
+/**
+ * What the load-time non-binding guard actually scanned. Exposed so a
+ * test can assert the guard is NON-VACUOUS (scanned > 0 fields)
+ * rather than merely present.
+ */
+const NON_BINDING_GUARD_REPORT = assertNonBindingFrameworks(FRAMEWORKS);
 
 /**
  * Framework Mapper class
@@ -1067,6 +1077,28 @@ class FrameworkMapper {
       }
     }
 
+    if (frameworkId === 'BOE_PRA_FCA_AI_CYBER') {
+      for (const [ctrlId, ctrl] of Object.entries(framework.controls || {})) {
+        controls.push({
+          id: ctrlId,
+          category: ctrlId,
+          name: ctrl.name,
+          categoryName: ctrl.name,
+          description: ctrl.description,
+          polarity: ctrl.polarity || null,
+          awareness: ctrl.awareness || null,
+          awareComponents: ctrl.awareComponents || [],
+          crosswalkConfidence: ctrl.crosswalkConfidence || null,
+          paragraph: ctrl.paragraph || null,
+          paragraphTheme: ctrl.paragraphTheme || null,
+          regulatorText: ctrl.regulatorText || null,
+          sourceStatus: ctrl.sourceStatus || null,
+          sourceUrl: ctrl.sourceUrl || null,
+          sourceVerifiedAt: ctrl.sourceVerifiedAt || null
+        });
+      }
+    }
+
     return controls;
   }
 
@@ -1237,5 +1269,6 @@ module.exports = {
   FrameworkMapper,
   getFrameworkMapper,
   FRAMEWORKS,
-  AWARE_COMPONENT_MAPPINGS
+  AWARE_COMPONENT_MAPPINGS,
+  NON_BINDING_GUARD_REPORT
 };

@@ -148,6 +148,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '2.3': {
     name: 'Accountability for AI in cyber risk',
     description: 'Named roles and a standing forum own AI-related cyber risk, with the decision trail recorded for review.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'partial',
     awareComponents: ['compliance-mapping', 'agent-registry'],
     crosswalkConfidence: 'M',
@@ -165,6 +166,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '4.2': {
     name: 'Inventory of AI use cases',
     description: 'Every AI-backed agent is registered with its capabilities, so the population in scope is knowable and reviewable.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'mapped',
     awareComponents: ['agent-registry', 'compliance-mapping'],
     crosswalkConfidence: 'H',
@@ -178,6 +180,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '4.4': {
     name: 'Third-party and model supply-chain risk',
     description: 'Skills and plugins are scanned for malicious content and unpinned provenance before an agent may load them.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'mapped',
     awareComponents: ['tool-observation-proxy', 'credential-classifier'],
     crosswalkConfidence: 'H',
@@ -195,6 +198,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '6.6': {
     name: 'Access control for AI systems',
     description: 'Tool calls are authorised per agent and per call, with an explicit default-deny when no policy matches.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'mapped',
     awareComponents: ['tool-access-control', 'permission-model'],
     crosswalkConfidence: 'H',
@@ -212,6 +216,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '7.5': {
     name: 'Data governance for AI inputs and outputs',
     description: 'Tool inputs and outputs are classified and observed, and credentials detected in results are redacted before return.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'mapped',
     awareComponents: ['tool-observation-proxy', 'credential-classifier'],
     crosswalkConfidence: 'H',
@@ -229,6 +234,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '8.2': {
     name: 'Logging and monitoring of AI activity',
     description: 'Every decision is written to a hash-chained audit log and independently verifiable without trusting AWARE itself.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'mapped',
     awareComponents: ['anomaly-detection', 'compliance-mapping'],
     crosswalkConfidence: 'H',
@@ -242,6 +248,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '8.5': {
     name: 'State rollback and memory integrity',
     description: 'Agent state and memory can be rolled back to a last known-good snapshot, and flagged memory entries are redacted under a tamper-evident record.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'partial',
     awareComponents: ['kill-switch', 'compliance-mapping'],
     crosswalkConfidence: 'M',
@@ -259,6 +266,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '9.1': {
     name: 'Revocation of AI identities and credentials',
     description: 'Revoking an agent revokes every agent and credential derived from it, transitively, with one audit record per revocation.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'partial',
     awareComponents: ['kill-switch', 'agent-registry', 'identity-provider'],
     crosswalkConfidence: 'M',
@@ -276,6 +284,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '10.2': {
     name: 'Incident response for AI-related incidents',
     description: 'A kill switch halts agent activity, and every shutdown and recovery action is recorded in the audit chain.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'mapped',
     awareComponents: ['kill-switch', 'anomaly-detection'],
     crosswalkConfidence: 'H',
@@ -289,6 +298,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '10.4': {
     name: 'Assurance testing of AI controls',
     description: 'A scenario harness exercises prompt injection, tool misuse, privilege escalation, exfiltration and kill-switch behaviour under load.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'partial',
     awareComponents: ['compliance-mapping', 'anomaly-detection'],
     crosswalkConfidence: 'M',
@@ -302,6 +312,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '10.5': {
     name: 'Third-party assurance and attestation',
     description: 'Disclosure records carry the chain window verbatim so a recipient recomputes the hashes rather than trusting the assertion.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'partial',
     awareComponents: ['compliance-mapping'],
     crosswalkConfidence: 'M',
@@ -319,6 +330,7 @@ const BOE_PRA_FCA_AI_CYBER_CONTROLS = Object.freeze({
   '11.1': {
     name: 'Exercises and adversarial validation',
     description: 'Scenario results are recorded per control, so assurance over AI behaviour is repeatable and evidence-backed.',
+    polarity: 'positive', // ADR-089 §D2: this paragraph describes a good practice the paper commends, not an anti-pattern.
     awareness: 'partial',
     awareComponents: ['compliance-mapping', 'behavioral-baseline'],
     crosswalkConfidence: 'M',

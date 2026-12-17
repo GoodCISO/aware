@@ -446,3 +446,35 @@ describe('CI publication-surface gate', () => {
       `an uncommitted allowlist entry must not permit the path:\n${out}`);
   });
 });
+
+describe('escapeGlob (CodeQL js/incomplete-sanitization, alert 25)', () => {
+  // The backslash is the glob language's OWN escape character. A path
+  // containing one produced a pattern that did NOT match its own literal
+  // path, so the negation failed to exclude the file it was written to
+  // exclude and the local-only file SHIPPED in the npm tarball.
+  test('a path containing a backslash produces a pattern that matches ITSELF', () => {
+    const { Minimatch } = require('minimatch');
+    const { escapeGlob } = require('../../../scripts/publication-surface.mjs');
+    const literal = 'docs/we\\ird.md';
+    const pattern = escapeGlob(literal);
+    const mm = new Minimatch(pattern);
+    assert.strictEqual(mm.match(literal), true,
+      `the escaped pattern must match its own literal path: ${pattern}`);
+  });
+
+  test('a path containing a backslash does NOT match a different path', () => {
+    const { Minimatch } = require('minimatch');
+    const { escapeGlob } = require('../../../scripts/publication-surface.mjs');
+    const pattern = escapeGlob('docs/we\\ird.md');
+    const mm = new Minimatch(pattern);
+    assert.strictEqual(mm.match('docs/weXird.md'), false,
+      'the pattern must not match a path the backslash would otherwise swallow');
+  });
+
+  test('the other glob metacharacters are still escaped', () => {
+    const { escapeGlob } = require('../../../scripts/publication-surface.mjs');
+    assert.strictEqual(escapeGlob('docs/a*b.md'), 'docs/a\\*b.md');
+    assert.strictEqual(escapeGlob('docs/a(b).md'), 'docs/a\\(b\\).md');
+    assert.strictEqual(escapeGlob('docs/a[1].md'), 'docs/a\\[1\\].md');
+  });
+});

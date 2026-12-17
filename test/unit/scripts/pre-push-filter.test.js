@@ -161,10 +161,26 @@ function seedCleanBaseline() {
   // Ensure HEAD exists before we can reset against it.
   if (!hasHead()) {
     fs.writeFileSync(path.join(REPO, 'src_ok.js'), CLEAN);
-    git(['add', '-A'], REPO);
-    git(['commit', '-qm', 'initial'], REPO);
+    git(['add', '-A'], REPO);    git(['commit', '-qm', 'initial'], REPO);
   }
   git(['reset', '--hard', 'HEAD'], REPO);
+
+  // Rule 4 of the hook inspects the FULL TREE of the pushed commit, not
+  // just the changed files — deliberately, so a file already on the branch
+  // cannot slip out to a SECOND remote on an empty diff range. That makes
+  // the fixture's baseline tree part of the test contract: if a previous
+  // test committed `docs/investor/probe.md`, every LATER baseline push
+  // would be blocked by that stale file and the suite would fail for a
+  // reason that has nothing to do with the test that is running.
+  //
+  // So the baseline deliberately removes the local-only trees, AFTER the
+  // reset (the reset restores them from HEAD). Each test that needs one
+  // plants it AFTER the baseline, which is exactly the order in which the
+  // rule is supposed to see it.
+  for (const blocked of ['docs/investor', 'docs/research', 'docs/design', 'docs/private']) {
+    fs.rmSync(path.join(REPO, blocked), { recursive: true, force: true });
+  }
+
   fs.writeFileSync(path.join(REPO, 'src_ok.js'), CLEAN);
   git(['add', '-A'], REPO);
   // --allow-empty: on a re-seed the content may be byte-identical to HEAD,
@@ -1206,5 +1222,81 @@ test('the hook reads the changed-file list as NUL-delimited raw path bytes', () 
     'the hook must read paths from a NUL-delimited `git diff --raw -z`');
   assert.match(code, /read -r -d ''/,
     'the hook must read the path list with `read -r -d \'\'` (NUL-delimited)');
+});
+
+// ── Rule 4: local-only document trees (added for t_8af1dea6) ───────────
+//
+// The 2026-11-07 audit (finding t_62a46886) REPRODUCED that this hook
+// let `docs/investor/**` through to a public remote: the hook's only
+// three content rules are docs/audits/*.md host paths, STATUS.md and
+// src/data/*.json — none of them match that tree.
+//
+// The probe below is deliberately HOST-PATH-FREE and contains only the
+// word "hello". A content rule would not see it; a path rule blocks it.
+
+test('a host-path-free investor document is BLOCKED by the pre-push hook', () => {
+  const remote = seedCleanBaseline();
+
+  fs.mkdirSync(path.join(REPO, 'docs/investor'), { recursive: true });
+  fs.writeFileSync(path.join(REPO, 'docs/investor/probe.md'), 'hello\n');
+  git(['add', '-A'], REPO);
+  git(['commit', '-qm', 'add investor probe'], REPO);
+
+  const local = git(['rev-parse', 'HEAD'], REPO);
+  const { code, out } = runHookExpectingFailure(local, remote);
+
+  assert.notStrictEqual(code, 0,
+    `pre-push must block a docs/investor/ document (got exit ${code})\n${out}`);
+  assert.match(out, /pre-push blocked/, 'output must explain the block');
+  assert.match(out, /docs\/investor\/probe\.md/,
+    `the block must name the offending path\n${out}`);
+});
+
+test('an ordinary docs/ file is NOT blocked by the pre-push hook', () => {
+  const remote = seedCleanBaseline();
+
+  fs.mkdirSync(path.join(REPO, 'docs/adr'), { recursive: true });
+  fs.writeFileSync(path.join(REPO, 'docs/adr/ADR-001-ordinary.md'), 'hello\n');
+  git(['add', '-A'], REPO);
+  git(['commit', '-qm', 'add ordinary doc'], REPO);
+
+  const local = git(['rev-parse', 'HEAD'], REPO);
+  const out = runHook(local, remote);
+
+  assert.match(out, /Layer 2 \(pre-push\) passed/,
+    `pre-push must not block an ordinary docs/ file\n${out}`);
+});
+
+test('a path named by the reviewed allowlist IS permitted', () => {
+  const remote = seedCleanBaseline();
+
+  // The allowlist is read from the TREE BEING PUSHED, so the permitting
+  // entry must be committed alongside the file it permits.
+  fs.mkdirSync(path.join(REPO, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(REPO, 'scripts/public-publish-allowlist.txt'),
+    '# fixture allowlist\ndocs/investor/published.md\n');
+  fs.mkdirSync(path.join(REPO, 'docs/investor'), { recursive: true });
+  fs.writeFileSync(path.join(REPO, 'docs/investor/published.md'), 'hello\n');
+  git(['add', '-A'], REPO);
+  git(['commit', '-qm', 'allowlist one investor path'], REPO);
+
+  const local = git(['rev-parse', 'HEAD'], REPO);
+  const out = runHook(local, remote);
+
+  assert.match(out, /Layer 2 \(pre-push\) passed/,
+    `an allowlisted path must be permitted\n${out}`);
+});
+
+test('the hook and the shared module name the same allowlist path', () => {
+  // The git channel (bash hook) and the npm channel (shared module) must
+  // not drift apart about which file holds the allowlist.
+  const src = fs.readFileSync(HOOK_SRC, 'utf8');
+  assert.match(src, /scripts\/public-publish-allowlist\.txt/,
+    'the hook must reference the shared allowlist path');
+
+  const surface = fs.readFileSync(
+    path.join(REPO_ROOT, 'scripts/publication-surface.mjs'), 'utf8');
+  assert.match(surface, /ALLOWLIST_PATH\s*=\s*'scripts\/public-publish-allowlist\.txt'/,
+    'the shared module must name the same allowlist path');
 });
 

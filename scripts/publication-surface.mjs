@@ -171,9 +171,31 @@ export function parsePackJson(raw) {
  * and could exclude more than the one file it names. (Measured on npm
  * 11.20.0: an unescaped negation for `docs/we ird/a(b).md` was needed
  * escaping to exclude exactly that one file.)
+ *
+ * THE BACKSLASH MUST BE ESCAPED FIRST, AND THAT ORDER MATTERS.
+ *
+ * A backslash is the glob language's own escape character, so a path
+ * containing one produces a pattern that does not match its own literal
+ * path: `docs/we\ird.md` compiles to a pattern that matches `docs/weird.md`
+ * (the backslash escapes the `i`) and NOT the literal path it names.
+ * For a NEGATION pattern that is the dangerous direction: the pattern
+ * fails to exclude the file it was written to exclude, so the local-only
+ * file SHIPS in the npm tarball - the opposite of what the pattern says.
+ *
+ * Measured with minimatch (the matcher npm uses for `files`):
+ *   before (backslash not escaped): matches its own literal path = false
+ *   after  (backslash escaped)     : matches its own literal path = true
+ *                                    matches a different path     = false
+ *
+ * Escaping the backslash first is what makes the rest correct: if the
+ * metacharacters were escaped first, the backslash this function itself
+ * introduces would then be escaped again, turning `\*` into `\\*`.
+ *
+ * CodeQL js/incomplete-sanitization (alert 25) flagged the missing
+ * backslash escape.
  */
 export function escapeGlob(relPath) {
-  return relPath.replace(/([*?[\]{}()!+@])/g, '\\$1');
+  return relPath.replace(/([\\*?[\]{}()!+@])/g, '\\$1');
 }
 
 /**

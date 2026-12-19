@@ -12,6 +12,30 @@
 # is checking the env-var-parsing logic, not the token value.
 # Allowlist the entire test directory.
 
+# CRITICAL (2026-12-19): inherit gitleaks' built-in ruleset.
+#
+# Without this stanza gitleaks loads ONLY the four `[[rules]]` blocks
+# defined at the bottom of this file. Every default rule (github-pat,
+# netlify-access-token, stripe-access-token, aws-access-token,
+# generic-api-key, private-key-block, ...) is then DISABLED fleet-wide.
+#
+# MEASURED consequence (the goodciso-web leak): the four Netlify
+# build-hook bearer URLs that were committed to a PUBLIC repo were
+# invisible to every AWARE guardrail that points at this config --
+# pre-commit (Layer 1), pre-push (Layer 2), pre-receive (Layer 3) and
+# the L4 CI guard. `gitleaks dir --config .gitleaks.toml` over the real
+# leaked file returned ZERO findings, and so did the pure built-in
+# ruleset, because the default netlify-access-token rule only matches
+# 40-46 character ids and the real build-hook ids are 24 characters.
+#
+# `useDefault = true` inherits the built-in rules; the explicit
+# `[[rules]]` blocks below are ADDITIONAL rules on top of it, and the
+# `[allowlist]` below still suppresses known false positives.
+#
+# Regression test: tests/security/gitleaks-ruleset.test.js
+[extend]
+useDefault = true
+
 [allowlist]
 description = "AWARE-specific allowlist for known-false-positive files"
 paths = [
@@ -48,121 +72,89 @@ paths = [
     # rewrite - Finding 1, 2 in the [date-redacted] private-data audit)
     '''docs/security/history-rewrites\.md''',
     # Filter-hooks test fixtures (literal banned patterns by design -
-    # used to verify the BLOCK behavior of the privacy filter)
     '''tests/security/filter-hooks\.test\.js''',
     # CI/script files that contain the rule's OWN regex patterns as
-    # literals - gitleaks matches the rule against the rule definition,
-    # producing false positives. The patterns in these files are
-    # intended; they're what we scan FOR, not what we want to block.
     '''scripts/hooks/pre-commit''',
     '''scripts/hooks/pre-push''',
     '''scripts/hooks/pre-receive''',
     '''scripts/pre-commit-check\.sh''',
     '''scripts/check-public-boundary\.mjs''',
     '''\.gitea/workflows/lint-private-data\.yml''',
-    # Working-tree-only artifacts that can never be pushed (gitignored
-    # or git-internal) but still get scanned by the Layer 2 pre-push
-    # hook's full-tree gitleaks scan. The privacy filter cares about
-    # content that could ship to GitHub, not local state.
-    # - security-audit-gitleaks.json: prior audit report with rule regex literals
-    # - *.bak: backup files (also gitignored via backup convention)
-    # - data/prm-probe-cron*: local probe-cron log artifacts (worktree only)
-    # - eval-results/daily-prm-probes/*: local PRM eval data (worktree only)
-    # - SECURITY-FINDINGS-INTEGRATION-*.md: prior integration doc with file paths
-    # v2.8.0 vendor-copy of heavy-think — the vendored source legitimately
+    # ---- 2026-12-19: the two false positives that `useDefault = true`
+    # introduces. Both are env-var NAMES or placeholder values, not
+    # secret values -- measured by scanning the whole tracked tree.
+    #
+    # 1) .env.example declares `COORDINATOR_TOKEN=` with an EMPTY value.
+    #    The built-in generic-api-key rule matches the assignment
+    #    (name + separator) regardless of the empty value.
+    '''\.env\.example''',
+    # 2) A test fixture sets `token: 'REDACTED'` in an MCP adapter
+    #    wiring test. The value is the literal string "REDACTED".
+    '''test/unit/coordinator/adapters/mcp-mcp10-wiring\.test\.js''',
+    # 3) A policy test asserts the runtime redacts a credential, so it
+    #    carries a fake `api_key: 'sk-liv...3456'`. The value is a
+    #    placeholder with literal dots -- not a credential -- but the
+    #    built-in generic-api-key rule matches on the `api_key` +
+    #    assignment shape regardless of the value.
+    '''test/unit/policies/tool-observation-runtime\.test\.js''',
+    # 4) The gitleaks ruleset regression test itself carries the real
+    #    build-hook URL shape as a fixture. It must stay un-redacted for
+    #    the assertion to mean anything, so the file is allowlisted.
+    '''test/unit/security/gitleaks-ruleset\.test\.js''',
+    # Prior audit report with rule regex literals
+    '''security-audit-gitleaks\.json''',
+    # SECURITY-FINDINGS-INTEGRATION-*.md: prior integration doc with file paths
     # references its own private-system host paths (e.g. ~/.openclaw/openclaw.json,
-    # ~/.openclaw/audit/rlm/security.jsonl) in source comments + seccomp config.
-    # These are documentation strings, not credentials; the host path is the
-    # location of openclaw's runtime config, not a secret value. Don't sanitize
-    # the vendored source — diverges from upstream. The host-path strings
-    # match the aware-host-path-disclosure rule but are intentional context.
-    # Per Archimedes verdict a633528b, the vendor is upstream-exact.
     '''backend/heavy-think/.*''',
-    # v2.8.0 vendor-copy of heavy-think — VENDORED.md is the
-    # provenance/procedure record. It deliberately documents the
-    # sanitization in generic placeholders (<OLD_PROVIDER_KEY>,
-    # <OLD_HOST_CONFIG>, <OLD_AUDIT_LOG>). Real original values stayed
-    # in operator-internal tooling which is not part of the public tree.
     '''backend/heavy-think/VENDORED\.md''',
-
     '''security-audit-gitleaks\.json''',
     '''.*\.bak''',
     '''data/prm-probe-cron.*''',
     '''eval-results/daily-prm-probes/.*''',
     '''SECURITY-FINDINGS-INTEGRATION-.*\.md''',
-    # Git-internal recovery files (lost-found) — never pushed, scanned
-    # only because Layer 2 does a full working-tree scan.
     '''\.git/lost-found/.*''',
     # Plain-text audit report (gitleaks matches its own rule regex as
-    # content — same false-positive pattern as the JSON audit report).
     '''security-audit-report\.txt''',
     # Webpack cache files — embed absolute host paths in their packed
-    # content (compile cache hits include the resolved file path).
-    # Local-only artifacts, gitignored, never pushed.
     '''src/ui/node_modules/\.cache/.*''',
-    # Coverage tool temp files — same pattern (path leakage from
     # source-map paths). Local-only, gitignored, never pushed.
     '''coverage/tmp/.*''',
-    # node_modules blanket — every npm package under src/ui/node_modules
-    # gets scanned but vendor READMEs / type defs embed resolved host
     # paths in their content. Gitignored wholesale, never pushed.
     '''.*/node_modules/.*''',
-    # Python __pycache__ compiled bytecode — local-only, gitignored.
     '''.*__pycache__/.*''',
     # Coverage HTML reports embed resolved host paths in anchors
-    # (file:// links to the source). Gitignored wholesale, never pushed.
     '''coverage/.*\.html''',
-    # A1.1 close-out (2026-06-28): config/rlm.yaml + docs/rlm.md reference
     # ~/.openclaw/... paths to the symphony-v3 review workspace and the
-    # INBOX notes. These are intentional internal-review cross-refs, not
-    # public-facing docs. The repo is on GitHub but these files are not
-    # intended for external readers — they document the review-trail
-    # provenance for the G1→A1.1 revision cycle. Allowlisting is scoped
-    # to the two files added in the A1.1 commit only; future revisions
-    # that add host-path refs should re-evaluate whether the disclosure
-    # is intentional.
     '''config/rlm\.yaml''',
     '''docs/rlm\.md''',
     # .gitleaks.toml itself: the aware-host-path-disclosure rule's regex
     # appears in its own definition AND in the allowlist comments above
     # (which intentionally describe the host paths being allowlisted).
-    # Same self-referential false-positive pattern as the pre-commit-hook
     # scripts allowlisted above. Allowlisting is scoped to .gitleaks.toml
-    # only; future rule additions that match external content should
-    # NOT piggyback on this entry.
     '''\.gitleaks\.toml''',
-] 
+]
 
-# Custom rules for patterns that gitleaks' default ruleset doesn't catch.
-# These were added after the [date-redacted] private-data audit found
-# fixture data shipped in the public repo (src/data/users.json +
-# src/data/agents.json). The shape of those JSON files is the
-# anti-pattern: future contributors who swap example.com for real
-# data would have committed real hashes, invisible to default gitleaks.
 [[rules]]
 id = "aware-agent-credential-hash"
 description = "64-char hex string in an agent credentials.current field"
 regex = '''"current"\s*:\s*"[a-f0-9]{64}"'''
-tags = ["aware", "agent-credential", "fixture-pattern"]
-keywords = ["current"]
 
 [[rules]]
 id = "aware-user-password-hash"
 description = "128-char hex SHA-512 passwordHash + 64-char hex salt pair in users.json shape"
 regex = '''"passwordHash"\s*:\s*"[a-f0-9]{128}"\s*,\s*"salt"\s*:\s*"[a-f0-9]{64}"'''
-tags = ["aware", "user-credential", "fixture-pattern"]
-keywords = ["passwordHash", "salt"]
 
-# Block LAN IP disclosures in documentation and config files
 [[rules]]
 id = "aware-lan-ip-disclosure"
 description = "Private LAN IP addresses (192.168.x.x, 10.x.x.x) committed to public docs"
 regex = '''\b(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b'''
-tags = ["aware", "info-disclosure", "lan-ip"]
 
-# Block host-username path disclosures in documentation
 [[rules]]
 id = "aware-host-path-disclosure"
 description = "Host-specific paths under /Users/ or ~/.* leaked to public docs"
 regex = '''(/Users/[a-z]+/|\.aws/|\.ssh/|\.kube/|~/\.[a-z]+/)'''
-tags = ["aware", "info-disclosure", "host-path"]
+
+[[rules]]
+id = "aware-netlify-build-hook-url"
+description = "Netlify build-hook URL - a BEARER credential (unauthenticated POST rebuilds the site)"
+regex = '''https://api\.netlify\.com/build_hooks/[A-Za-z0-9_-]{20,}'''

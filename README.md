@@ -3,6 +3,7 @@
 **Project Key:** `aware`
 **Source:** https://github.com/GoodCISO/aware
 **License:** Apache-2.0
+**Links:** [ChangTech](https://changtech.net) | [Cofactor](https://cofactor.work) | [GoodCISO](https://goodciso.org) | [X (@alvin_chang)](https://x.com/alvin_chang) | [LinkedIn](https://www.linkedin.com/in/alvinchang)
 
 > AWARE v2.0 — Compliance infrastructure for autonomous AI agents, with a
 > self-improving feedback loop. The v2 pipeline (Phase 1 → 5) is in active

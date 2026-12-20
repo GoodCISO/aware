@@ -177,6 +177,26 @@ See `docs/sop/sop-phase-3-azr-self-play.json` for the full operator-action seque
 
 **Security audit:** `scripts/security-scan.sh` runs Bandit (Python AST), `npm audit` (Node CVEs), gitleaks (git history), and Trivy (filesystem + Dockerfile) and produces a combined `security-audit-report.txt` + `.json`. Each tool degrades gracefully (skips with warning) if not installed. Default is warn-only; `--strict` promotes warnings to errors. Bring-up smoke 8k (`BRINGUP_FULL=1`) runs it with `--strict`.
 
+
+---
+
+## License and open-core boundary
+
+AWARE is open core. The boundary is the repository:
+
+| What | Terms |
+| --- | --- |
+| **AWARE — everything in this repository** | Open source under the [Apache License 2.0](LICENSE), with attribution in [NOTICE](NOTICE.md). You may use, modify, and distribute it, including commercially, on the Apache 2.0 terms. Preserve the license and attribution notices. |
+| **Cofactor** | Proprietary and commercial. Cofactor is not in this repository and is not licensed under Apache 2.0. Nothing here grants any right to Cofactor, its code, its hosted service, or its data. Cofactor is available only under a separate commercial agreement and the terms at [cofactor.work/terms](https://cofactor.work/terms/). |
+| **Commercial builds, hosting, and support** | Official commercial builds, hosted or managed deployments, and support — including any proprietary components, connectors, policy packs, or services that are not in this repository — are offered commercially under separate terms. Building AWARE yourself from this repository remains Apache 2.0; buying a commercial build or service does not change the license of this code, and using this code does not license the commercial offering. |
+| **Websites** | [cofactor.work](https://cofactor.work/), [goodciso.org](https://goodciso.org/), and [changtech.net](https://changtech.net/) are not part of this repository. Their content, design, and branding are not licensed under Apache 2.0 unless a page explicitly says so, and any service offered through them is governed by that site's own terms, not by [LICENSE](LICENSE). |
+
+**Trademarks.** Apache 2.0 does not grant trademark rights. The AWARE, Cofactor, GoodCISO, and ChangTech names and logos may not be used to endorse or promote a derivative product without prior written permission; factual, nominative references (for example, "built on AWARE") and the attribution required by [NOTICE](NOTICE.md) are fine.
+
+**Contributions.** Contributions to this repository are accepted under the Developer Certificate of Origin (DCO) and are licensed inbound under Apache 2.0, the same license as the project — no copyright assignment and no separate CLA. See [CONTRIBUTING.md](CONTRIBUTING.md). Do not submit proprietary Cofactor code, customer data, or other confidential material to this public repository.
+
+If this section and [LICENSE](LICENSE) ever conflict for code in this repository, [LICENSE](LICENSE) controls. For Cofactor and commercial builds, the separate commercial agreement controls.
+
 ---
 
 ## Architecture (v2)

@@ -328,7 +328,7 @@ code review. If you want to add a formatter, propose it as an ADR first.
 
 ## License and Developer Certificate of Origin (DCO)
 
-AWARE is open core: everything in this repository is open source under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for attribution), while Cofactor, official commercial builds, hosting, and support are proprietary and available only under separate commercial terms. The full boundary — including the cofactor.work, goodciso.org, and changtech.net sites, which are outside this repository's license — is in the README's [License and open-core boundary](README.md#license-and-open-core-boundary) section.
+AWARE is open core: everything in this repository is open source under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for attribution), while Cofactor, official commercial builds, hosting, and support are proprietary and available only under separate commercial terms. The full boundary — including the cofactor.work, goodciso.org, and changtech.net sites, which are outside this repository's license — is in the README's [License and open-core boundary](README.md) section.
 
 Contributions are accepted under the [Developer Certificate of Origin 1.1](https://developercertificate.org/) (DCO), with **inbound = outbound** licensing:
 

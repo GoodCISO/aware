@@ -193,7 +193,7 @@ AWARE is open core. The boundary is the repository:
 
 **Trademarks.** Apache 2.0 does not grant trademark rights. The AWARE, Cofactor, GoodCISO, and ChangTech names and logos may not be used to endorse or promote a derivative product without prior written permission; factual, nominative references (for example, "built on AWARE") and the attribution required by [NOTICE](NOTICE) are fine.
 
-**Contributions.** Contributions to this repository are accepted under the Developer Certificate of Origin (DCO) and are licensed inbound under Apache 2.0, the same license as the project — no copyright assignment and no separate CLA. See [CONTRIBUTING.md](CONTRIBUTING.md#license-and-developer-certificate-of-origin-dco). Do not submit proprietary Cofactor code, customer data, or other confidential material to this public repository.
+**Contributions.** Contributions to this repository are accepted under the Developer Certificate of Origin (DCO) and are licensed inbound under Apache 2.0, the same license as the project — no copyright assignment and no separate CLA. See [CONTRIBUTING.md](CONTRIBUTING.md). Do not submit proprietary Cofactor code, customer data, or other confidential material to this public repository.
 
 If this section and [LICENSE](LICENSE) ever conflict for code in this repository, [LICENSE](LICENSE) controls. For Cofactor and commercial builds, the separate commercial agreement controls.
 

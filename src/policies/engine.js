@@ -5,6 +5,15 @@
 const { PolicyAction, parseFrequency } = require('./model');
 const { getToolCatalog } = require('./tool-catalog');
 const { getPolicyStore } = require('./store');
+const {
+  RecoveryLabel,
+  RecoveryScope,
+  resolveRecoveryLabel,
+  narrowRecoveryLabel,
+  permitsExecution,
+  requestedScopeForLabel,
+  applyApproval
+} = require('./recovery-label');
 
 /**
  * Policy decision result
@@ -15,6 +24,34 @@ const Decision = {
   AUDIT: 'AUDIT',
   NO_POLICY: 'NO_POLICY'
 };
+
+/**
+ * Attach the ACP recovery record to a decision.
+ *
+ * WHY THE RECORD RIDES IN `evidence` AND NOT AT THE ROOT
+ * The ACS adapter normalises a policy decision into a verdict, and ACS SPEC
+ * section 13 requires the normaliser to REJECT unknown members at the
+ * policy-output root. A new root member therefore breaks the contract for
+ * every caller that normalises a decision — which is every ACS caller.
+ *
+ * `evidence` is a member the spec already declares, so the recovery record
+ * rides inside it. This keeps the ACS adapter (src/acs/) untouched, which is
+ * an explicit constraint of this work, and it keeps the record in the
+ * evidence trail — which is where an auditor looks for it.
+ *
+ * @param {Object} decision - The decision.
+ * @param {Object} recovery - The resolved recovery record.
+ * @returns {Object} The decision, with `evidence.recovery` set.
+ */
+function withRecovery(decision, recovery) {
+  return {
+    ...decision,
+    evidence: {
+      ...(decision.evidence || {}),
+      recovery
+    }
+  };
+}
 
 /**
  * Default policy if no matching policy exists
@@ -87,62 +124,176 @@ class PolicyEngine {
    */
   evaluate(request) {
     const { agentId, tool, context = {} } = request;
-    
+
     // Check if tool is known
     const isKnownTool = this.toolCatalog.isKnownTool(tool);
     const riskLevel = this.toolCatalog.getRiskLevel(tool);
     const toolRequiresApproval = this.toolCatalog.requiresApproval(tool);
-    
+
+    // ── ACP Principle 1: resolve the recovery record at policy time. ──────
+    //
+    // The label is resolved BEFORE any decision is returned, and it is
+    // resolved from the POLICY and the TOOL CATALOGUE — never from the
+    // request. A request that carries its own `recoveryLabel` cannot change
+    // the outcome; the attempt is recorded on the decision so the caller can
+    // surface it.
+    //
+    // Every failure path here returns a DENY. There is no branch in this
+    // method that returns ALLOW because the recovery resolution failed.
+    let recovery;
+    try {
+      const catalogEntry = this.toolCatalog.getTool(tool);
+      const resolution = resolveRecoveryLabel({
+        policy: context.policy || {},
+        request,
+        toolCatalogEntry: catalogEntry
+      });
+
+      const narrowing = narrowRecoveryLabel({
+        label: resolution.label,
+        prerequisites: context.recoveryPrerequisites
+      });
+
+      const requestedScope = requestedScopeForLabel(resolution.label);
+      const executionPermitted = permitsExecution({
+        effectiveScope: narrowing.effectiveScope,
+        requestedScope
+      });
+
+      recovery = {
+        label: resolution.label,
+        source: resolution.source,
+        reassignmentAttempted: resolution.reassignmentAttempted,
+        attemptedLabel: resolution.attemptedLabel,
+        claimedLabel: resolution.claimedLabel,
+        effectiveScope: narrowing.effectiveScope,
+        requestedScope,
+        narrowed: narrowing.narrowed,
+        failedPrerequisites: narrowing.failed,
+        prerequisitesVerified: narrowing.prerequisitesVerified,
+        executionPermitted
+      };
+    } catch (err) {
+      // FAIL CLOSED. A recovery-resolution failure must never produce an
+      // allow. The reason is a registered one so the caller can distinguish
+      // it from an ordinary denial.
+      return withRecovery({
+        decision: Decision.DENY,
+        reason: 'recovery_resolution_failed',
+        policyId: null,
+        riskLevel,
+        requiresApproval: true
+      }, {
+        label: RecoveryLabel.IRREVERSIBLE,
+        source: 'resolution_error',
+        effectiveScope: RecoveryScope.NONE,
+        executionPermitted: false,
+        resolutionError: err && err.message ? err.message : 'unknown_error'
+      });
+    }
+
     // Find matching policies
     const policies = this.policyStore.findForTool(agentId, tool);
-    
+
     // Default result if no policies match
     if (policies.length === 0) {
       // If tool is unknown or high-risk, default to DENY
       if (!isKnownTool || riskLevel === 'HIGH' || riskLevel === 'CRITICAL') {
-        return {
+        return withRecovery({
           decision: Decision.DENY,
           reason: `No policy found for ${tool} (default deny for ${riskLevel} risk)`,
           policyId: null,
           riskLevel,
           requiresApproval: true
-        };
+        }, recovery);
       }
-      
+
       // For low-risk known tools, allow with audit
-      return {
+      //
+      // A recovery failure still denies: the operation may be permitted by
+      // risk, but the runtime cannot stand behind its recovery class.
+      if (!recovery.executionPermitted) {
+        return withRecovery({
+          decision: Decision.DENY,
+          reason: 'recovery_prerequisites_failed',
+          policyId: null,
+          riskLevel,
+          requiresApproval: true
+        }, recovery);
+      }
+
+      return withRecovery({
         decision: this.defaultDecision,
         reason: 'No matching policy, using default',
         policyId: null,
         riskLevel,
         requiresApproval: toolRequiresApproval
-      };
+      }, recovery);
     }
-    
+
     // Sort policies by priority (already sorted in store)
     // Evaluate in order until a decision is reached
     for (const policy of policies) {
       const decision = this._evaluatePolicy(policy, request);
-      
+
       if (decision.decision !== Decision.AUDIT) {
-        return {
+        // ── ACP Principle 1: a denied operation stays denied. ────────────
+        //
+        // "Permission is established independently of approval:
+        // prohibition or unknown permission blocks execution, and human
+        // approval cures neither." The approval record is attached so the
+        // audit trail shows that an approval existed AND did not cure it.
+        if (decision.decision === Decision.DENY) {
+          decision.approval = applyApproval({
+            decision: decision.decision,
+            reason: decision.reason,
+            approved: context.approval && context.approval.approved,
+            approver: context.approval && context.approval.approver,
+            policyVersion: policy.version,
+            ttlSeconds: context.approval && context.approval.ttlSeconds,
+            timeoutBehavior: context.approval && context.approval.timeoutBehavior
+          });
+        }
+
+        // A recovery failure denies even when the policy permits.
+        if (!recovery.executionPermitted) {
+          return withRecovery({
+            decision: Decision.DENY,
+            reason: 'recovery_prerequisites_failed',
+            policyId: decision.policyId || policy.policyId || null,
+            riskLevel,
+            requiresApproval: true
+          }, recovery);
+        }
+
+        return withRecovery({
           ...decision,
           riskLevel,
           requiresApproval: toolRequiresApproval
-        };
+        }, recovery);
       }
-      
+
       // If AUDIT, continue checking other policies but keep audit trail
     }
-    
+
     // All policies returned AUDIT, take the last one
-    return {
+    if (!recovery.executionPermitted) {
+      return withRecovery({
+        decision: Decision.DENY,
+        reason: 'recovery_prerequisites_failed',
+        policyId: policies[policies.length - 1]?.policyId,
+        riskLevel,
+        requiresApproval: true
+      }, recovery);
+    }
+
+    return withRecovery({
       decision: Decision.AUDIT,
       reason: 'Policy evaluation completed with audit decisions',
       policyId: policies[policies.length - 1]?.policyId,
       riskLevel,
       requiresApproval: toolRequiresApproval
-    };
+    }, recovery);
   }
 
   /**
@@ -349,3 +500,4 @@ module.exports = {
   Decision,
   DEFAULT_DECISION
 };
+

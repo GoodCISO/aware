@@ -74,9 +74,16 @@ const ConstraintEnforcementView = ({ constraints = [], agents = [] }) => {
                   </Typography>
                   <LinearProgress
                     variant="determinate"
-                    value={rate}
-                    color={rate > 90 ? 'success' : rate > 70 ? 'warning' : 'error'}
-                    sx={{ height: 6, borderRadius: 3, mt: 0.5 }}
+                    value={count === 0 ? 0 : rate}
+                    color={count === 0 || rate === 0 ? 'info' : rate > 90 ? 'success' : rate > 70 ? 'warning' : 'error'}
+                    sx={(theme) => ({
+                      height: 6, borderRadius: 3, mt: 0.5,
+                      // n/a (no agents in tier) / 0%: empty neutral track,
+                      // not a full-width red one.
+                      ...(count === 0 || rate === 0
+                        ? { backgroundColor: theme.palette.action.disabledBackground }
+                        : {}),
+                    })}
                   />
                 </Box>
                 {count > 0 && rate < 100 && (

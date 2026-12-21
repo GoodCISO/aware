@@ -39,6 +39,7 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
               <TableCell>Declared Trust (not measured)</TableCell>
               <TableCell>Measured Trust — Hermes only</TableCell>
               <TableCell>Measured Trust — all-era (incl. OpenClaw)</TableCell>
+              <TableCell>Capabilities</TableCell>
               <TableCell>Credentials</TableCell>
               <TableCell>Last Activity</TableCell>
             </TableRow>
@@ -80,6 +81,11 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
                   {agent.measuredTrustScore != null
                     ? `${formatTrustScore(agent.measuredTrustScore)} · ${agent.observations.success.toLocaleString()}✓/${agent.observations.failure.toLocaleString()}✗ · ${(agent.observations.frameworks || []).join('+')}`
                     : 'no resolved observations'}
+                </TableCell>
+                <TableCell>
+                  {agent.capabilities?.length
+                    ? agent.capabilities.join(', ')
+                    : <Typography variant="caption" color="text.secondary">None registered</Typography>}
                 </TableCell>
                 <TableCell>
                   <Tooltip title={agent.credentials ? 'Verified' : 'No credentials'}>

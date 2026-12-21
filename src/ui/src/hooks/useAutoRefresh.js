@@ -27,7 +27,7 @@ export function useAutoRefresh(load, intervalMs = AUTO_REFRESH_MS) {
       await loadRef.current();
       const now = new Date();
       setLastUpdated(now);
-      window.dispatchEvent(new CustomEvent('aware:auto-refresh', {
+      window.dispatchEvent(new window.CustomEvent('aware:auto-refresh', {
         detail: { at: now.toISOString(), intervalMs },
       }));
     } finally {

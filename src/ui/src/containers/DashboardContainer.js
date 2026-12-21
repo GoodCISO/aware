@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Typography, Grid, Alert } from '@mui/material';
+import { Box, Typography, Grid, Alert, Card, CardContent, LinearProgress, Chip } from '@mui/material';
 import SecurityIcon from '@mui/icons-material/Security';
 import WarningIcon from '@mui/icons-material/Warning';
 import VerifiedUserIcon from '@mui/icons-material/VerifiedUser';
 import GavelIcon from '@mui/icons-material/Gavel';
 import MetricsCard from '../components/MetricsCard';
-import { agentAPI, anomalyAPI, complianceAPI } from '../services/api';
+import { agentAPI, anomalyAPI, complianceAPI, constraintAPI, historyAPI, diaryAPI, healthAPI } from '../services/api';
 
 const DashboardContainer = () => {
   const [stats, setStats] = useState({
@@ -16,6 +16,7 @@ const DashboardContainer = () => {
     loading: true,
     error: null,
   });
+  const [panels,setPanels]=useState({});
 
   useEffect(() => {
     const loadStats = async () => {
@@ -48,11 +49,7 @@ const DashboardContainer = () => {
         // as two unhandled rejections -- a pageerror the dashboard could
         // not have caught with its own try/catch. Fixing the method fixes
         // all three errors at once.
-        const [agentsRes, anomaliesRes, complianceRes] = await Promise.allSettled([
-          agentAPI.list(),
-          anomalyAPI.getStats(),
-          complianceAPI.getPosture(),
-        ]);
+        const [agentsRes, anomaliesRes, complianceRes, constraintsRes, historyRes, diaryRes, healthRes] = await Promise.allSettled([agentAPI.list(),anomalyAPI.getStats(),complianceAPI.getPosture(),constraintAPI.list(),historyAPI.get(),diaryAPI.listEntries({limit:5}),healthAPI.get()]);
 
         // 2026-11-25 (coder, t_fe706dd6): a REJECTED promise is an ABSENCE
         // OF MEASUREMENT, and the old code rendered that absence as a
@@ -75,7 +72,10 @@ const DashboardContainer = () => {
         const anomalies = anomaliesRes.status === 'fulfilled' ? anomaliesRes.value.data : null;
         const posture = complianceRes.status === 'fulfilled' ? complianceRes.value.data : null;
 
-        setStats({
+        const constraints=constraintsRes.status==='fulfilled'?constraintsRes.value.data:null;
+        const t2plus=constraints?.constraints?.filter(c=>['T2','T3','T4'].includes(c.level)&&c.status==='enforced').length;
+        setPanels({constraints,history:historyRes.status==='fulfilled'?historyRes.value.data:null,diary:diaryRes.status==='fulfilled'?diaryRes.value.data:null,posture,agents:agents||[],version:healthRes.status==='fulfilled'?healthRes.value.data?.version:null});
+        setStats({constraintsEnforced:constraints?`${t2plus}/${constraints.constraints.length}`:null,
           totalAgents: agents === null ? null : agents.length,
           activeAgents: agents === null ? null : agents.filter((a) => (a.state || a.status) === 'active').length,
           criticalAlerts: anomalies === null ? null : (anomalies.critical || 0),
@@ -107,7 +107,7 @@ const DashboardContainer = () => {
     <Box>
       <Typography variant="h4" fontWeight={600} gutterBottom>AWARE Control Plane</Typography>
       <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
-        Security governance and observability for AI agents
+        {`Security governance and observability for AI agents${panels.version?` · AWARE v${panels.version}`:''}`}
       </Typography>
 
       <Grid container spacing={2}>
@@ -148,13 +148,33 @@ const DashboardContainer = () => {
         <Grid item xs={12} sm={6} md={3}>
           <MetricsCard
             title="Constraints Enforced"
-            value="T2+"
-            subtitle="Guardrailed and above"
+            value={stats.constraintsEnforced ?? unavailable}
+            subtitle={panels.constraints?`agents at T2+ enforced · tiers ${panels.constraints.tiers.map(t=>`${t.id}:${t.agentCount}`).join()}`:"Constraint data unavailable"}
             icon={<GavelIcon color="metricValue" />}
             color="metricValue"
           />
         </Grid>
       </Grid>
+      <Grid container spacing={2} sx={{mt:1}}>
+        {[
+          ['History (real aggregates)', panels.history?.available ? `sr2am ${panels.history.sources?.sr2am?.observationsMaxId?.toLocaleString()||'—'} observations · OpenClaw ${((panels.history.sources?.openclaw_archive?.records||0)+(panels.history.sources?.openclaw_later?.records||0)).toLocaleString()} records · generated ${panels.history.generated||''}` : 'History summary unavailable'],
+          ['Measured trust', panels.agents?.length ? `${panels.agents.filter(a=>a.measuredTrustScore!=null).length}/${panels.agents.length} agents with measured trust; rest declared (not measured)` : 'Agent trust unavailable'],
+          ['Compliance', panels.posture ? `${panels.posture.overallPercentage||0}% · ${(panels.posture.frameworks||[]).map(f=>`${f.frameworkName||f.frameworkId}: ${f.controlsAssessed||0}/${f.controlsTotal||0} assessed`).join(' · ')||'no frameworks assessed'}` : 'Compliance posture unavailable'],
+          ['Diary / operators', panels.diary ? `${panels.diary.total??panels.diary.entries?.length??0} diary entries${panels.diary.source?` · ${panels.diary.source}`:''}` : 'Diary unavailable'],
+        ].map(([title,body])=>(
+          <Grid item xs={12} md={6} key={title}><Card variant="outlined"><CardContent>
+            <Typography variant="h6">{title}</Typography><Typography variant="body2" color="text.secondary">{body}</Typography>
+          </CardContent></Card></Grid>))}
+      </Grid>
+      {panels.agents?.length>0 && <Card variant="outlined" sx={{mt:2}}><CardContent>
+        <Typography variant="h6" gutterBottom>Agent trust bars</Typography>
+        {panels.agents.slice(0,10).map(a=>{const raw=a.measuredTrustScore??a.trustScore??a.trust??0.5; const pct=Math.round((raw<=1?raw*100:raw)); return (
+          <Box key={a.id} display="flex" alignItems="center" gap={2} sx={{mb:1}}>
+            <Typography sx={{minWidth:180}} variant="body2">{a.name||a.id}</Typography>
+            <Box flexGrow={1}><LinearProgress variant="determinate" value={pct} aria-label={`${a.name||a.id} trust ${pct}%`}/></Box>
+            <Chip size="small" label={`${pct}% ${a.measuredTrustScore!=null?'measured':'declared'}`}/>
+          </Box>);})}
+      </CardContent></Card>}
     </Box>
   );
 };

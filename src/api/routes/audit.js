@@ -151,7 +151,38 @@ async function getRecordRoute(req, res) {
   }
 }
 
+async function getTrailRoute(req, res) {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const dir = process.env.AUDIT_DIR || '/data/audit';
+    const file = path.join(dir, 'decision-chain.jsonl');
+    const limit = Math.min(parseInt(req.query.limit || '100', 10) || 100, 500);
+    let decisions = [];
+    if (fs.existsSync(file)) {
+      decisions = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
+        .map((line) => { try { return JSON.parse(line); } catch { return null; } })
+        .filter(Boolean).slice(-limit).reverse()
+        .map((d) => ({
+          id: d.decisionId || d.id,
+          type: d.type || d.action?.type || 'decision',
+          agentId: d.agentId || d.actor?.agentId || null,
+          agentName: d.agentName || d.actor?.agentId || d.agentId || null,
+          decision: d.decision || (typeof d.action === 'object' ? [d.action.type, d.action.target].filter(Boolean).join(': ') : d.action) || d.summary || 'Decision recorded',
+          reasoning: d.reasoning || d.reason || d.action?.reason || '',
+          timestamp: d.timestamp || d.createdAt || null,
+          routedTo: d.routedTo || null,
+        }));
+    }
+    res.json({ success: true, decisions, count: decisions.length });
+  } catch (error) {
+    console.error('[audit-api] getTrail error:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+}
+
 module.exports = {
+  getTrailRoute,
   logDecisionRoute,
   getChainRoute,
   verifyChainRoute,

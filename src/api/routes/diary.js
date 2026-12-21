@@ -48,7 +48,16 @@ router.get('/entries', (req, res) => {
     all = all.filter((e) => payloadOf(e).entity_kind === req.query.entity_kind);
   }
   const newestFirst = [...all].reverse();
+  let generatedAt = null;
+  try { generatedAt = fs.statSync(diaryFile()).mtime.toISOString(); } catch { /* absent */ }
   res.json({
+    freshness: {
+      generatedAt,
+      cadence: 'hourly',
+      label: generatedAt
+        ? `sr2am hourly aggregate, diary file written ${generatedAt}`
+        : 'diary producer has not run yet',
+    },
     entries: newestFirst.slice(offset, offset + limit),
     total: all.length,
     limit,

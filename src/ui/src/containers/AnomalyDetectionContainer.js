@@ -7,11 +7,13 @@ const LEVEL_TO_SEVERITY = { CRITICAL: 'critical', ERROR: 'critical', WARNING: 'w
 
 const AnomalyDetectionContainer = () => {
   const [anomalies, setAnomalies] = useState([]);
+  const [freshness, setFreshness] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   useEffect(() => {
     anomalyAPI.list({ limit: 200 })
       .then((res) => {
+        setFreshness(res.data?.freshness || null);
         const alerts = res.data?.alerts || [];
         setAnomalies(alerts.map((a) => ({
           id: a.id,
@@ -30,7 +32,8 @@ const AnomalyDetectionContainer = () => {
   return (
     <Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>Could not load alerts from the backend. No data is shown rather than placeholder data.</Alert>}
-      {!error && anomalies.length === 0 && <Alert severity="success" sx={{ mb: 2 }}>No alerts recorded in the backend.</Alert>}
+      {!error && anomalies.length === 0 && <Alert severity="success" sx={{ mb: 2 }}>No alerts recorded in the backend.{freshness?.label ? ` ${freshness.label} (polls Hermes/sr2am ${freshness.cadence}; new failures/blocked outcomes become alerts).` : ''}</Alert>}
+      {!error && anomalies.length > 0 && freshness?.label && <Alert severity="info" sx={{ mb: 2 }}>{freshness.label}.</Alert>}
       <AnomalyDetectionAlerts anomalies={anomalies} />
     </Box>
   );

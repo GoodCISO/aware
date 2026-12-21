@@ -11,7 +11,7 @@
 
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { AcsHarness, loadCtk, sdkRoot } from './acs-harness.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -24,7 +24,29 @@ function arg(name, fallback) {
 const wantJson = process.argv.includes('--json');
 const onlyArg = arg('--only', '');
 const only = onlyArg ? new Set(onlyArg.split(',').map((s) => s.trim()).filter(Boolean)) : null;
-const vectorsDir = arg('--vectors', '/private/tmp/agent-hooks-ctk/conformance/draft/vectors');
+// The vectors live in the UPSTREAM agent-hooks repository, next to the SDK
+// build. Derive that path from the SDK root instead of hardcoding a
+// machine-local temp directory: the old default
+// ('/private/tmp/agent-hooks-ctk/...') made `npm run verify:hooks` fail with
+// ENOENT on any machine whose /tmp had been cleaned, which broke
+// scripts/verify-acs-conformance.sh check 7 (measured 2026-12-20: the gate
+// reported FAIL while a manual run with --vectors passed 52/0/65).
+// The SDK root is <repo>/sdk/typescript, so the vectors are two levels up
+// under conformance/. AGENT_HOOKS_SDK overrides the SDK root; --vectors
+// overrides the vectors directory outright.
+function defaultVectorsDir() {
+  const sdk = sdkRoot();                       // e.g. <repo>/sdk/typescript
+  const repo = resolve(sdk, '..', '..');       // e.g. <repo>
+  const candidates = [
+    join(repo, 'conformance', 'draft', 'vectors'),
+    join(repo, 'conformance', '0.8', 'vectors'),
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  return candidates[0];
+}
+const vectorsDir = arg('--vectors', defaultVectorsDir());
 
 const DECLARED = new Set(['model_calls', 'tool_calls']);
 

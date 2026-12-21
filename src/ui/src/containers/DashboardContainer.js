@@ -8,6 +8,22 @@ import GavelIcon from '@mui/icons-material/Gavel';
 import MetricsCard from '../components/MetricsCard';
 import { agentAPI, anomalyAPI, complianceAPI, constraintAPI, historyAPI, diaryAPI, healthAPI } from '../services/api';
 
+// Every trust-bar row uses the SAME fixed grid columns, so the bar track
+// (the 100% length) is identical on every row and fill lengths are directly
+// comparable. The previous flex row let the variable-width score/framework
+// chips steal width from the bar, so a 94% bar could render longer than a
+// 97% bar purely because its chips were shorter.
+const TRUST_BAR_GRID = {
+  display: 'grid',
+  alignItems: 'center',
+  columnGap: 2,
+  rowGap: 0.5,
+  gridTemplateColumns: {
+    xs: '120px minmax(120px, 1fr)',
+    lg: '180px minmax(200px, 1fr) 140px 260px',
+  },
+};
+
 const DashboardContainer = () => {
   const [stats, setStats] = useState({
     totalAgents: 0,
@@ -173,12 +189,20 @@ const DashboardContainer = () => {
         <Typography variant="caption" color="text.secondary" sx={{display:'block',mb:1}}>
           {`Showing ${Math.min(10, panels.agents.length)} of ${panels.agents.length} agents`}
         </Typography>
+        <Box sx={{...TRUST_BAR_GRID, mb:0.5}} aria-hidden="true">
+          <span/>
+          <Box display="flex" justifyContent="space-between">
+            <Typography variant="caption" color="text.secondary">0%</Typography>
+            <Typography variant="caption" color="text.secondary">100%</Typography>
+          </Box>
+          <span/><span/>
+        </Box>
         {panels.agents.slice(0,10).map(a=>{const has=a.measuredTrustScore!=null; const pct=has?Math.round(a.measuredTrustScore*100):0; return (
-          <Box key={a.id} display="flex" alignItems="center" gap={2} sx={{mb:1}}>
-            <Typography sx={{minWidth:180}} variant="body2">{a.name||a.id}</Typography>
-            <Box flexGrow={1}><LinearProgress variant="determinate" value={pct} color={has ? 'primary' : 'info'} sx={has ? undefined : (theme) => ({ backgroundColor: theme.palette.action.disabledBackground })} aria-label={`${a.name||a.id} measured trust ${has?pct+'%':'no measured evidence'}`}/></Box>
-            <Chip size="small" label={has?`${pct}% · n=${a.observations.resolved.toLocaleString()}`:'no measured evidence'}/>
-            <Chip size="small" variant="outlined" label={Object.entries(a.byFramework||{}).map(([fw,t])=>`${fw} n=${t.observations.resolved.toLocaleString()}`).join(' · ')||'no frameworks'}/>
+          <Box key={a.id} sx={{...TRUST_BAR_GRID, mb:1}}>
+            <Typography variant="body2" noWrap title={a.name||a.id}>{a.name||a.id}</Typography>
+            <LinearProgress variant="determinate" value={pct} color={has ? 'primary' : 'info'} sx={[(theme) => ({ height: 8, borderRadius: 4, ...(has ? {} : { backgroundColor: theme.palette.action.disabledBackground }) })]} aria-label={`${a.name||a.id} measured trust ${has?pct+'%':'no measured evidence'}`}/>
+            <Chip size="small" sx={{justifySelf:'start', maxWidth:'100%'}} label={has?`${pct}% · n=${a.observations.resolved.toLocaleString()}`:'no measured evidence'}/>
+            <Chip size="small" variant="outlined" sx={{justifySelf:'start', maxWidth:'100%', '& .MuiChip-label':{overflow:'hidden', textOverflow:'ellipsis'}}} label={Object.entries(a.byFramework||{}).map(([fw,t])=>`${fw} n=${t.observations.resolved.toLocaleString()}`).join(' · ')||'no frameworks'}/>
           </Box>);})}
       </CardContent></Card>}
     </Box>

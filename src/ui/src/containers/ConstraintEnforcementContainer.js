@@ -19,7 +19,12 @@ const ConstraintEnforcementContainer = () => {
   const [error, setError] = useState(null);
   useEffect(() => {
     Promise.all([constraintAPI.list(), agentAPI.list()])
-      .then(([cRes, aRes]) => { setConstraints(cRes.data || []); setAgents(agentList(aRes.data)); })
+      .then(([cRes, aRes]) => {
+        const constraints = cRes.data?.constraints || [];
+        const levelByAgent = Object.fromEntries(constraints.map((c) => [c.agentId, c.level]));
+        setConstraints(constraints);
+        setAgents(agentList(aRes.data).map((a) => ({ ...a, constraintLevel: levelByAgent[a.id] || a.constraintLevel })));
+      })
       .catch((err) => setError(err?.response?.data?.error || err.message || 'Failed to load constraints'))
       .finally(() => setLoading(false));
   }, []);
@@ -27,7 +32,7 @@ const ConstraintEnforcementContainer = () => {
   if (error) return <Alert severity="error">Could not load constraints: {error}</Alert>;
   return (
     <Box>
-      <Alert severity="info" sx={{ mb: 2 }}>No constraint policies are registered in the v2.12.6 backend; tiers below reflect real registered agents only.</Alert>
+      <Alert severity="info" sx={{ mb: 2 }}>Tiers are derived from the backend policy store and agent registry; T3/T4 require explicit declaration and are never inferred.</Alert>
       <ConstraintEnforcementView constraints={constraints} agents={agents} />
     </Box>
   );

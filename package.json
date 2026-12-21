@@ -1,6 +1,6 @@
 {
   "name": "@goodciso/aware",
-  "version": "2.12.6",
+  "version": "2.13.0",
   "description": "AWARE - Autonomous Compliance Infrastructure for AI Agents",
   "repository": {
     "type": "git",
@@ -77,6 +77,7 @@
     "seed:dev:users": "node scripts/seed-dev-users.js",
     "seed:dev:agents": "node scripts/seed-dev-agents.js",
     "seed:dev": "npm run seed:dev:users && npm run seed:dev:agents",
+    "diary:produce": "python3 scripts/produce-diary.py",
     "seed:dev:clean": "rm -f src/data/users.json src/data/agents.json",
     "test": "node --test 'test/unit/**/*.test.js'",
     "test:ast10-standards": "node --test 'test/standards/owasp-ast10/*.test.js'",

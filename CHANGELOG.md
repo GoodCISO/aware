@@ -82,6 +82,32 @@ unproven is which paragraph each control answers.
 It does not evidence conformance to the paper. The paper has never been read.
 It asserts no regulatory compliance and claims no certification. The paper is
 non-binding supervisory guidance.
+## [2.13.0] — 2026-12-21
+
+**Real dashboard backend.** The surfaces the dashboard already rendered
+honestly-empty now have real producers and controls, with no fabricated
+data:
+
+- **Diary producer** (`scripts/produce-diary.py`, `npm run diary:produce`)
+  reads the sr2am cortex store read-only and writes aggregates only
+  (raw params/prompts are never selected): `diary.jsonl`,
+  `observations-summary.json` and `history-summary.json` under
+  the AWARE data directory. `GET /api/diary/entries` gains `offset` and
+  `agent`/`entity_kind` filters.
+- **Measured trust** (`src/api/services/observations.js`): agents carry
+  `measuredTrustScore` (Wilson 95% lower bound of the sr2am resolved
+  success rate, `null` with no resolved observations) beside the declared
+  score, plus `GET /api/agents/:id/trust-score`. Unattributed sr2am rows
+  are never assigned to a registered agent.
+- **Constraint tiers** (`GET /api/constraints`, `/api/constraints/tiers`):
+  T0–T4 derived from evidence — declared metadata, enabled policies in
+  the policy store, registered identity, else audit-only. T3/T4 are
+  never inferred. The UI constraint client now calls the real route.
+- **Compliance assessment controls**: `GET /api/compliance/assessments`
+  lists the durable record; `POST` is admin-gated and validated against
+  the framework catalogue (unknown framework/control/status and advisory
+  frameworks refused); `DELETE /api/compliance/assessments/:frameworkId/:controlId`
+  removes an assessment durably.
 
 ## [2.12.6] — 2026-12-13
 

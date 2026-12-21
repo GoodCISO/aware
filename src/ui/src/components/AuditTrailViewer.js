@@ -40,7 +40,7 @@ const AuditTrailViewer = ({ decisions = [], routingLogs = {} }) => {
       // token that means "T3 of the constraint ladder" (palette.constraintT3).
       // Sharing one token is what conflated a categorical choice with a rank.
       case 'decision': return 'auditDecision';
-      default: return 'grey';
+      default: return 'default'; // MUI Chip: 'grey' is a shade scale with no .main; alpha() crashes on it (blank page)
     }
   };
 

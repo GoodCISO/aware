@@ -50,7 +50,7 @@ export const agentAPI = {
   getById: (id) => api.get(`/agents/${id}`),
   getIdentity: (id) => api.get(`/agents/${id}/identity`),
   getTrustScore: (id) => api.get(`/agents/${id}/trust-score`),
-  // Framework totals, unattributed bucket, per-agent Hermes/all-era split.
+  // Framework totals, unattributed bucket, per-agent per-framework split.
   getTrustSummary: () => api.get('/agents/trust-summary'),
   getCapabilities: (id) => api.get(`/agents/${id}/capabilities`),
 };
@@ -73,7 +73,7 @@ export const killSwitchAPI = {
 // Anomaly endpoints
 export const anomalyAPI = {
   // Real backend surface is /api/alerts, file-backed and fed by the
-  // Hermes/sr2am producer (new failures/blocked outcomes).
+  // framework-agnostic sr2am producer (new failures/blocked outcomes).
   list: (params) => api.get('/alerts', { params }),
   getStats: async () => {
     const res = await api.get('/alerts', { params: { limit: 1000 } });
@@ -104,6 +104,8 @@ export const anomalyAPI = {
 export const complianceAPI = {
   // Overall posture across every framework, plus per-framework posture.
   getPosture: () => api.get('/compliance/posture'),
+  // Fully auto-detected assessment of every control (manual overrides).
+  getAutoDetection: (params) => api.get('/compliance/auto-detection', { params }),
   // Framework catalogue. The per-framework control count lives on the
   // posture entry (controlsTotal), so this is metadata only.
   getFrameworks: () => api.get('/compliance/frameworks'),

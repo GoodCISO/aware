@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { Box, Alert, CircularProgress } from '@mui/material';
 import AnomalyDetectionAlerts from '../components/AnomalyDetectionAlerts';
 import { anomalyAPI } from '../services/api';
@@ -10,8 +11,7 @@ const AnomalyDetectionContainer = () => {
   const [freshness, setFreshness] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  useEffect(() => {
-    anomalyAPI.list({ limit: 200 })
+  const load = useCallback(() => anomalyAPI.list({ limit: 200 })
       .then((res) => {
         setFreshness(res.data?.freshness || null);
         const alerts = res.data?.alerts || [];
@@ -26,13 +26,13 @@ const AnomalyDetectionContainer = () => {
         })));
       })
       .catch((err) => { setError(err); setAnomalies([]); })
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => setLoading(false)), []);
+  useAutoRefresh(load);
   if (loading) return <Box display="flex" justifyContent="center" p={4}><CircularProgress /></Box>;
   return (
     <Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>Could not load alerts from the backend. No data is shown rather than placeholder data.</Alert>}
-      {!error && anomalies.length === 0 && <Alert severity="success" sx={{ mb: 2 }}>No alerts recorded in the backend.{freshness?.label ? ` ${freshness.label} (polls Hermes/sr2am ${freshness.cadence}; new failures/blocked outcomes become alerts).` : ''}</Alert>}
+      {!error && anomalies.length === 0 && <Alert severity="success" sx={{ mb: 2 }}>No alerts recorded in the backend.{freshness?.label ? ` ${freshness.label} (polls sr2am, all frameworks, ${freshness.cadence}; new failures/blocked outcomes become alerts).` : ''}</Alert>}
       {!error && anomalies.length > 0 && freshness?.label && <Alert severity="info" sx={{ mb: 2 }}>{freshness.label}.</Alert>}
       <AnomalyDetectionAlerts anomalies={anomalies} />
     </Box>

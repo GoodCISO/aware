@@ -1,7 +1,7 @@
 // src/api/routes/alerts.js
 // Alerts are file-backed (alerts.jsonl in the AWARE data directory) so
-// they survive backend restarts and so the Hermes audit/alert producer
-// (scripts/produce-hermes-audit-alerts.py) can write real alerts without
+// they survive backend restarts and so the framework-agnostic
+// audit/alert producer (scripts/produce-audit-alerts.py) can write real alerts without
 // holding an API credential. POST remains for trusted internal emitters
 // and appends to the same file. No mock seed data: an empty file is an
 // honest zero, and the producer freshness field says whether anything

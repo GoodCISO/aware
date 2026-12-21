@@ -22,7 +22,7 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
         <Typography variant="h5" fontWeight={600}>Agent Identity Dashboard</Typography>
         <Typography variant="body2" color="text.secondary">
-          {agents.length} registered agents · identity is a Hermes snapshot
+          {agents.length} registered agents · identity is a registry snapshot
           {agents[0]?.identityProvenance?.snapshotAt ? ` taken ${agents[0].identityProvenance.snapshotAt}` : ''},
           not a live feed · measured trust is an sr2am hourly aggregate
           {agents[0]?.freshness?.generatedAt ? ` generated ${agents[0].freshness.generatedAt}` : ''}
@@ -37,8 +37,8 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
               <TableCell>Name</TableCell>
               <TableCell>Status</TableCell>
               <TableCell>Declared Trust (not measured)</TableCell>
-              <TableCell>Measured Trust — Hermes only</TableCell>
-              <TableCell>Measured Trust — all-era (incl. OpenClaw)</TableCell>
+              <TableCell>Measured Trust — all frameworks</TableCell>
+              <TableCell>Per-framework breakdown</TableCell>
               <TableCell>Capabilities</TableCell>
               <TableCell>Credentials</TableCell>
               <TableCell>Last Activity</TableCell>
@@ -73,14 +73,14 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
                   />
                 </TableCell>
                 <TableCell>
-                  {agent.hermesTrust?.measuredTrustScore != null
-                    ? `${formatTrustScore(agent.hermesTrust.measuredTrustScore)} · ${agent.hermesTrust.observations.success.toLocaleString()}✓/${agent.hermesTrust.observations.failure.toLocaleString()}✗`
-                    : 'no Hermes evidence'}
+                  {agent.measuredTrustScore != null
+                    ? `${formatTrustScore(agent.measuredTrustScore)} · ${agent.observations.success.toLocaleString()}✓/${agent.observations.failure.toLocaleString()}✗`
+                    : 'no resolved observations'}
                 </TableCell>
                 <TableCell>
-                  {agent.measuredTrustScore != null
-                    ? `${formatTrustScore(agent.measuredTrustScore)} · ${agent.observations.success.toLocaleString()}✓/${agent.observations.failure.toLocaleString()}✗ · ${(agent.observations.frameworks || []).join('+')}`
-                    : 'no resolved observations'}
+                  {Object.entries(agent.byFramework || {}).length
+                    ? Object.entries(agent.byFramework).map(([fw, t]) => `${fw}: ${t.measuredTrustScore != null ? formatTrustScore(t.measuredTrustScore) : '—'} (n=${t.observations.resolved.toLocaleString()})`).join(' · ')
+                    : '—'}
                 </TableCell>
                 <TableCell>
                   {agent.capabilities?.length

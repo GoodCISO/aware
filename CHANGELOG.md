@@ -101,6 +101,25 @@ commit, now released properly:
 - **Copyright notices**: NOTICE files now read "Copyright 2026 Alvin Chang
   and AWARE contributors" and no longer describe the Apache-2.0-licensed
   source as proprietary.
+- **Framework-agnostic data**: no framework is special-cased. Measured
+  trust is one overall score plus a per-framework breakdown (the
+  Hermes-only score is gone); the audit/alert producer
+  (`scripts/produce-audit-alerts.py`, `npm run producer:audit`) polls
+  sr2am for failures/blocked outcomes from ANY framework (test
+  frameworks excluded), with legacy state-file migration.
+- **Dashboard auto-update**: every screen refreshes itself every 30
+  seconds (paused while the tab is hidden, immediate refresh on
+  focus/visibility, no overlapping loads), with a header
+  "auto-updates every 30s · updated …" indicator.
+- **Fully auto-detected compliance**: every catalogue control (313
+  across 10 frameworks) is assessed from live runtime/repository
+  signals — registry, policies, audit chain, alerts, observations,
+  docs, tests, capability modules — with evidence and gaps per
+  control (`GET /api/compliance/auto-detection`). Manual assessments
+  override; organisation/process/physical controls cap at Partial on
+  software evidence alone; advisory frameworks report coverage only,
+  never a compliance status. Nothing sits at NOT_ASSESSED because
+  nobody recorded it by hand.
 
 ## [2.13.2] — 2026-12-21
 

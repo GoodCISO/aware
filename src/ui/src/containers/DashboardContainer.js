@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { Box, Typography, Grid, Alert, Card, CardContent, LinearProgress, Chip } from '@mui/material';
 import SecurityIcon from '@mui/icons-material/Security';
 import WarningIcon from '@mui/icons-material/Warning';
@@ -18,8 +19,7 @@ const DashboardContainer = () => {
   });
   const [panels,setPanels]=useState({});
 
-  useEffect(() => {
-    const loadStats = async () => {
+  const loadStats = useCallback(async () => {
       try {
         // 2026-11-25 (coder, t_fe706dd6): this called
         // `complianceAPI.getCoverage()`, a method that no longer exists --
@@ -86,10 +86,8 @@ const DashboardContainer = () => {
       } catch (err) {
         setStats((prev) => ({ ...prev, loading: false, error: err.message }));
       }
-    };
-
-    loadStats();
   }, []);
+  useAutoRefresh(loadStats);
 
   if (stats.error) {
     return <Alert severity="error">Failed to load dashboard: {stats.error}</Alert>;
@@ -117,7 +115,7 @@ const DashboardContainer = () => {
             value={orUnavailable(stats.activeAgents)}
             subtitle={stats.totalAgents === null
               ? 'Agent list unavailable'
-              : `${stats.totalAgents} total registered · identity is a Hermes snapshot, not a live feed`}
+              : `${stats.totalAgents} total registered · identity is a registry snapshot, not a live feed`}
             icon={<SecurityIcon color="primary" />}
           />
         </Grid>
@@ -158,9 +156,9 @@ const DashboardContainer = () => {
       <Grid container spacing={2} sx={{mt:1}}>
         {[
           ['History', panels.history?.available ? `sr2am ${panels.history.sources?.sr2am?.observationsMaxId?.toLocaleString()||'—'} observations · OpenClaw ${((panels.history.sources?.openclaw_archive?.records||0)+(panels.history.sources?.openclaw_later?.records||0)).toLocaleString()} records · generated ${panels.history.generated||''}` : 'History summary unavailable'],
-          ['Measured trust (framework-split)', panels.agents?.length ? `Hermes-only evidence for ${panels.agents.filter(a=>a.hermesTrust?.measuredTrustScore!=null).length}/${panels.agents.length} agents; all-era (Hermes+OpenClaw, matched by profile name) for ${panels.agents.filter(a=>a.measuredTrustScore!=null).length}/${panels.agents.length}; the rest declared only (not measured). ${panels.trustProvenance?.freshness?.label||''}` : 'Agent trust unavailable'],
-          ['Unattributed observations', panels.trustProvenance ? `${(panels.trustProvenance.unattributed?.observations?.resolved??0).toLocaleString()} resolved outcomes have no agent identity (unknown-agent et al.) — ${(panels.trustProvenance.unattributed?.byFramework?.hermes?.observations?.resolved??0).toLocaleString()} of them Hermes — excluded from every agent score and shown here rather than omitted. Framework totals: ${Object.entries(panels.trustProvenance.totalsByFramework||{}).map(([fw,t])=>`${fw} ${t.resolved.toLocaleString()}`).join(' · ')}` : 'Trust provenance unavailable'],
-          ['Compliance', panels.posture ? `${panels.posture.overallPercentage||0}% · ${(panels.posture.frameworks||[]).map(f=>`${f.frameworkName||f.frameworkId}: ${f.controlsAssessed||0}/${f.controlsTotal||0} assessed`).join(' · ')||'no frameworks assessed'}` : 'Compliance posture unavailable'],
+          ['Measured trust (framework-agnostic)', panels.agents?.length ? `Measured evidence across all frameworks for ${panels.agents.filter(a=>a.measuredTrustScore!=null).length}/${panels.agents.length} agents (matched by profile name, per-framework breakdown on the Agents screen); the rest declared only (not measured). ${panels.trustProvenance?.freshness?.label||''}` : 'Agent trust unavailable'],
+          ['Unattributed observations', panels.trustProvenance ? `${(panels.trustProvenance.unattributed?.observations?.resolved??0).toLocaleString()} resolved outcomes have no agent identity (unknown-agent et al.) — excluded from every agent score and shown here rather than omitted. Framework totals: ${Object.entries(panels.trustProvenance.totalsByFramework||{}).map(([fw,t])=>`${fw} ${t.resolved.toLocaleString()}`).join(' · ')}` : 'Trust provenance unavailable'],
+          ['Compliance (auto-detected)', panels.posture ? `${panels.posture.overallPercentage||0}% · ${panels.posture.controlsAssessed||0}/${panels.posture.controlsTotal||0} controls auto-detected (${panels.posture.controlsManual||0} manual overrides) · ${(panels.posture.frameworks||[]).map(f=>`${f.frameworkName||f.frameworkId}: ${f.percentage||0}%`).join(' · ')}` : 'Compliance posture unavailable'],
           ['Diary / operators', panels.diary ? `${panels.diary.total??panels.diary.entries?.length??0} diary entries${panels.diary.source?` · ${panels.diary.source}`:''}${panels.diary.freshness?.label?` · ${panels.diary.freshness.label}`:''}` : 'Diary unavailable'],
         ].map(([title,body])=>(
           <Grid item xs={12} md={6} key={title}><Card variant="outlined"><CardContent>
@@ -168,19 +166,19 @@ const DashboardContainer = () => {
           </CardContent></Card></Grid>))}
       </Grid>
       {panels.agents?.length>0 && <Card variant="outlined" sx={{mt:2}}><CardContent>
-        <Typography variant="h6" gutterBottom>Agent trust bars — Hermes-only beside all-era</Typography>
+        <Typography variant="h6" gutterBottom>Agent trust bars — measured, all frameworks</Typography>
         <Typography variant="body2" color="text.secondary" sx={{mb:1}}>
-          {`Bar is the Hermes-only measured score where Hermes evidence exists; all-era counts include OpenClaw-era outcomes matched by profile name. ${panels.trustProvenance?.freshness?.label||''}`}
+          {`Bar is the measured score across every framework sr2am records, matched by profile name; per-framework counts are on the Agents screen. ${panels.trustProvenance?.freshness?.label||''}`}
         </Typography>
         <Typography variant="caption" color="text.secondary" sx={{display:'block',mb:1}}>
           {`Showing ${Math.min(10, panels.agents.length)} of ${panels.agents.length} agents`}
         </Typography>
-        {panels.agents.slice(0,10).map(a=>{const hermes=a.hermesTrust; const hasHermes=hermes?.measuredTrustScore!=null; const pct=hasHermes?Math.round(hermes.measuredTrustScore*100):0; const allPct=a.measuredTrustScore!=null?Math.round(a.measuredTrustScore*100):null; return (
+        {panels.agents.slice(0,10).map(a=>{const has=a.measuredTrustScore!=null; const pct=has?Math.round(a.measuredTrustScore*100):0; return (
           <Box key={a.id} display="flex" alignItems="center" gap={2} sx={{mb:1}}>
             <Typography sx={{minWidth:180}} variant="body2">{a.name||a.id}</Typography>
-            <Box flexGrow={1}><LinearProgress variant="determinate" value={pct} color={hasHermes ? 'primary' : 'info'} sx={hasHermes ? undefined : (theme) => ({ backgroundColor: theme.palette.action.disabledBackground })} aria-label={`${a.name||a.id} Hermes measured trust ${hasHermes?pct+'%':'no Hermes evidence'}`}/></Box>
-            <Chip size="small" label={hasHermes?`Hermes ${pct}% · n=${hermes.observations.resolved.toLocaleString()}`:'no Hermes evidence'}/>
-            <Chip size="small" variant="outlined" label={allPct!=null?`all-era ${allPct}% · n=${a.observations.resolved.toLocaleString()}`:'all-era: none'}/>
+            <Box flexGrow={1}><LinearProgress variant="determinate" value={pct} color={has ? 'primary' : 'info'} sx={has ? undefined : (theme) => ({ backgroundColor: theme.palette.action.disabledBackground })} aria-label={`${a.name||a.id} measured trust ${has?pct+'%':'no measured evidence'}`}/></Box>
+            <Chip size="small" label={has?`${pct}% · n=${a.observations.resolved.toLocaleString()}`:'no measured evidence'}/>
+            <Chip size="small" variant="outlined" label={Object.entries(a.byFramework||{}).map(([fw,t])=>`${fw} n=${t.observations.resolved.toLocaleString()}`).join(' · ')||'no frameworks'}/>
           </Box>);})}
       </CardContent></Card>}
     </Box>

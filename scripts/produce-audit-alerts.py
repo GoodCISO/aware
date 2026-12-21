@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Hermes -> AWARE audit/alert producer (v2.13.1 truthful telemetry).
+"""Framework-agnostic sr2am -> AWARE audit/alert producer.
 
-Polls the sr2am cortex store read-only for NEW Hermes observations
+Polls the sr2am cortex store read-only for NEW observations from ANY
+agent framework (Hermes, OpenClaw, or anything else sr2am records;
+test frameworks excluded)
 (id > watermark) and turns resolved bad outcomes -- failure, blocked,
 denied, error, timeout -- into:
 
@@ -27,8 +29,8 @@ Honesty rules:
   * Unattributed observations (unknown-agent) are labelled as such, not
     assigned to a registered agent.
 
-Cost: one primary-key range scan of at most --limit rows plus a stat of
-Hermes profile state.db files. No model is loaded and no inference or
+Cost: one primary-key range scan of at most --limit rows. No model is
+loaded and no inference or
 smoke test is run. Safe to run every few minutes from launchd.
 """
 import argparse
@@ -118,30 +120,6 @@ def append_audit(audit_file, record):
     return record["hash"]
 
 
-def hermes_profile_state(profiles_dir):
-    """Light Hermes state: profile count + newest state.db mtime (stat only)."""
-    seen = 0
-    latest = None
-    try:
-        names = os.listdir(profiles_dir)
-    except OSError:
-        return {"profilesSeen": 0, "latestProfileStateAt": None}
-    for name in names:
-        db = os.path.join(profiles_dir, name, "state.db")
-        try:
-            mtime = os.stat(db).st_mtime
-        except OSError:
-            continue
-        seen += 1
-        if latest is None or mtime > latest:
-            latest = mtime
-    return {
-        "profilesSeen": seen,
-        "latestProfileStateAt": (
-            datetime.fromtimestamp(latest, timezone.utc).isoformat()
-            if latest else None),
-    }
-
 
 def main():
     home = os.path.expanduser("~")
@@ -155,8 +133,8 @@ def main():
         "AUDIT_DIR", os.path.join(data_dir_default, "audit")))
     ap.add_argument("--state-file", default=None)
     ap.add_argument("--alerts-file", default=None)
-    ap.add_argument("--hermes-profiles-dir", default=os.path.join(
-        home, ".hermes", "profiles"))
+    ap.add_argument("--frameworks", default=None,
+                    help="comma-separated framework allowlist (default: all non-test frameworks)")
     ap.add_argument("--limit", type=int, default=500,
                     help="max observations scanned per poll")
     ap.add_argument("--max-events", type=int, default=100,
@@ -167,6 +145,8 @@ def main():
     args = ap.parse_args()
 
     state_file = args.state_file or os.path.join(
+        args.data_dir, "audit-producer-state.json")
+    legacy_state_file = os.path.join(
         args.data_dir, "hermes-audit-producer-state.json")
     alerts_file = args.alerts_file or os.path.join(args.data_dir, "alerts.jsonl")
     audit_file = os.path.join(args.audit_dir, "decision-chain.jsonl")
@@ -183,16 +163,18 @@ def main():
         return 0
 
     if not os.path.exists(args.db):
-        print("produce-hermes-audit-alerts: sr2am db not found: {}".format(args.db),
+        print("produce-audit-alerts: sr2am db not found: {}".format(args.db),
               file=sys.stderr)
         return 1
 
     state = None
-    try:
-        with open(state_file, encoding="utf-8") as fh:
-            state = json.load(fh)
-    except (OSError, ValueError):
-        state = None
+    for candidate in (state_file, legacy_state_file):
+        try:
+            with open(candidate, encoding="utf-8") as fh:
+                state = json.load(fh)
+            break
+        except (OSError, ValueError):
+            state = None
 
     con = sqlite3.connect("file:{}?mode=ro".format(args.db), uri=True, timeout=10)
     try:
@@ -201,34 +183,58 @@ def main():
         max_id = int(seq_row[0]) if seq_row else 0
         first_run = state is None or state.get("lastObservationId") is None
         watermark = max_id if first_run else int(state["lastObservationId"])
+        frameworks = ([f.strip() for f in args.frameworks.split(",") if f.strip()]
+                      if args.frameworks else None)
+        if frameworks:
+            fw_clause = "framework IN ({})".format(",".join("?" * len(frameworks)))
+            fw_params = frameworks
+        else:
+            # Every real framework; test rows never become audit/alerts.
+            fw_clause = "framework NOT LIKE '%-test' AND framework <> 'test'"
+            fw_params = []
         rows = []
         if not first_run and max_id > watermark:
             rows = con.execute(
                 """
-                SELECT id, agent_id, tool_name, risk_class, outcome,
+                SELECT id, framework, agent_id, tool_name, risk_class, outcome,
                        predicted, confidence, timestamp, exit_code
                 FROM observations
-                WHERE id > ? AND framework = 'hermes'
+                WHERE id > ? AND {fw}
                 ORDER BY id ASC LIMIT ?
-                """,
-                (watermark, max(1, args.limit)),
+                """.format(fw=fw_clause),
+                [watermark] + fw_params + [max(1, args.limit)],
             ).fetchall()
         backfill_rows = []
         if args.backfill > 0:
             backfill_rows = con.execute(
                 """
-                SELECT id, agent_id, tool_name, risk_class, outcome,
+                SELECT id, framework, agent_id, tool_name, risk_class, outcome,
                        predicted, confidence, timestamp, exit_code
                 FROM observations
-                WHERE id <= ? AND framework = 'hermes'
+                WHERE id <= ? AND {fw}
                   AND outcome IN ('failure','blocked','denied','error','timeout')
                 ORDER BY id DESC LIMIT ?
-                """, (watermark, args.backfill)).fetchall()[::-1]
+                """.format(fw=fw_clause),
+                [watermark] + fw_params + [args.backfill]).fetchall()[::-1]
     finally:
         con.close()
 
     now = datetime.now(timezone.utc).isoformat()
     audit_ids = read_jsonl_ids(audit_file, "decisionId")
+    audit_obs_keys = set()
+    try:
+        with open(audit_file, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                ctx = row.get("context") or {}
+                if ctx.get("observationId") is not None:
+                    audit_obs_keys.add((ctx["observationId"],
+                                        (row.get("outcome") or {}).get("outcome")))
+    except OSError:
+        pass
     alert_ids = read_jsonl_ids(alerts_file, "id")
     emitted_audit = 0
     emitted_alerts = 0
@@ -238,48 +244,53 @@ def main():
 
     def emit_audit(record):
         nonlocal emitted_audit, deduplicated
-        if record["decisionId"] in audit_ids:
+        obs_key = ((record.get("context") or {}).get("observationId"),
+                   (record.get("outcome") or {}).get("outcome"))
+        if record["decisionId"] in audit_ids or (
+                record.get("action", {}).get("type") == "tool-outcome"
+                and obs_key in audit_obs_keys):
             deduplicated += 1
             return
         if not args.dry_run:
             append_audit(audit_file, record)
         audit_ids.add(record["decisionId"])
+        audit_obs_keys.add(obs_key)
         emitted_audit += 1
 
     if first_run:
         emit_audit({
             "decisionId": str(uuid.uuid5(
-                NAMESPACE, "aware-hermes-producer-started-{}".format(watermark))),
+                NAMESPACE, "aware-audit-producer-started-{}".format(watermark))),
             "parentDecisionId": None,
             "timestamp": now,
-            "actor": {"agentId": "aware-hermes-producer", "framework": "hermes",
+            "actor": {"agentId": "aware-audit-producer", "framework": "aware",
                       "source": "sr2am"},
-            "action": {"type": "producer-started", "target": "hermes-sr2am",
-                       "reason": "Hermes audit/alert producer started; watermark "
-                                 "initialised at sr2am observation {}, history "
-                                 "not backfilled".format(watermark)},
-            "context": {"source": "hermes-sr2am-producer",
-                        "observationId": watermark, "framework": "hermes"},
+            "action": {"type": "producer-started", "target": "sr2am",
+                       "reason": "Framework-agnostic audit/alert producer started; "
+                                 "watermark initialised at sr2am observation {}, "
+                                 "history not backfilled".format(watermark)},
+            "context": {"source": "sr2am-producer",
+                        "observationId": watermark},
             "outcome": {"success": True, "latencyMs": None, "errorMessage": None,
                         "outcome": "producer-started"},
         })
 
     backfilled = 0
-    for obs_id, agent_id, tool, risk, outcome, predicted, conf, ts, exit_code in backfill_rows:
+    for obs_id, framework, agent_id, tool, risk, outcome, predicted, conf, ts, exit_code in backfill_rows:
         unattributed = is_unattributed(agent_id)
         before = emitted_audit
         emit_audit({
-            "decisionId": str(uuid.uuid5(NAMESPACE, "aware-hermes-sr2am-{}-{}".format(obs_id, outcome))),
+            "decisionId": str(uuid.uuid5(NAMESPACE, "aware-sr2am-{}-{}".format(obs_id, outcome))),
             "parentDecisionId": None, "timestamp": ts or now,
-            "actor": {"agentId": agent_id, "framework": "hermes", "source": "sr2am", "unattributed": unattributed},
-            "action": {"type": "hermes-tool-outcome", "target": tool,
+            "actor": {"agentId": agent_id, "framework": framework, "source": "sr2am", "unattributed": unattributed},
+            "action": {"type": "tool-outcome", "target": tool,
                        "reason": "Historical backfill: sr2am observation {} outcome={} risk={}{}".format(obs_id, outcome, risk, " (unattributed identity)" if unattributed else "")},
-            "context": {"source": "hermes-sr2am-producer", "observationId": obs_id, "framework": "hermes", "riskClass": risk, "predicted": predicted, "confidence": ("{:.4f}".format(conf) if isinstance(conf,(int,float)) else None), "exitCode": exit_code, "unattributed": unattributed, "backfill": True},
+            "context": {"source": "sr2am-producer", "observationId": obs_id, "framework": framework, "riskClass": risk, "predicted": predicted, "confidence": ("{:.4f}".format(conf) if isinstance(conf,(int,float)) else None), "exitCode": exit_code, "unattributed": unattributed, "backfill": True},
             "outcome": {"success": False, "latencyMs": None, "errorMessage": None, "outcome": outcome},
         })
         backfilled += emitted_audit - before
     events = 0
-    for obs_id, agent_id, tool, risk, outcome, predicted, conf, ts, exit_code in rows:
+    for obs_id, framework, agent_id, tool, risk, outcome, predicted, conf, ts, exit_code in rows:
         if outcome in BAD_OUTCOMES and events >= max(1, args.max_events):
             break  # leave watermark before this row; next poll continues
         new_watermark = obs_id
@@ -288,19 +299,19 @@ def main():
         events += 1
         unattributed = is_unattributed(agent_id)
         decision_id = str(uuid.uuid5(
-            NAMESPACE, "aware-hermes-sr2am-{}-{}".format(obs_id, outcome)))
+            NAMESPACE, "aware-sr2am-{}-{}".format(obs_id, outcome)))
         emit_audit({
             "decisionId": decision_id,
             "parentDecisionId": None,
             "timestamp": ts or now,
-            "actor": {"agentId": agent_id, "framework": "hermes",
+            "actor": {"agentId": agent_id, "framework": framework,
                       "source": "sr2am", "unattributed": unattributed},
-            "action": {"type": "hermes-tool-outcome", "target": tool,
+            "action": {"type": "tool-outcome", "target": tool,
                        "reason": "sr2am observation {} outcome={} risk={}{}".format(
                            obs_id, outcome, risk,
                            " (unattributed identity)" if unattributed else "")},
-            "context": {"source": "hermes-sr2am-producer",
-                        "observationId": obs_id, "framework": "hermes",
+            "context": {"source": "sr2am-producer",
+                        "observationId": obs_id, "framework": framework,
                         "riskClass": risk, "predicted": predicted,
                         "confidence": ("{:.4f}".format(conf)
                                        if isinstance(conf, (int, float)) else None),
@@ -308,7 +319,7 @@ def main():
             "outcome": {"success": False, "latencyMs": None,
                         "errorMessage": None, "outcome": outcome},
         })
-        alert_id = "hermes-sr2am-{}-{}".format(obs_id, outcome)
+        alert_id = "sr2am-{}-{}".format(obs_id, outcome)
         if alert_id in alert_ids:
             deduplicated += 1
         else:
@@ -319,11 +330,12 @@ def main():
                 "timestamp": ts or now,
                 "level": level,
                 "source": agent_id,
-                "message": "Hermes tool {} {} (sr2am observation {}, risk {}){}".format(
-                    tool, outcome, obs_id, risk,
+                "message": "{} tool {} {} (sr2am observation {}, risk {}){}".format(
+                    framework, tool, outcome, obs_id, risk,
                     " — unattributed identity" if unattributed else ""),
                 "resolved": False,
-                "producer": "hermes-sr2am",
+                "producer": "sr2am",
+                "framework": framework,
                 "observationId": obs_id,
                 "unattributed": unattributed,
             }
@@ -336,21 +348,23 @@ def main():
 
     # If the scan was truncated by --limit, the watermark only advances
     # over rows actually seen; unseen rows are picked up next poll. If
-    # every row was seen, advance to max_id so non-Hermes rows do not
+    # every row was seen, advance to max_id so excluded rows do not
     # get rescanned forever.
     if not first_run and len(rows) < max(1, args.limit) and events < max(1, args.max_events):
         new_watermark = max(new_watermark, max_id)
 
-    profile_state = hermes_profile_state(args.hermes_profiles_dir)
+    frameworks_seen = {}
+    for row in rows:
+        frameworks_seen[row[1]] = frameworks_seen.get(row[1], 0) + 1
     new_state = {
-        "producer": "hermes-sr2am",
+        "producer": "sr2am",
+        "frameworkAgnostic": True,
+        "frameworksSeen": frameworks_seen,
         "lastRunAt": now,
         "lastObservationId": new_watermark,
         "lastEventAt": last_event_at,
         "emittedAuditTotal": int((state or {}).get("emittedAuditTotal", 0)) + emitted_audit,
         "emittedAlertsTotal": int((state or {}).get("emittedAlertsTotal", 0)) + emitted_alerts,
-        "profilesSeen": profile_state["profilesSeen"],
-        "latestProfileStateAt": profile_state["latestProfileStateAt"],
     }
     if not args.dry_run:
         atomic_write(state_file, json.dumps(new_state, indent=2) + "\n")
@@ -364,7 +378,7 @@ def main():
         "deduplicated": deduplicated,
         "watermark": new_watermark,
         "maxObservationId": max_id,
-        "profilesSeen": profile_state["profilesSeen"],
+        "frameworksSeen": frameworks_seen,
         "backfilled": backfilled,
         "dryRun": args.dry_run,
     }))

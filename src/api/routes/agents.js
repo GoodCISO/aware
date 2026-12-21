@@ -14,14 +14,14 @@ const { measuredTrustFor, trustSummary } = require('../services/observations');
 const withMeasuredTrust = (agent) => ({
   ...agent.toJSON(),
   ...measuredTrustFor(agent),
-  // Identity is a Hermes-gateway snapshot taken at registration, not a
-  // live feed: lastSeenAt is the profile state.db mtime at snapshot time.
+  // Identity is a registry snapshot taken at registration, not a live
+  // feed, whatever framework the agent came from.
   identityProvenance: {
     source: agent.metadata?.source || 'registry',
     snapshotAt: agent.metadata?.registeredAt || agent.createdAt || null,
     lastSeenAt: agent.lastSeenAt || null,
     freshness: 'snapshot-not-live',
-    label: 'Hermes identity snapshot (not a live feed)',
+    label: `${agent.metadata?.source || 'registry'} identity snapshot (not a live feed)`,
   },
   credentials: undefined,
 });
@@ -105,12 +105,11 @@ router.get('/trust-summary', (req, res) => {
       name: agent.name,
       profile: agent.metadata?.profile || agent.name,
       declaredTrustScore: agent.declaredTrustScore,
-      allEra: {
+      overall: {
         measuredTrustScore: trust.measuredTrustScore,
         successRate: trust.successRate,
         observations: trust.observations,
       },
-      hermes: trust.hermesTrust,
       byFramework: trust.byFramework,
     };
   });
@@ -118,7 +117,7 @@ router.get('/trust-summary', (req, res) => {
 });
 
 // GET /api/agents/:id/trust-score - Declared vs measured trust
-// (all-era beside Hermes-only, with per-framework counts)
+// (overall beside per-framework counts; framework-agnostic)
 router.get('/:id/trust-score',
   param('id').isUUID(),
   validate,

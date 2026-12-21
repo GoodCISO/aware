@@ -1,6 +1,6 @@
 // test/unit/api/v2131-truthful-telemetry.test.js
 // v2.13.1: framework-split measured trust, explicit unattributed bucket,
-// freshness labels, and the Hermes audit/alert producer.
+// freshness labels, and the framework-agnostic audit/alert producer.
 process.env.SECRET_KEY = process.env.SECRET_KEY || 'test-secret-key-at-least-32-chars-long!!';
 
 const { test } = require('node:test');
@@ -28,29 +28,27 @@ const SUMMARY = {
   ],
 };
 
-test('framework split: Hermes-only beside all-era, with per-agent counts', () => {
+test('framework-agnostic: overall beside per-framework counts, no special framework', () => {
   const trust = measuredTrustFor({ name: 'coder', metadata: { profile: 'coder' } }, SUMMARY);
-  // All-era keeps the v2.13 shape.
+  // Overall aggregates every framework equally.
   assert.equal(trust.observations.success, 1648);
   assert.equal(trust.observations.failure, 55);
   assert.deepEqual(trust.observations.frameworks, ['hermes', 'openclaw']);
-  // Hermes-only rests on Hermes evidence alone.
-  assert.equal(trust.hermesTrust.observations.success, 386);
-  assert.equal(trust.hermesTrust.observations.failure, 34);
-  assert.equal(trust.hermesTrust.observations.resolved, 420);
-  assert.ok(trust.hermesTrust.measuredTrustScore < trust.measuredTrustScore,
-    'Hermes-only score must not borrow OpenClaw-era success');
+  assert.equal(trust.hermesTrust, undefined, 'no framework is special-cased');
+  assert.equal(trust.byFramework.hermes.observations.success, 386);
+  assert.equal(trust.byFramework.hermes.observations.failure, 34);
+  assert.equal(trust.byFramework.hermes.observations.resolved, 420);
+  assert.ok(trust.byFramework.hermes.measuredTrustScore < trust.measuredTrustScore);
   assert.equal(trust.byFramework.openclaw.observations.resolved, 1283);
   assert.equal(trust.freshness.generatedAt, SUMMARY.generatedAt);
   assert.equal(trust.freshness.cadence, 'hourly');
 });
 
-test('OpenClaw-only agent: Hermes score is null, never borrowed', () => {
+test('single-framework agent: breakdown shows only that framework', () => {
   const trust = measuredTrustFor({ name: 'pr', metadata: { profile: 'pr' } }, SUMMARY);
   assert.ok(trust.measuredTrustScore > 0.9);
-  assert.equal(trust.hermesTrust.measuredTrustScore, null);
-  assert.equal(trust.hermesTrust.basis, 'no-resolved-observations');
-  assert.equal(trust.hermesTrust.observations.resolved, 0);
+  assert.deepEqual(Object.keys(trust.byFramework), ['openclaw']);
+  assert.equal(trust.hermesTrust, undefined);
 });
 
 test('test-framework rows never count as trust evidence', () => {
@@ -112,9 +110,8 @@ con.commit()
 
 function runProducer(db, dataDir, auditDir) {
   const stdout = execFileSync('python3', [
-    path.join(__dirname, '../../../scripts/produce-hermes-audit-alerts.py'),
+    path.join(__dirname, '../../../scripts/produce-audit-alerts.py'),
     '--db', db, '--data-dir', dataDir, '--audit-dir', auditDir,
-    '--hermes-profiles-dir', path.join(dataDir, 'no-profiles'),
   ], { encoding: 'utf8' });
   return JSON.parse(stdout);
 }
@@ -155,9 +152,10 @@ test('producer: no backfill, then real failure/blocked -> audit + alert, dedupli
   assert.equal(audit[0].action.type, 'producer-started');
   assert.equal(audit[0].hash, jsRecordHash(audit[0]));
 
-  // New Hermes outcomes arrive: failure, blocked (mutating), success,
-  // pending, plus an unattributed failure and an OpenClaw failure that
-  // must be ignored by the Hermes producer.
+  // New outcomes arrive from multiple frameworks: failure, blocked
+  // (mutating), success, pending, unattributed failure, an OpenClaw
+  // failure (framework-agnostic: included) and a test-framework
+  // failure (excluded).
   execFileSync('python3', ['-c', `
 import sqlite3
 con = sqlite3.connect(${JSON.stringify(db)})
@@ -168,17 +166,21 @@ rows = [
   ('hermes','coder','terminal','x','read_only','pending','plan',0.9,'2026-12-21T11:03:00+00:00',None,None),
   ('hermes','unknown-agent','terminal','x','read_only','failure','react',0.6,'2026-12-21T11:04:00+00:00',1,None),
   ('openclaw','coder','terminal','x','read_only','failure','plan',0.9,'2026-12-21T11:05:00+00:00',1,None),
+  ('hermes-test','coder','terminal','x','read_only','failure','plan',0.9,'2026-12-21T11:06:00+00:00',1,None),
 ]
 con.executemany("INSERT INTO observations (framework,agent_id,tool_name,params_summary,risk_class,outcome,predicted,confidence,timestamp,exit_code,error_message) VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
 con.commit()
 `]);
 
   const second = runProducer(db, dataDir, auditDir);
-  assert.equal(second.events, 3);
-  assert.equal(second.emittedAudit, 3);
-  assert.equal(second.emittedAlerts, 3);
+  assert.equal(second.events, 4);
+  assert.equal(second.emittedAudit, 4);
+  assert.equal(second.emittedAlerts, 4);
+  assert.deepEqual(second.frameworksSeen, { hermes: 5, openclaw: 1 });
   audit = readJsonl(auditFile);
-  assert.equal(audit.length, 4);
+  assert.equal(audit.length, 5);
+  assert.ok(audit.some((r) => r.actor.framework === 'openclaw'
+    && r.action.type === 'tool-outcome'));
   // Hash chain intact under the backend's own recomputation.
   let prev = '0'.repeat(64);
   for (const record of audit) {
@@ -187,7 +189,7 @@ con.commit()
     prev = record.hash;
   }
   const alerts = readJsonl(alertsFile);
-  assert.equal(alerts.length, 3);
+  assert.equal(alerts.length, 4);
   assert.equal(alerts.find((a) => a.source === 'pr').level, 'ERROR');
   assert.ok(alerts.find((a) => a.source === 'unknown-agent').unattributed);
   for (const text of [fs.readFileSync(auditFile, 'utf8'),
@@ -200,14 +202,15 @@ con.commit()
   const third = runProducer(db, dataDir, auditDir);
   assert.equal(third.emittedAudit, 0);
   assert.equal(third.emittedAlerts, 0);
-  assert.equal(readJsonl(auditFile).length, 4);
-  assert.equal(readJsonl(alertsFile).length, 3);
+  assert.equal(readJsonl(auditFile).length, 5);
+  assert.equal(readJsonl(alertsFile).length, 4);
 
   // State file carries freshness for the API.
   const state = JSON.parse(fs.readFileSync(
-    path.join(dataDir, 'hermes-audit-producer-state.json'), 'utf8'));
+    path.join(dataDir, 'audit-producer-state.json'), 'utf8'));
   assert.ok(state.lastRunAt);
-  assert.equal(state.lastObservationId, 8);
+  assert.equal(state.frameworkAgnostic, true);
+  assert.equal(state.lastObservationId, 9);
 });
 
 test('alerts store is file-backed and deduplicates by id', () => {

@@ -6,7 +6,7 @@ const express = require('express');
 const { body, param, validationResult } = require('express-validator');
 const rateLimit = require('express-rate-limit');
 const { Agent, AgentState } = require('../models/Agent');
-const { measuredTrustFor } = require('../services/observations');
+const { measuredTrustFor, trustSummary } = require('../services/observations');
 
 // Declared trust is the agent claim; measured trust is derived from real
 // sr2am resolved outcomes (null when there are none). Both are exposed,
@@ -14,6 +14,15 @@ const { measuredTrustFor } = require('../services/observations');
 const withMeasuredTrust = (agent) => ({
   ...agent.toJSON(),
   ...measuredTrustFor(agent),
+  // Identity is a Hermes-gateway snapshot taken at registration, not a
+  // live feed: lastSeenAt is the profile state.db mtime at snapshot time.
+  identityProvenance: {
+    source: agent.metadata?.source || 'registry',
+    snapshotAt: agent.metadata?.registeredAt || agent.createdAt || null,
+    lastSeenAt: agent.lastSeenAt || null,
+    freshness: 'snapshot-not-live',
+    label: 'Hermes identity snapshot (not a live feed)',
+  },
   credentials: undefined,
 });
 
@@ -74,7 +83,11 @@ router.get('/', (req, res) => {
     
     res.json({
       agents: safeAgents,
-      count: safeAgents.length
+      count: safeAgents.length,
+      // v2.13.1: framework totals, the explicit unattributed bucket and
+      // aggregate freshness travel with the list so no panel has to
+      // guess where its numbers came from.
+      trustProvenance: trustSummary(),
     });
   } catch (error) {
     console.error('Error listing agents:', error);
@@ -82,7 +95,30 @@ router.get('/', (req, res) => {
   }
 });
 
+// GET /api/agents/trust-summary - Framework totals + unattributed bucket.
+// Declared before /:id so "trust-summary" is not read as an agent id.
+router.get('/trust-summary', (req, res) => {
+  const summary = trustSummary();
+  const agents = Agent.findAll().map((agent) => {
+    const trust = measuredTrustFor(agent);
+    return {
+      name: agent.name,
+      profile: agent.metadata?.profile || agent.name,
+      declaredTrustScore: agent.declaredTrustScore,
+      allEra: {
+        measuredTrustScore: trust.measuredTrustScore,
+        successRate: trust.successRate,
+        observations: trust.observations,
+      },
+      hermes: trust.hermesTrust,
+      byFramework: trust.byFramework,
+    };
+  });
+  res.json({ ...summary, agents });
+});
+
 // GET /api/agents/:id/trust-score - Declared vs measured trust
+// (all-era beside Hermes-only, with per-framework counts)
 router.get('/:id/trust-score',
   param('id').isUUID(),
   validate,

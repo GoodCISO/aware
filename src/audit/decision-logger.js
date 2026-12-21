@@ -151,10 +151,44 @@ function ensureAuditDir() {
 }
 
 /**
+ * Re-read the chain head (last parseable record's hash) from disk.
+ * The Hermes audit producer appends to the same JSONL chain from
+ * another process; without this, the backend would chain its next
+ * decision onto a stale in-memory head and fork the chain. Reads only
+ * the file tail, so cost does not grow with chain length.
+ */
+function refreshLastHashFromDisk() {
+  try {
+    const fd = fs.openSync(AUDIT_LOG_FILE, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const len = Math.min(size, 262144);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      const lines = buf.toString('utf8').split('\n');
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].trim()) continue;
+        try {
+          const rec = JSON.parse(lines[i]);
+          if (rec && rec.hash) {
+            lastHash = rec.hash;
+            return lastHash;
+          }
+        } catch { /* torn line: keep walking back */ }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch { /* no log yet: genesis head stands */ }
+  return lastHash;
+}
+
+/**
  * Load index from disk on startup.
  */
 function loadIndex() {
   ensureAuditDir();
+  refreshLastHashFromDisk();
 
   if (!fs.existsSync(AUDIT_INDEX_FILE)) {
     return;
@@ -407,8 +441,9 @@ async function logDecision(decision) {
     }
   }
   
-  // Step 2: Get previous hash
-  const prevHash = await getLastHash();
+  // Step 2: Get previous hash. Refresh from disk first: an external
+  // producer may have appended since this process last wrote.
+  const prevHash = refreshLastHashFromDisk();
   
   // Step 3: Compute hash
   const recordWithHash = {
@@ -770,6 +805,7 @@ module.exports = {
   generateUUID,
   canonicalSerialize,
   computeRecordHash,
+  refreshLastHashFromDisk,
   loadIndex,
   ensureAuditDir,
 

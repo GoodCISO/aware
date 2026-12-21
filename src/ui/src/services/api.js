@@ -50,6 +50,8 @@ export const agentAPI = {
   getById: (id) => api.get(`/agents/${id}`),
   getIdentity: (id) => api.get(`/agents/${id}/identity`),
   getTrustScore: (id) => api.get(`/agents/${id}/trust-score`),
+  // Framework totals, unattributed bucket, per-agent Hermes/all-era split.
+  getTrustSummary: () => api.get('/agents/trust-summary'),
   getCapabilities: (id) => api.get(`/agents/${id}/capabilities`),
 };
 
@@ -70,7 +72,8 @@ export const killSwitchAPI = {
 
 // Anomaly endpoints
 export const anomalyAPI = {
-  // Real backend surface is /api/alerts (empty until an emitter posts).
+  // Real backend surface is /api/alerts, file-backed and fed by the
+  // Hermes/sr2am producer (new failures/blocked outcomes).
   list: (params) => api.get('/alerts', { params }),
   getStats: async () => {
     const res = await api.get('/alerts', { params: { limit: 1000 } });

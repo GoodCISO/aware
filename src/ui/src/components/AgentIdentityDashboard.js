@@ -22,7 +22,10 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
         <Typography variant="h5" fontWeight={600}>Agent Identity Dashboard</Typography>
         <Typography variant="body2" color="text.secondary">
-          {agents.length} registered agents
+          {agents.length} registered agents · identity is a Hermes snapshot
+          {agents[0]?.identityProvenance?.snapshotAt ? ` taken ${agents[0].identityProvenance.snapshotAt}` : ''},
+          not a live feed · measured trust is an sr2am hourly aggregate
+          {agents[0]?.freshness?.generatedAt ? ` generated ${agents[0].freshness.generatedAt}` : ''}
         </Typography>
       </Box>
 
@@ -34,7 +37,8 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
               <TableCell>Name</TableCell>
               <TableCell>Status</TableCell>
               <TableCell>Declared Trust (not measured)</TableCell>
-              <TableCell>Capabilities</TableCell>
+              <TableCell>Measured Trust — Hermes only</TableCell>
+              <TableCell>Measured Trust — all-era (incl. OpenClaw)</TableCell>
               <TableCell>Credentials</TableCell>
               <TableCell>Last Activity</TableCell>
             </TableRow>
@@ -68,14 +72,14 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
                   />
                 </TableCell>
                 <TableCell>
-                  <Box display="flex" gap={0.5} flexWrap="wrap">
-                    {(agent.capabilities || []).slice(0, 3).map((cap) => (
-                      <Chip key={cap} label={cap} size="small" variant="outlined" />
-                    ))}
-                    {(agent.capabilities?.length || 0) > 3 && (
-                      <Chip label={`+${agent.capabilities.length - 3}`} size="small" />
-                    )}
-                  </Box>
+                  {agent.hermesTrust?.measuredTrustScore != null
+                    ? `${formatTrustScore(agent.hermesTrust.measuredTrustScore)} · ${agent.hermesTrust.observations.success.toLocaleString()}✓/${agent.hermesTrust.observations.failure.toLocaleString()}✗`
+                    : 'no Hermes evidence'}
+                </TableCell>
+                <TableCell>
+                  {agent.measuredTrustScore != null
+                    ? `${formatTrustScore(agent.measuredTrustScore)} · ${agent.observations.success.toLocaleString()}✓/${agent.observations.failure.toLocaleString()}✗ · ${(agent.observations.frameworks || []).join('+')}`
+                    : 'no resolved observations'}
                 </TableCell>
                 <TableCell>
                   <Tooltip title={agent.credentials ? 'Verified' : 'No credentials'}>
@@ -86,7 +90,7 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
                 </TableCell>
                 <TableCell>
                   <Typography variant="caption" color="text.secondary">
-                    {agent.lastActivity ? new Date(agent.lastActivity).toLocaleString() : '—'}
+                    {agent.lastActivity ? `${new Date(agent.lastActivity).toLocaleString()} (at snapshot)` : '—'}
                   </Typography>
                 </TableCell>
               </TableRow>

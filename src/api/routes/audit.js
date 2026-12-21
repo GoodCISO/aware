@@ -155,12 +155,16 @@ async function getTrailRoute(req, res) {
   try {
     const fs = require('fs');
     const path = require('path');
+    const { producerFreshness } = require('../services/producer-state');
     const dir = process.env.AUDIT_DIR || '/data/audit';
     const file = path.join(dir, 'decision-chain.jsonl');
     const limit = Math.min(parseInt(req.query.limit || '100', 10) || 100, 500);
     let decisions = [];
+    let total = 0;
     if (fs.existsSync(file)) {
-      decisions = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
+      const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+      total = lines.length;
+      decisions = lines
         .map((line) => { try { return JSON.parse(line); } catch { return null; } })
         .filter(Boolean).slice(-limit).reverse()
         .map((d) => ({
@@ -174,7 +178,15 @@ async function getTrailRoute(req, res) {
           routedTo: d.routedTo || null,
         }));
     }
-    res.json({ success: true, decisions, count: decisions.length });
+    res.json({
+      success: true,
+      decisions,
+      count: decisions.length,
+      total,
+      source: 'AWARE hash-chained decision log; Hermes failures/blocked '
+        + 'outcomes appended by the hermes-sr2am producer',
+      freshness: producerFreshness(),
+    });
   } catch (error) {
     console.error('[audit-api] getTrail error:', error);
     res.status(500).json({ success: false, error: error.message });

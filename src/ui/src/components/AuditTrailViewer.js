@@ -14,10 +14,8 @@ const AuditTrailViewer = ({ decisions = [], routingLogs = {} }) => {
   const perPage = 20;
 
   const filtered = decisions.filter((d) => {
-    const matchesSearch = !searchQuery ||
-      d.agentName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      d.decision?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      d.id?.toLowerCase().includes(searchQuery.toLowerCase());
+    const q=searchQuery.trim().toLowerCase();
+    const matchesSearch = !q || JSON.stringify(d).toLowerCase().includes(q);
     const matchesType = filterType === 'all' || d.type === filterType;
     return matchesSearch && matchesType;
   });
@@ -59,7 +57,7 @@ const AuditTrailViewer = ({ decisions = [], routingLogs = {} }) => {
             <TextField
               placeholder="Search audit trail..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {setSearchQuery(e.target.value); setPage(1);}}
               InputProps={{ startAdornment: <SearchIcon sx={{ mr: 1, color: 'text.secondary' }} /> }}
               sx={{ flex: 1, minWidth: 250 }}
               size="small"

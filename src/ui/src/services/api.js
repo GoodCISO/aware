@@ -137,4 +137,6 @@ export const auditAPI = {
   getRoutingLog: (agentId) => api.get(`/agents/${agentId}/routing`),
 };
 
+export const historyAPI={get:()=>api.get('/history')};
+export const healthAPI={get:()=>axios.get('/health')};
 export default api;

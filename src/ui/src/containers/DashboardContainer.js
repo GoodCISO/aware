@@ -71,13 +71,13 @@ const DashboardContainer = () => {
         // So each figure now carries its provenance. `null` means "not
         // retrieved" and renders as an explicit unavailable state; a number
         // means "measured". The two are never conflated.
-        const agents = agentsRes.status === 'fulfilled' ? (agentsRes.value.data || []) : null;
+        const agents = agentsRes.status === 'fulfilled' ? (agentsRes.value.data?.agents || []) : null;
         const anomalies = anomaliesRes.status === 'fulfilled' ? anomaliesRes.value.data : null;
         const posture = complianceRes.status === 'fulfilled' ? complianceRes.value.data : null;
 
         setStats({
           totalAgents: agents === null ? null : agents.length,
-          activeAgents: agents === null ? null : agents.filter((a) => a.status === 'active').length,
+          activeAgents: agents === null ? null : agents.filter((a) => (a.state || a.status) === 'active').length,
           criticalAlerts: anomalies === null ? null : (anomalies.critical || 0),
           complianceScore: posture === null ? null : (posture.overallPercentage || 0),
           loading: false,
@@ -123,7 +123,7 @@ const DashboardContainer = () => {
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
           <MetricsCard
-            title="Revieweral Alerts"
+            title="Critical Alerts"
             value={orUnavailable(stats.criticalAlerts)}
             subtitle={stats.criticalAlerts === null
               ? 'Alert stats unavailable — not zero alerts'

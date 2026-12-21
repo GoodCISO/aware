@@ -310,6 +310,7 @@ class APIGateway {
     const auditHandlers = require('./routes/audit');
     const auditAdapter = require('express').Router();
     auditAdapter.post('/log', auditHandlers.logDecisionRoute);
+    auditAdapter.get('/trail', auditHandlers.getTrailRoute);
     auditAdapter.get('/chain/:decisionId', auditHandlers.getChainRoute);
     auditAdapter.get('/verify', auditHandlers.verifyChainRoute);
     auditAdapter.get('/export', auditHandlers.exportChainRoute);

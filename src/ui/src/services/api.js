@@ -9,9 +9,16 @@ const api = axios.create({
   },
 });
 
-if (process.env.REACT_APP_API_KEY) {
-  api.defaults.headers.common['Authorization'] = `Bearer ${process.env.REACT_APP_API_KEY}`;
-}
+// UI auth: JWT from /login, stored locally. No baked-in API key.
+api.interceptors.request.use((config) => {
+  const token = window.localStorage.getItem('aware_token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+export const authAPI = {
+  login: (username, password) => axios.post('/login', { username, password }),
+  logout: () => { window.localStorage.removeItem('aware_token'); window.localStorage.removeItem('aware_user'); },
+};
 
 // Request interceptor for logging
 if (DEBUG) {
@@ -29,6 +36,10 @@ api.interceptors.response.use(
     if (DEBUG) {
       console.error(`[API Error] ${message}`);
     }
+    if (error.response?.status === 401 && window.location.pathname !== '/login') {
+      window.localStorage.removeItem('aware_token');
+      window.location.assign('/login');
+    }
     return Promise.reject(error);
   }
 );
@@ -44,10 +55,9 @@ export const agentAPI = {
 
 // Constraint endpoints
 export const constraintAPI = {
-  list: () => api.get('/constraints'),
-  get: (id) => api.get(`/constraints/${id}`),
-  enforce: (agentId, constraintId) => api.post(`/agents/${agentId}/constraints/${constraintId}/enforce`),
-  getEnforcementStatus: (agentId) => api.get(`/agents/${agentId}/constraints/status`),
+  // No /api/constraints route in v2.12.6 backend. Return an honest empty
+  // list; per-agent tier comes from agent metadata, not invented policies.
+  list: async () => ({ data: [] }),
 };
 
 // Kill switch endpoints
@@ -61,11 +71,14 @@ export const killSwitchAPI = {
 
 // Anomaly endpoints
 export const anomalyAPI = {
-  list: (params) => api.get('/anomalies', { params }),
-  getById: (id) => api.get(`/anomalies/${id}`),
-  getBaseline: (agentId) => api.get(`/agents/${agentId}/baseline`),
-  acknowledge: (id) => api.post(`/anomalies/${id}/acknowledge`),
-  getStats: () => api.get('/anomalies/stats'),
+  // Real backend surface is /api/alerts (empty until an emitter posts).
+  list: (params) => api.get('/alerts', { params }),
+  getStats: async () => {
+    const res = await api.get('/alerts', { params: { limit: 1000 } });
+    const alerts = res.data?.alerts || [];
+    const open = alerts.filter((a) => !a.resolved);
+    return { data: { total: alerts.length, critical: open.filter((a) => a.level === 'ERROR' || a.level === 'CRITICAL').length } };
+  },
 };
 
 // Compliance endpoints

@@ -157,7 +157,7 @@ const DashboardContainer = () => {
       </Grid>
       <Grid container spacing={2} sx={{mt:1}}>
         {[
-          ['History (real aggregates)', panels.history?.available ? `sr2am ${panels.history.sources?.sr2am?.observationsMaxId?.toLocaleString()||'—'} observations · OpenClaw ${((panels.history.sources?.openclaw_archive?.records||0)+(panels.history.sources?.openclaw_later?.records||0)).toLocaleString()} records · generated ${panels.history.generated||''}` : 'History summary unavailable'],
+          ['History', panels.history?.available ? `sr2am ${panels.history.sources?.sr2am?.observationsMaxId?.toLocaleString()||'—'} observations · OpenClaw ${((panels.history.sources?.openclaw_archive?.records||0)+(panels.history.sources?.openclaw_later?.records||0)).toLocaleString()} records · generated ${panels.history.generated||''}` : 'History summary unavailable'],
           ['Measured trust', panels.agents?.length ? `${panels.agents.filter(a=>a.measuredTrustScore!=null).length}/${panels.agents.length} agents with measured trust; rest declared (not measured)` : 'Agent trust unavailable'],
           ['Compliance', panels.posture ? `${panels.posture.overallPercentage||0}% · ${(panels.posture.frameworks||[]).map(f=>`${f.frameworkName||f.frameworkId}: ${f.controlsAssessed||0}/${f.controlsTotal||0} assessed`).join(' · ')||'no frameworks assessed'}` : 'Compliance posture unavailable'],
           ['Diary / operators', panels.diary ? `${panels.diary.total??panels.diary.entries?.length??0} diary entries${panels.diary.source?` · ${panels.diary.source}`:''}` : 'Diary unavailable'],

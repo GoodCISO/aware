@@ -4,8 +4,6 @@ import { Outlet } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import AppSidebar from '../components/AppSidebar';
 
-const DRAWER_WIDTH = 260;
-
 const MainLayout = () => {
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
@@ -13,9 +11,7 @@ const MainLayout = () => {
       <Box
         component="main"
         sx={{
-          flexGrow: 1,
-          ml: `${DRAWER_WIDTH}px`,
-          display: 'flex',
+          flexGrow: 1,          display: 'flex',
           flexDirection: 'column',
         }}
       >

@@ -120,7 +120,10 @@ function measuredTrustFor(agent, summary = loadSummary()) {
       freshness: freshnessOf(summary),
     };
   }
-  const rows = summary.agents.filter((r) => keys.includes(r.agentId));
+  // Test-framework rows (test, hermes-test, openclaw-test) are visible
+  // in the summary totals but never count as trust evidence.
+  const rows = summary.agents.filter((r) => keys.includes(r.agentId)
+    && !/(^|-)test$/.test(r.framework || ''));
   const byFramework = {};
   for (const framework of [...new Set(rows.map((r) => r.framework))].sort()) {
     byFramework[framework] = scoreBlock(

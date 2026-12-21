@@ -53,6 +53,22 @@ test('OpenClaw-only agent: Hermes score is null, never borrowed', () => {
   assert.equal(trust.hermesTrust.observations.resolved, 0);
 });
 
+test('test-framework rows never count as trust evidence', () => {
+  const summary = {
+    generatedAt: SUMMARY.generatedAt,
+    agents: [
+      { framework: 'hermes', agentId: 'orchestrator', success: 4043, failure: 700, other: 0 },
+      { framework: 'test', agentId: 'orchestrator', success: 1, failure: 0, other: 0 },
+      { framework: 'hermes-test', agentId: 'orchestrator', success: 5, failure: 0, other: 0 },
+    ],
+  };
+  const trust = measuredTrustFor({ name: 'orchestrator', metadata: {} }, summary);
+  assert.equal(trust.observations.resolved, 4743);
+  assert.deepEqual(trust.observations.frameworks, ['hermes']);
+  // ...but the summary totals still show the test rows for what they are.
+  assert.equal(trustSummary(summary).totalsByFramework.test.resolved, 1);
+});
+
 test('unattributed bucket is explicit and never assigned', () => {
   assert.ok(isUnattributedId('unknown-agent'));
   assert.ok(isUnattributedId('unknown'));

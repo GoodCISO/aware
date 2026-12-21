@@ -82,6 +82,26 @@ unproven is which paragraph each control answers.
 It does not evidence conformance to the paper. The paper has never been read.
 It asserts no regulatory compliance and claims no certification. The paper is
 non-binding supervisory guidance.
+
+## [2.13.3] — 2026-12-21
+
+**Audit-trail fixes.** The two fixes that landed after the 2.13.2 release
+commit, now released properly:
+
+- **Labelled historical backfill for an empty audit trail**: the Hermes
+  audit/alert producer gains `--backfill N`, appending the latest historical
+  Hermes failure/blocked outcomes as clearly labelled audit-only backfill
+  entries (deterministic ids, deduplicated, no historical alerts), so a
+  fresh deployment does not present an empty audit page while agents are
+  parked.
+- **Audit page blank-crash fix**: `hermes-tool-outcome` entries hit a MUI
+  Chip `color="grey"` default with no palette `main`, throwing during render
+  and unmounting the whole app. The default colour is now `default`, with a
+  render regression test.
+- **Copyright notices**: NOTICE files now read "Copyright 2026 Alvin Chang
+  and AWARE contributors" and no longer describe the Apache-2.0-licensed
+  source as proprietary.
+
 ## [2.13.2] — 2026-12-21
 
 **Error-fix release.** No new surfaces; the defects a live QA pass found:

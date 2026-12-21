@@ -162,6 +162,8 @@ def main():
     ap.add_argument("--max-events", type=int, default=100,
                     help="max audit/alert events emitted per poll")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--backfill", type=int, default=0,
+                    help="append latest N historical bad outcomes as labelled backfill (audit only, no alerts)")
     args = ap.parse_args()
 
     state_file = args.state_file or os.path.join(
@@ -211,6 +213,17 @@ def main():
                 """,
                 (watermark, max(1, args.limit)),
             ).fetchall()
+        backfill_rows = []
+        if args.backfill > 0:
+            backfill_rows = con.execute(
+                """
+                SELECT id, agent_id, tool_name, risk_class, outcome,
+                       predicted, confidence, timestamp, exit_code
+                FROM observations
+                WHERE id <= ? AND framework = 'hermes'
+                  AND outcome IN ('failure','blocked','denied','error','timeout')
+                ORDER BY id DESC LIMIT ?
+                """, (watermark, args.backfill)).fetchall()[::-1]
     finally:
         con.close()
 
@@ -251,6 +264,20 @@ def main():
                         "outcome": "producer-started"},
         })
 
+    backfilled = 0
+    for obs_id, agent_id, tool, risk, outcome, predicted, conf, ts, exit_code in backfill_rows:
+        unattributed = is_unattributed(agent_id)
+        before = emitted_audit
+        emit_audit({
+            "decisionId": str(uuid.uuid5(NAMESPACE, "aware-hermes-sr2am-{}-{}".format(obs_id, outcome))),
+            "parentDecisionId": None, "timestamp": ts or now,
+            "actor": {"agentId": agent_id, "framework": "hermes", "source": "sr2am", "unattributed": unattributed},
+            "action": {"type": "hermes-tool-outcome", "target": tool,
+                       "reason": "Historical backfill: sr2am observation {} outcome={} risk={}{}".format(obs_id, outcome, risk, " (unattributed identity)" if unattributed else "")},
+            "context": {"source": "hermes-sr2am-producer", "observationId": obs_id, "framework": "hermes", "riskClass": risk, "predicted": predicted, "confidence": ("{:.4f}".format(conf) if isinstance(conf,(int,float)) else None), "exitCode": exit_code, "unattributed": unattributed, "backfill": True},
+            "outcome": {"success": False, "latencyMs": None, "errorMessage": None, "outcome": outcome},
+        })
+        backfilled += emitted_audit - before
     events = 0
     for obs_id, agent_id, tool, risk, outcome, predicted, conf, ts, exit_code in rows:
         if outcome in BAD_OUTCOMES and events >= max(1, args.max_events):
@@ -338,6 +365,7 @@ def main():
         "watermark": new_watermark,
         "maxObservationId": max_id,
         "profilesSeen": profile_state["profilesSeen"],
+        "backfilled": backfilled,
         "dryRun": args.dry_run,
     }))
     return 0

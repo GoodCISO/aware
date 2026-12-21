@@ -1,6 +1,6 @@
 {
   "name": "@goodciso/aware",
-  "version": "2.13.0",
+  "version": "2.13.1",
   "description": "AWARE - Autonomous Compliance Infrastructure for AI Agents",
   "repository": {
     "type": "git",
@@ -105,7 +105,8 @@
     "verify:acs": "bash scripts/verify-acs-conformance.sh",
     "prepack": "node scripts/prepack-guard.mjs",
     "postpack": "node scripts/prepack-guard.mjs --restore",
-    "verify:hooks": "node harness/run-ctk.mjs --json --out docs/acs/ctk-report-0.8.json"
+    "verify:hooks": "node harness/run-ctk.mjs --json --out docs/acs/ctk-report-0.8.json",
+    "producer:hermes-audit": "python3 scripts/produce-hermes-audit-alerts.py"
   },
   "keywords": [
     "cluster",

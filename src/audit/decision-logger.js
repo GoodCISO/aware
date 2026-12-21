@@ -509,7 +509,10 @@ async function getChain(decisionId) {
   // This is more expensive than the index lookup but only triggers when
   // the persistent index is cold — production deployments warm the
   // index automatically as new decisions are appended.
-  if (index.size === 0 && fs.existsSync(AUDIT_LOG_FILE)) {
+  // Also rebuild when the requested id is missing from a warm index:
+  // the Hermes audit producer appends records from another process, so
+  // its decisionIds are in the log before they are in this index.
+  if ((index.size === 0 || !index.has(decisionId)) && fs.existsSync(AUDIT_LOG_FILE)) {
     try {
       const lines = fs.readFileSync(AUDIT_LOG_FILE, 'utf8').split('\n');
       let skipped = 0;

@@ -183,6 +183,68 @@ test('reachable-authority: intersectAuthority with a disjoint set is empty', () 
   assert.deepStrictEqual(intersectAuthority(['read:*'], ['write:*']), []);
 });
 
+test('reachable-authority: a multi-hop chain is bounded regardless of edge order', () => {
+  // agent-a holds read:* only; agent-b and agent-c each hold read:* + write:*.
+  // The chain is a -> b -> c, so c must be bounded by b's BOUNDED authority,
+  // which is itself bounded by a. The answer must not depend on the order the
+  // delegation edges are listed in: a single pass over the edge array lets
+  // (b -> c) apply b's RAW write:* before (a -> b) has bounded b, which
+  // leaves c holding a right that a never granted.
+  const resolver = resolverFor({
+    'agent-a': ['read:*'],
+    'agent-b': ['read:*', 'write:*'],
+    'agent-c': ['read:*', 'write:*']
+  });
+
+  const forwards = computeReachableAuthority({
+    participants: ['agent-a', 'agent-b', 'agent-c'],
+    resolveAuthority: resolver,
+    delegations: [
+      { delegator: 'agent-a', delegate: 'agent-b' },
+      { delegator: 'agent-b', delegate: 'agent-c' }
+    ]
+  });
+
+  const backwards = computeReachableAuthority({
+    participants: ['agent-a', 'agent-b', 'agent-c'],
+    resolveAuthority: resolver,
+    delegations: [
+      { delegator: 'agent-b', delegate: 'agent-c' },
+      { delegator: 'agent-a', delegate: 'agent-b' }
+    ]
+  });
+
+  assert.deepStrictEqual(forwards.authority, ['read:*']);
+  assert.deepStrictEqual(
+    backwards.authority,
+    forwards.authority,
+    'the chain authority must not depend on the order the edges are listed in'
+  );
+  assert.ok(
+    !backwards.authority.includes('write:*'),
+    'a right the root delegator never granted must not survive a hop'
+  );
+});
+
+test('reachable-authority: a cyclic delegation set terminates', () => {
+  const resolver = resolverFor({
+    'agent-a': ['read:*'],
+    'agent-b': ['read:*', 'write:*']
+  });
+
+  const result = computeReachableAuthority({
+    participants: ['agent-a', 'agent-b'],
+    resolveAuthority: resolver,
+    delegations: [
+      { delegator: 'agent-a', delegate: 'agent-b' },
+      { delegator: 'agent-b', delegate: 'agent-a' }
+    ]
+  });
+
+  assert.ok(Array.isArray(result.authority));
+  assert.deepStrictEqual(result.authority, ['read:*']);
+});
+
 test('reachable-authority: a delegator with no authority bounds the delegate to nothing', () => {
   const result = computeReachableAuthority({
     participants: ['agent-a', 'agent-b'],

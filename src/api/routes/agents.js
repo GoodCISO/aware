@@ -6,6 +6,16 @@ const express = require('express');
 const { body, param, validationResult } = require('express-validator');
 const rateLimit = require('express-rate-limit');
 const { Agent, AgentState } = require('../models/Agent');
+const { measuredTrustFor } = require('../services/observations');
+
+// Declared trust is the agent claim; measured trust is derived from real
+// sr2am resolved outcomes (null when there are none). Both are exposed,
+// labelled, and never conflated.
+const withMeasuredTrust = (agent) => ({
+  ...agent.toJSON(),
+  ...measuredTrustFor(agent),
+  credentials: undefined,
+});
 
 const router = express.Router();
 
@@ -60,11 +70,7 @@ router.get('/', (req, res) => {
       agents = agents.slice(0, parseInt(limit, 10));
     }
     
-    // Strip credentials from response
-    const safeAgents = agents.map(a => ({
-      ...a.toJSON(),
-      credentials: undefined // Never expose credentials in list
-    }));
+    const safeAgents = agents.map(withMeasuredTrust);
     
     res.json({
       agents: safeAgents,
@@ -75,6 +81,21 @@ router.get('/', (req, res) => {
     res.status(500).json({ error: 'Failed to list agents' });
   }
 });
+
+// GET /api/agents/:id/trust-score - Declared vs measured trust
+router.get('/:id/trust-score',
+  param('id').isUUID(),
+  validate,
+  (req, res) => {
+    const agent = Agent.findById(req.params.id);
+    if (!agent) return res.status(404).json({ error: 'Agent not found' });
+    return res.json({
+      agentId: agent.id,
+      declaredTrustScore: agent.declaredTrustScore,
+      ...measuredTrustFor(agent),
+    });
+  }
+);
 
 // GET /api/agents/:id - Get agent by ID
 router.get('/:id',
@@ -88,11 +109,7 @@ router.get('/:id',
         return res.status(404).json({ error: 'Agent not found' });
       }
       
-      // Strip credentials from response
-      const safeAgent = {
-        ...agent.toJSON(),
-        credentials: undefined
-      };
+      const safeAgent = withMeasuredTrust(agent);
       
       res.json(safeAgent);
     } catch (error) {
@@ -112,11 +129,7 @@ router.get('/agentId/:agentId',
         return res.status(404).json({ error: 'Agent not found' });
       }
       
-      // Strip credentials from response
-      const safeAgent = {
-        ...agent.toJSON(),
-        credentials: undefined
-      };
+      const safeAgent = withMeasuredTrust(agent);
       
       res.json(safeAgent);
     } catch (error) {
@@ -168,11 +181,7 @@ router.post('/',
         state: AgentState.ACTIVE // Agents are active on creation
       });
       
-      // Strip credentials from response
-      const safeAgent = {
-        ...agent.toJSON(),
-        credentials: undefined
-      };
+      const safeAgent = withMeasuredTrust(agent);
       
       res.status(201).json({
         message: 'Agent registered successfully',

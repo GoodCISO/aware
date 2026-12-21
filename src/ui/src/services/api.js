@@ -55,9 +55,8 @@ export const agentAPI = {
 
 // Constraint endpoints
 export const constraintAPI = {
-  // No /api/constraints route in v2.12.6 backend. Return an honest empty
-  // list; per-agent tier comes from agent metadata, not invented policies.
-  list: async () => ({ data: [] }),
+  // v2.13: tiers derived server-side from the policy store + registry.
+  list: () => api.get('/constraints'),
 };
 
 // Kill switch endpoints

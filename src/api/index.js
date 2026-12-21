@@ -14,6 +14,7 @@ const acsRouter = require('./routes/acs');
 const metricsRouter = require('./routes/metrics');
 const diaryRouter = require('./routes/diary');
 const historyRouter = require('./routes/history');
+const constraintsRouter = require('./routes/constraints');
 // SC-MOD-015: previously-orphaned routes — see mounting block below.
 const complianceRouter = require('./routes/compliance');
 const toolsRouter = require('./routes/tools');
@@ -121,7 +122,7 @@ class APIGateway {
       res.status(200).json({
         status: 'healthy',
         timestamp: new Date().toISOString(),
-        version: '1.0.0'
+        version: require('../../package.json').version
       });
     });
 
@@ -233,6 +234,7 @@ class APIGateway {
     this.app.use('/api/metrics', metricsRouter);
     this.app.use('/api/diary', diaryRouter);
     this.app.use('/api/history', historyRouter);
+    this.app.use('/api/constraints', constraintsRouter);
 
     // Phase 1.4: Kill Switch routes
     this.app.use('/api/kill-switch', killSwitchRouter);

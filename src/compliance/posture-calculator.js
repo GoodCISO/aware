@@ -107,6 +107,18 @@ class PostureCalculator {
     });
   }
 
+  /** Remove an assessment (durable store + in-memory cache). */
+  removeAssessment(controlId, frameworkId) {
+    let removed = false;
+    try {
+      removed = require('./persistence').deleteAssessment(frameworkId, controlId);
+    } catch (err) {
+      console.error('[posture-calculator] failed to delete assessment:', err.message);
+    }
+    const had = this.assessments.delete(`${frameworkId}:${controlId}`);
+    return removed || had;
+  }
+
   /**
    * Record a compliance gap
    * @param {Object} gap - Gap data

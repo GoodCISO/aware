@@ -82,6 +82,39 @@ unproven is which paragraph each control answers.
 It does not evidence conformance to the paper. The paper has never been read.
 It asserts no regulatory compliance and claims no certification. The paper is
 non-binding supervisory guidance.
+## [2.13.1] — 2026-12-21
+
+**Truthful telemetry.** The v2.13 dashboard was real but its provenance
+was easy to misread: measured trust matched by profile name across
+frameworks, the largest sr2am row was silently excluded, and audit /
+alerts had no producer. This release makes each number say where it
+came from:
+
+- **Framework-split measured trust**: every agent carries a Hermes-only
+  score beside the all-era (Hermes+OpenClaw) score, with per-framework
+  success/failure counts (`hermesTrust`, `byFramework` on
+  `GET /api/agents`, `GET /api/agents/:id/trust-score`, and the new
+  `GET /api/agents/trust-summary`). An agent with only OpenClaw-era
+  evidence now shows "no Hermes evidence" instead of borrowing it.
+- **Explicit unattributed bucket**: sr2am rows with no agent identity
+  (`unknown-agent` et al.) are reported with counts by framework in
+  `trustProvenance` / trust-summary and on the dashboard, excluded from
+  every agent score but no longer omitted from the totals.
+- **Freshness labels**: identity is labelled a Hermes snapshot (with
+  snapshot time, not a live feed); diary/history/trust aggregates carry
+  their hourly generation timestamps; alerts/audit carry producer
+  last-poll freshness.
+- **Hermes audit/alert producer** (`scripts/produce-hermes-audit-alerts.py`,
+  `npm run producer:hermes-audit`, LaunchAgent template in
+  `deploy/launchd/`): polls sr2am every 5 minutes (one PK range scan, no
+  model loads) and turns new Hermes failure/blocked outcomes into
+  hash-chained audit entries and alerts, deduplicated by deterministic
+  ids. First run sets the watermark without backfilling history. Raw
+  params/error text are never selected. Alerts are now file-backed
+  (`alerts.jsonl`) so they survive restarts; the audit logger re-reads
+  the chain head from disk before appending so producer and backend
+  cannot fork the chain.
+
 ## [2.13.0] — 2026-12-21
 
 **Real dashboard backend.** The surfaces the dashboard already rendered

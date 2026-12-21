@@ -36,7 +36,7 @@ computation, and the earned autonomy lifecycle.
 
 AWARE's AICM catalogue was to be checked against AICM v1.1 (247 control objectives). The measured
 result is different from the premise, and it is recorded in full in
-`docs/compliance/acp-coverage-matrix.md` §2: AWARE carries **184** control ids (not 169), the
+`docs/compliance/acp-coverage-matrix.md` §4: AWARE carries **184** control ids (not 169), the
 universe is **243** for AICM v1 (OSA mirror of CSA AICM v1.0.3) and **247** for AICM v1.1, and the
 **59** ids AWARE does not carry are absent **by construction**, not by oversight. No catalogue change
 is required. The card's premise of 169 is not reproducible from any revision of
@@ -65,8 +65,8 @@ A recovery record is a four-valued, policy-time artefact:
    foreclosed:* an agent that can name its own recovery class can declare a mutation `read_only` and
    pass the gate.
 2. **The label cannot be reassigned by the agent.** A request that carries a `recoveryLabel` field
-   does not change the label. The reassignment attempt is recorded on the decision as
-   `recoveryLabelReassignmentAttempted`. *Failure mode foreclosed:* the same as (1), via a
+   does not change the label. The reassignment attempt is recorded on the decision at
+   `evidence.recovery.reassignmentAttempted`. *Failure mode foreclosed:* the same as (1), via a
    differently-shaped channel.
 3. **A missing label narrows; it never widens.** An operation whose recovery class cannot be
    determined is treated as `irreversible` — the most restrictive class — not as "no constraint".
@@ -101,7 +101,7 @@ ACS caller — and the ACS adapter (`src/acs/`) is explicitly out of scope for t
 is a member the spec already declares, so the record rides inside it, in the evidence trail where
 an auditor looks for it.
 
-The module is a **pure function library** with no I/O, per `CONTRIBUTING.md:119-121`. The policy
+The module is a **pure function library** with no I/O, per `CONTRIBUTING.md §"Pure functions where possible" (lines 140-142)`. The policy
 engine calls it; it never calls the engine.
 
 ### D2 — Reachable authority (`src/election/reachable-authority.js`)
@@ -121,6 +121,10 @@ participants** are authorised to execute.
    delegator's authority: `effective = participant ∩ delegator`. A participant authorised for
    `write:*` under a delegator authorised only for `read:*` yields `read:*`. *Failure mode
    foreclosed:* rights that are not held being passed down.
+   The bound is applied to a **fixpoint**, not once per edge: a chain's authority must not depend
+   on the order the caller happens to list its delegation edges in. A single pass lets the edge
+   `b → c` apply b's *raw* authority before the edge `a → b` has bounded b, so a right the root
+   delegator never granted survives a hop. See F9.
 4. **Dangerous combinations are detected and blocked.** A combination is dangerous when the union
    contains both a read-class and a mutation-class capability across different trust domains, or
    when it contains a credential-class capability together with any network-egress capability. The
@@ -163,21 +167,22 @@ level decision to the artefact that produced it.
 | C5 | An agent-asserted reachable authority is never read. | `reachable-authority.js` `computeReachableAuthority()` |
 | C6 | A participant's authority is bounded by its delegator's. | `reachable-authority.js` |
 | C7 | A dangerous combination blocks the chain. | `reachable-authority.js` |
-| C8 | An autonomy level is a conjunction of conditions, never a threshold score. | `autonomy-levels.js` `evaluateAutonomyLevel()` |
-| C9 | A failure demotes to `L0`. | `autonomy-levels.js` |
+| C8 | An autonomy level is a conjunction of conditions, never a threshold score. | `autonomy-levels.js` `evaluateAutonomyLevel()`; `evaluatePromotion()` |
+| C9 | A failure demotes to `L0`. | `autonomy-levels.js` `evaluateDemotion()` |
 
 ## Failure modes
 
 | # | Failure | Detection | Recovery |
 |---|---|---|---|
-| F1 | An agent asserts a recovery label on its request. | `recoveryLabelReassignmentAttempted` on the decision. | The assertion is ignored; the policy-time label stands. |
+| F1 | An agent asserts a recovery label on its request. | `evidence.recovery.reassignmentAttempted` is `true` on the decision. | The assertion is ignored; the policy-time label stands. |
 | F2 | An agent asserts its reachable authority. | The assertion is not read at all; the computed union is returned. | None needed — the input is inert. |
 | F3 | A recovery prerequisite fails at runtime. | `evidence.recovery.narrowed: true` on the decision. | The permitted scope moves down the ladder; `permitsExecution()` denies the mutation. |
-| F4 | A tool has no policy and no catalogue entry. | Decision is `DENY` with `reason: 'unknown_permission'`. | The operator writes a policy; nothing auto-allows. |
+| F4 | A tool has no policy and no catalogue entry. | Decision is `DENY`, with the reason naming the tool and the default-deny risk level (`No policy found for <tool> (default deny for <risk> risk)`). | The operator writes a policy; nothing auto-allows. |
 | F5 | An approval arrives for a prohibited operation. | Decision carries `curedByApproval: false` and remains `DENY`. | The operator changes the policy, not the decision. |
 | F6 | A delegation chain contains an unknown participant. | `unknownParticipants` is non-empty. | The chain is treated as incomplete; the caller decides whether that blocks. |
 | F7 | An agent's behaviour regresses. | Demotion conditions in `autonomy-levels.js` evaluate false. | The agent is demoted to `L0` immediately. |
 | F8 | The policy engine throws while resolving a recovery label. | — | The engine returns `DENY` with `reason: 'recovery_resolution_failed'`. It never returns `ALLOW` from a catch block. |
+| F9 | A multi-hop delegation chain lists its edges out of order. | The chain's authority differs between two orderings of the same chain. | The bound is applied to a fixpoint, so every ordering yields the same authority. Caught by the review of `t_213edd5b` and fixed in this branch; `test/unit/election/reachable-authority.test.js` carries the regression test and it fails against the pre-fix code. |
 
 ## Consequences
 

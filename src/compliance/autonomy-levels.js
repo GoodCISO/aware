@@ -12,7 +12,7 @@
 // Foundation-Model Agents).
 //
 // This module is a PURE FUNCTION LIBRARY (no I/O, no clock, no randomness), per
-// CONTRIBUTING.md:119-121. It reads a signal set; it does not gather one.
+// CONTRIBUTING.md §"Pure functions where possible" (lines 140-142). It reads a signal set; it does not gather one.
 //
 // TWO PROPERTIES THIS MODULE ENFORCES
 // ------------------------------------

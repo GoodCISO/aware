@@ -16,7 +16,7 @@
 //    blocks execution, and human approval cures neither."
 //
 // This module is a PURE FUNCTION LIBRARY (no I/O, no clock, no randomness), per
-// CONTRIBUTING.md:119-121. It does not call the policy engine; the engine calls
+// CONTRIBUTING.md §"Pure functions where possible" (lines 140-142). It does not call the policy engine; the engine calls
 // it.
 //
 // THE TWO-VALUE MODEL, AND WHY IT IS TWO VALUES

@@ -269,25 +269,50 @@ function computeReachableAuthority({
 
   // ── Delegation bounds: a delegate cannot exceed its delegator. ──────────
   //
-  // The bound is applied ITERATIVALLY, so a chain A -> B -> C bounds C by B's
-  // already-bounded authority rather than by B's raw record.
+  // The bound is applied to a FIXPOINT, not once per edge. A single pass over
+  // the edge array makes the result depend on the ORDER the edges are listed
+  // in, which is a real privilege-escalation path: for the chain a -> b -> c
+  // with a holding only read:*, listing the edge (b -> c) BEFORE (a -> b)
+  // bounds c by b's RAW write:* and only then bounds b by a, so c keeps the
+  // write:* that a never granted. The chain's authority must not depend on how
+  // the caller happened to order its edges.
+  //
+  // Intersecting is monotone (an authority set only ever shrinks), so
+  // iterating to a fixpoint terminates: at most one pass per delegation hop.
+  // The loop therefore repeats until a pass changes nothing.
   if (Array.isArray(delegations)) {
-    for (const edge of delegations) {
-      if (!edge || typeof edge.delegator !== 'string' || typeof edge.delegate !== 'string') {
-        continue;
+    let changed = true;
+    let guard = 0;
+
+    while (changed) {
+      changed = false;
+      guard += 1;
+
+      // A malformed or cyclic edge set must not spin forever. The number of
+      // participants bounds the number of hops a well-formed chain can have,
+      // so a pass count above that is a cycle and the chain is left as-is.
+      if (guard > participantIds.length + 1) {
+        break;
       }
-      const delegatorAuthority = perParticipant.get(edge.delegator);
-      if (delegatorAuthority === undefined) {
-        continue;
+
+      for (const edge of delegations) {
+        if (!edge || typeof edge.delegator !== 'string' || typeof edge.delegate !== 'string') {
+          continue;
+        }
+        const delegatorAuthority = perParticipant.get(edge.delegator);
+        if (delegatorAuthority === undefined) {
+          continue;
+        }
+        const delegateAuthority = perParticipant.get(edge.delegate);
+        if (delegateAuthority === undefined) {
+          continue;
+        }
+        const bounded = intersectAuthority(delegateAuthority, delegatorAuthority);
+        if (bounded.length !== delegateAuthority.length) {
+          changed = true;
+        }
+        perParticipant.set(edge.delegate, bounded);
       }
-      const delegateAuthority = perParticipant.get(edge.delegate);
-      if (delegateAuthority === undefined) {
-        continue;
-      }
-      perParticipant.set(
-        edge.delegate,
-        intersectAuthority(delegateAuthority, delegatorAuthority)
-      );
     }
   }
 

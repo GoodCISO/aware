@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { Box, Alert, CircularProgress } from '@mui/material';
 import ConstraintEnforcementView from '../components/ConstraintEnforcementView';
 import { agentAPI, constraintAPI } from '../services/api';
@@ -17,8 +18,7 @@ const ConstraintEnforcementContainer = () => {
   const [agents, setAgents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  useEffect(() => {
-    Promise.all([constraintAPI.list(), agentAPI.list()])
+  const load = useCallback(() => Promise.all([constraintAPI.list(), agentAPI.list()])
       .then(([cRes, aRes]) => {
         const constraints = cRes.data?.constraints || [];
         const levelByAgent = Object.fromEntries(constraints.map((c) => [c.agentId, c.level]));
@@ -26,8 +26,8 @@ const ConstraintEnforcementContainer = () => {
         setAgents(agentList(aRes.data).map((a) => ({ ...a, constraintLevel: levelByAgent[a.id] || a.constraintLevel })));
       })
       .catch((err) => setError(err?.response?.data?.error || err.message || 'Failed to load constraints'))
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => setLoading(false)), []);
+  useAutoRefresh(load);
   if (loading) return <Box display="flex" justifyContent="center" p={4}><CircularProgress /></Box>;
   if (error) return <Alert severity="error">Could not load constraints: {error}</Alert>;
   return (

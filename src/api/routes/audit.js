@@ -183,8 +183,8 @@ async function getTrailRoute(req, res) {
       decisions,
       count: decisions.length,
       total,
-      source: 'AWARE hash-chained decision log; Hermes failures/blocked '
-        + 'outcomes appended by the hermes-sr2am producer',
+      source: 'AWARE hash-chained decision log; failures/blocked outcomes '
+        + 'from any framework appended by the sr2am producer',
       freshness: producerFreshness(),
     });
   } catch (error) {

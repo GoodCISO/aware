@@ -6,12 +6,10 @@
 // outcomes aggregated by scripts/produce-diary.py into
 // observations-summary.json from sr2am's learned_stats table.
 //
-// v2.13.1 provenance fix: aggregation matches by profile name across
-// frameworks, so an all-era score for a Hermes-registered agent can rest
-// mostly on OpenClaw-era evidence under the same name. Every agent now
-// carries, beside the all-era score, a Hermes-only score and a
-// per-framework breakdown with counts, so the basis of each number is
-// visible. Rows sr2am could not attribute (unknown-agent and friends)
+// Framework-agnostic: aggregation matches by profile name across every
+// framework sr2am records. No framework is special-cased: every agent
+// carries one overall score plus a per-framework breakdown with counts,
+// so the basis of each number is visible. Rows sr2am could not attribute (unknown-agent and friends)
 // are exposed as an explicit unattributed bucket, never assigned to a
 // registered agent and never silently dropped from the totals.
 //
@@ -100,8 +98,8 @@ function freshnessOf(summary) {
 }
 
 /**
- * Measured trust for one agent identity: all-era (top level, the v2.13
- * shape), Hermes-only, and the per-framework split with counts.
+ * Measured trust for one agent identity: overall (top level) and the
+ * per-framework split with counts. Framework-agnostic by design.
  * sr2am records the profile name as agent_id (e.g. "coder"); AWARE agents
  * carry it as metadata.profile / name / type. Unattributed sr2am rows
  * match no registered agent and are never assigned.
@@ -115,7 +113,6 @@ function measuredTrustFor(agent, summary = loadSummary()) {
     return {
       ...empty,
       basis: 'no-observations',
-      hermesTrust: empty,
       byFramework: {},
       freshness: freshnessOf(summary),
     };
@@ -131,7 +128,6 @@ function measuredTrustFor(agent, summary = loadSummary()) {
   }
   return {
     ...scoreBlock(rows, generatedAt),
-    hermesTrust: byFramework.hermes || scoreBlock([], generatedAt),
     byFramework,
     freshness: freshnessOf(summary),
   };

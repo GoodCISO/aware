@@ -152,7 +152,7 @@ function ensureAuditDir() {
 
 /**
  * Re-read the chain head (last parseable record's hash) from disk.
- * The Hermes audit producer appends to the same JSONL chain from
+ * The sr2am audit producer appends to the same JSONL chain from
  * another process; without this, the backend would chain its next
  * decision onto a stale in-memory head and fork the chain. Reads only
  * the file tail, so cost does not grow with chain length.
@@ -510,7 +510,7 @@ async function getChain(decisionId) {
   // the persistent index is cold — production deployments warm the
   // index automatically as new decisions are appended.
   // Also rebuild when the requested id is missing from a warm index:
-  // the Hermes audit producer appends records from another process, so
+  // the sr2am audit producer appends records from another process, so
   // its decisionIds are in the log before they are in this index.
   if ((index.size === 0 || !index.has(decisionId)) && fs.existsSync(AUDIT_LOG_FILE)) {
     try {

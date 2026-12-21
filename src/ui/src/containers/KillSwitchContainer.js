@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { Box, Alert, CircularProgress } from '@mui/material';
 import KillSwitchControls from '../components/KillSwitchControls';
 import { agentAPI, killSwitchAPI } from '../services/api';
@@ -16,12 +17,11 @@ const KillSwitchContainer = () => {
   const [agents, setAgents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  useEffect(() => {
-    agentAPI.list()
+  const load = useCallback(() => agentAPI.list()
       .then((res) => setAgents(agentList(res.data)))
       .catch((err) => setError(err?.response?.data?.error || err.message || 'Failed to load agents'))
-      .finally(() => setLoading(false));
-  }, []);
+      .finally(() => setLoading(false)), []);
+  useAutoRefresh(load);
   const patch = (id, fields) => setAgents((prev) => prev.map((a) => a.id === id ? { ...a, ...fields } : a));
   const handleRevoke = async (agentId, reason) => { await killSwitchAPI.revoke(agentId, reason); patch(agentId, { status: 'revoked', revokedAt: new Date().toISOString(), revokeReason: reason }); };
   const handleRestore = async (agentId) => { await killSwitchAPI.restore(agentId); patch(agentId, { status: 'active' }); };

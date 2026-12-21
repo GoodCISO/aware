@@ -106,7 +106,7 @@
     "prepack": "node scripts/prepack-guard.mjs",
     "postpack": "node scripts/prepack-guard.mjs --restore",
     "verify:hooks": "node harness/run-ctk.mjs --json --out docs/acs/ctk-report-0.8.json",
-    "producer:hermes-audit": "python3 scripts/produce-hermes-audit-alerts.py"
+    "producer:audit": "python3 scripts/produce-audit-alerts.py"
   },
   "keywords": [
     "cluster",

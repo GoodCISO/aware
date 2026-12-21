@@ -201,12 +201,21 @@ router.get('/frameworks/:frameworkId', (req, res) => {
     // structural rather than a branch that a future edit could delete.
     assertTierABAllowed(framework, 'GET /api/compliance/frameworks/:frameworkId');
 
+    // Fully auto-detected: manual assessment overrides, otherwise the
+    // detector assesses from live signals. No control is NOT_ASSESSED
+    // merely because nobody recorded it by hand.
+    const auto = postureCalc.getControlAssessments(frameworkId);
+    const byControl = new Map(auto.results.map((r) => [r.controlId, r]));
     const controlsWithPosture = controls.map(c => {
-      const key = `${frameworkId}:${c.id}`;
-      const assessment = postureCalc.assessments.get(key);
+      const assessment = byControl.get(c.id);
       return {
         ...c,
         status: assessment?.status || ComplianceStatus.NOT_ASSESSED,
+        assessmentSource: assessment?.source || null,
+        assessmentScore: assessment?.score ?? null,
+        evidence: assessment?.evidence || [],
+        gaps: assessment?.gaps || [],
+        domains: assessment?.domains || [],
         lastAssessed: assessment?.assessedAt || null
       };
     });
@@ -280,7 +289,41 @@ router.get('/posture', (req, res) => {
   }
 });
 
-// Assessment controls (v2.13). Recording an assessment is a write to the
+/**
+ * GET /api/compliance/auto-detection
+ * Fully auto-detected assessment of every control in every framework:
+ * live signals, per-framework counts, and (with ?framework=ID or
+ * ?controls=1) per-control status/evidence/gaps. Advisory frameworks
+ * report coverage classes only, never compliance statuses.
+ */
+router.get('/auto-detection', (req, res) => {
+  try {
+    const mapper = getFrameworkMapper();
+    const postureCalc = getPostureCalculator();
+    const { autoAssessAll } = require('../../compliance/auto-detector');
+    const report = autoAssessAll(mapper, postureCalc.assessments);
+    const frameworkId = req.query.framework;
+    if (frameworkId) {
+      const framework = report.frameworks.find((f) => f.frameworkId === frameworkId);
+      if (!framework) {
+        return res.status(404).json({
+          error: 'FRAMEWORK_NOT_FOUND',
+          message: `Framework '${frameworkId}' not found`,
+        });
+      }
+      return res.json({ ...report, frameworks: [framework] });
+    }
+    if (req.query.controls !== '1') {
+      report.frameworks = report.frameworks.map(({ results, ...rest }) => rest);
+    }
+    return res.json(report);
+  } catch (error) {
+    console.error('Failed to auto-detect compliance:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+// Assessment controls (v2.13). Manual assessments override auto-detection. Recording an assessment is a write to the
 // compliance record, so it is admin-gated and validated against the real
 // framework catalogue: unknown frameworks/controls, unknown statuses and
 // advisory (Tier D) frameworks are refused rather than stored, because a

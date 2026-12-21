@@ -82,6 +82,29 @@ unproven is which paragraph each control answers.
 It does not evidence conformance to the paper. The paper has never been read.
 It asserts no regulatory compliance and claims no certification. The paper is
 non-binding supervisory guidance.
+## [2.13.2] — 2026-12-21
+
+**Error-fix release.** No new surfaces; the defects a live QA pass found:
+
+- **Proxy trust + loopback bind**: the API now sets Express
+  `trust proxy: 'loopback'` (the frontend/Tailscale-serve proxies are
+  loopback; without it express-rate-limit threw
+  `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` on proxied requests) and binds
+  `127.0.0.1` by default instead of `*:3000`. `API_HOST` overrides the
+  bind address (docker-compose sets `0.0.0.0` for the container).
+- **Seed overwrite guards**: `scripts/seed-dev-users.js` and
+  `scripts/seed-dev-agents.js` refuse to overwrite a store holding
+  non-fixture users/agents unless `--force` is passed — re-seeding
+  fixtures over the real admin/registry silently destroyed them.
+- **UI severity honesty**: Compliance/Critical-Alerts card colours now
+  follow the value (0% compliance is red, 0 critical alerts is green,
+  unavailable is neutral); 0%/n/a progress bars render empty on a
+  neutral track instead of full-width red; framework versions no
+  longer render as `vv1.0`; Agent Identity shows a Capabilities column
+  (`None registered` when empty); dashboard trust bars are labelled
+  "Showing 10 of N agents"; kill-switch tables get bottom room and
+  horizontal scroll instead of clipping the last row.
+
 ## [2.13.1] — 2026-12-21
 
 **Truthful telemetry.** The v2.13 dashboard was real but its provenance

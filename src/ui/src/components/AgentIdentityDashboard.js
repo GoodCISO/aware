@@ -33,7 +33,7 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
               <TableCell>Agent ID</TableCell>
               <TableCell>Name</TableCell>
               <TableCell>Status</TableCell>
-              <TableCell>Trust Score</TableCell>
+              <TableCell>Declared Trust (not measured)</TableCell>
               <TableCell>Capabilities</TableCell>
               <TableCell>Credentials</TableCell>
               <TableCell>Last Activity</TableCell>
@@ -64,7 +64,7 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
                     value={normaliseTrustScore(agent.declaredTrustScore) * 100}
                     band={trustBandForTrustScore(agent.declaredTrustScore)}
                     entityKind="agent"
-                    label={`Trust Score: ${formatTrustScore(agent.declaredTrustScore)}`}
+                    label={`Declared Trust (not measured): ${formatTrustScore(agent.declaredTrustScore)}`}
                   />
                 </TableCell>
                 <TableCell>

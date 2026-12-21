@@ -12,6 +12,8 @@ const agentsRouter = require('./routes/agents');
 const policiesRouter = require('./routes/policies');
 const acsRouter = require('./routes/acs');
 const metricsRouter = require('./routes/metrics');
+const diaryRouter = require('./routes/diary');
+const historyRouter = require('./routes/history');
 // SC-MOD-015: previously-orphaned routes — see mounting block below.
 const complianceRouter = require('./routes/compliance');
 const toolsRouter = require('./routes/tools');
@@ -229,6 +231,8 @@ class APIGateway {
     this.app.use('/api/agents', agentsRouter);
     this.app.use('/api/policies', policiesRouter);
     this.app.use('/api/metrics', metricsRouter);
+    this.app.use('/api/diary', diaryRouter);
+    this.app.use('/api/history', historyRouter);
 
     // Phase 1.4: Kill Switch routes
     this.app.use('/api/kill-switch', killSwitchRouter);

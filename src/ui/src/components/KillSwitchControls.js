@@ -49,7 +49,7 @@ const KillSwitchControls = ({ agents = [], onRevoke, onRestore, onEmergencyShutd
             <TableRow>
               <TableCell>Agent</TableCell>
               <TableCell>Status</TableCell>
-              <TableCell>Trust Score</TableCell>
+              <TableCell>Declared Trust (not measured)</TableCell>
               <TableCell>Actions</TableCell>
             </TableRow>
           </TableHead>

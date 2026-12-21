@@ -32,7 +32,7 @@ const KillSwitchControls = ({ agents = [], onRevoke, onRestore, onEmergencyShutd
   };
 
   return (
-    <Box>
+    <Box sx={{ pb: 6 }}>
       <Box mb={3}>
         <Typography variant="h5" fontWeight={600} gutterBottom>Kill Switch Controls</Typography>
         <Typography variant="body2" color="text.secondary">Emergency revocation and shutdown of AI agents</Typography>
@@ -43,8 +43,8 @@ const KillSwitchControls = ({ agents = [], onRevoke, onRestore, onEmergencyShutd
       </Alert>
 
       <Typography variant="subtitle1" fontWeight={600} gutterBottom>Active Agents ({activeAgents.length})</Typography>
-      <TableContainer component={Paper} variant="outlined" sx={{ mb: 3 }}>
-        <Table size="small">
+      <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, overflowX: 'auto' }}>
+        <Table size="small" sx={{ minWidth: 720 }}>
           <TableHead>
             <TableRow>
               <TableCell>Agent</TableCell>
@@ -78,8 +78,8 @@ const KillSwitchControls = ({ agents = [], onRevoke, onRestore, onEmergencyShutd
       {revokedAgents.length > 0 && (
         <>
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>Revoked Agents ({revokedAgents.length})</Typography>
-          <TableContainer component={Paper} variant="outlined">
-            <Table size="small">
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, overflowX: 'auto' }}>
+            <Table size="small" sx={{ minWidth: 720 }}>
               <TableHead>
                 <TableRow>
                   <TableCell>Agent</TableCell>

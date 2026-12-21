@@ -107,6 +107,16 @@ const CONTROL_STATUS_STYLE = {
 
 const formatStatus = (s) => (s ? s.replace(/_/g, ' ').toUpperCase() : 'UNKNOWN');
 
+// A 0% bar must look empty: neutral track, no severity colour. With the
+// status colour (error for CRITICAL) MUI tints the whole track, so an
+// unassessed framework rendered as a full-width red bar.
+const barColor = (value, style) => (value > 0 ? style.color : 'info');
+const barSx = (value) => (theme) => ({
+  height: 8,
+  borderRadius: 4,
+  ...(value > 0 ? {} : { backgroundColor: theme.palette.action.disabledBackground }),
+});
+
 /**
  * Resolve a status to its {colour, icon} pair.
  *
@@ -207,7 +217,7 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
                   {style.icon}
                 </Box>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                  {r.id}{r.version ? ` · v${r.version}` : ''}
+                  {r.id}{r.version ? ` · v${String(r.version).replace(/^v/i, '')}` : ''}
                 </Typography>
 
                 <Box mb={1}>
@@ -220,8 +230,8 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
                   <LinearProgress
                     variant="determinate"
                     value={r.controlsTotal > 0 ? (r.controlsAssessed / r.controlsTotal) * 100 : 0}
-                    color={style.color}
-                    sx={{ height: 8, borderRadius: 4 }}
+                    color={barColor(r.controlsAssessed, style)}
+                    sx={barSx(r.controlsAssessed)}
                   />
                 </Box>
 
@@ -235,8 +245,8 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
                   <LinearProgress
                     variant="determinate"
                     value={r.controlsTotal > 0 ? (r.compliantControls / r.controlsTotal) * 100 : 0}
-                    color={style.color}
-                    sx={{ height: 8, borderRadius: 4 }}
+                    color={barColor(r.compliantControls, style)}
+                    sx={barSx(r.compliantControls)}
                   />
                 </Box>
 

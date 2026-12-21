@@ -128,8 +128,8 @@ const DashboardContainer = () => {
             subtitle={stats.criticalAlerts === null
               ? 'Alert stats unavailable — not zero alerts'
               : 'Require immediate attention'}
-            icon={<WarningIcon color="error" />}
-            color="error"
+            icon={<WarningIcon color={stats.criticalAlerts === null ? 'info' : stats.criticalAlerts > 0 ? 'error' : 'success'} />}
+            color={stats.criticalAlerts === null ? 'info' : stats.criticalAlerts > 0 ? 'error' : 'success'}
           />
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
@@ -141,8 +141,8 @@ const DashboardContainer = () => {
             subtitle={stats.complianceScore === null
               ? 'Posture unavailable'
               : 'Framework coverage across all standards'}
-            icon={<VerifiedUserIcon color="success" />}
-            color="success"
+            icon={<VerifiedUserIcon color={stats.complianceScore === null ? 'info' : stats.complianceScore >= 80 ? 'success' : stats.complianceScore >= 50 ? 'warning' : 'error'} />}
+            color={stats.complianceScore === null ? 'info' : stats.complianceScore >= 80 ? 'success' : stats.complianceScore >= 50 ? 'warning' : 'error'}
           />
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
@@ -172,10 +172,13 @@ const DashboardContainer = () => {
         <Typography variant="body2" color="text.secondary" sx={{mb:1}}>
           {`Bar is the Hermes-only measured score where Hermes evidence exists; all-era counts include OpenClaw-era outcomes matched by profile name. ${panels.trustProvenance?.freshness?.label||''}`}
         </Typography>
+        <Typography variant="caption" color="text.secondary" sx={{display:'block',mb:1}}>
+          {`Showing ${Math.min(10, panels.agents.length)} of ${panels.agents.length} agents`}
+        </Typography>
         {panels.agents.slice(0,10).map(a=>{const hermes=a.hermesTrust; const hasHermes=hermes?.measuredTrustScore!=null; const pct=hasHermes?Math.round(hermes.measuredTrustScore*100):0; const allPct=a.measuredTrustScore!=null?Math.round(a.measuredTrustScore*100):null; return (
           <Box key={a.id} display="flex" alignItems="center" gap={2} sx={{mb:1}}>
             <Typography sx={{minWidth:180}} variant="body2">{a.name||a.id}</Typography>
-            <Box flexGrow={1}><LinearProgress variant="determinate" value={pct} aria-label={`${a.name||a.id} Hermes measured trust ${hasHermes?pct+'%':'no Hermes evidence'}`}/></Box>
+            <Box flexGrow={1}><LinearProgress variant="determinate" value={pct} color={hasHermes ? 'primary' : 'info'} sx={hasHermes ? undefined : (theme) => ({ backgroundColor: theme.palette.action.disabledBackground })} aria-label={`${a.name||a.id} Hermes measured trust ${hasHermes?pct+'%':'no Hermes evidence'}`}/></Box>
             <Chip size="small" label={hasHermes?`Hermes ${pct}% · n=${hermes.observations.resolved.toLocaleString()}`:'no Hermes evidence'}/>
             <Chip size="small" variant="outlined" label={allPct!=null?`all-era ${allPct}% · n=${a.observations.resolved.toLocaleString()}`:'all-era: none'}/>
           </Box>);})}

@@ -34,7 +34,22 @@ class APIGateway {
       throw new Error('FATAL: API Gateway requires config.secretKey. No default value allowed.');
     }
     this.app = express();
-    this.port = config.port || 3000;
+    // The only callers are loopback proxies: the frontend server on
+    // 127.0.0.1:3001 forwards /api,/login,/health here, and Tailscale
+    // serve fronts that frontend. Those proxies set X-Forwarded-For, so
+    // with Express's default `trust proxy: false` express-rate-limit
+    // threw ERR_ERL_UNEXPECTED_X_FORWARDED_FOR on every proxied request.
+    // Trust X-Forwarded-* only when the immediate peer is loopback --
+    // never `true`, which would let any direct caller spoof its IP and
+    // evade the rate limiters.
+    this.app.set('trust proxy', 'loopback');
+    this.port = config.port ?? 3000; // ?? so port 0 (ephemeral, tests) is honoured
+    // Bind loopback only by default: the frontend/Tailscale serve is the
+    // public surface, so the API must not also listen on every LAN
+    // interface (*:3000). API_HOST is the explicit escape hatch for
+    // containers, where the published port forwards to the container IP
+    // (docker-compose.yml sets API_HOST=0.0.0.0).
+    this.host = config.host || process.env.API_HOST || '127.0.0.1';
     this.secretKey = config.secretKey;
     this.nodeDiscovery = config.nodeDiscovery;
     this.electionManager = config.electionManager;
@@ -362,9 +377,10 @@ class APIGateway {
   // Start the API server
   start() {
     return new Promise((resolve, reject) => {
-      this.server = this.app.listen(this.port, () => {
-        console.log(`API Gateway listening on port ${this.port}`);
-        console.log(`API endpoints available at http://localhost:${this.port}/api/`);
+      this.server = this.app.listen(this.port, this.host, () => {
+        const addr = this.server.address();
+        console.log(`API Gateway listening on ${addr.address}:${addr.port}`);
+        console.log(`API endpoints available at http://${addr.address}:${addr.port}/api/`);
         resolve();
       }).on('error', (err) => {
         console.error('API Gateway error:', err);
@@ -453,7 +469,8 @@ if (require.main === module) {
     process.exit(1);
   }
 
-  const gateway = new APIGateway({ port, secretKey });
+  const host = process.env.API_HOST || '127.0.0.1';
+  const gateway = new APIGateway({ port, host, secretKey });
 
   gateway.start().catch((err) => {
     console.error('[aware-api] FATAL: failed to start API gateway:', err.message);

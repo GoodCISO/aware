@@ -64,10 +64,37 @@ const LEVEL_ORDER = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5'];
  * when the signal set satisfies it. `source` names the module that produces
  * the signal.
  *
- * A level is EARNED when every one of its conditions holds. The level list is
- * evaluated from L5 downward and the first fully-satisfied level wins, which
- * is what makes the model a conjunction: a level's conditions include
- * everything below it, by construction of the ordering.
+ * A level is EARNED when every one of its conditions holds. There is no
+ * averaging, no weighting and no threshold: a condition is satisfied or it is
+ * not, so an autonomy level cannot be traded against another.
+ *
+ * WHY THE MODEL IS A CONJUNCTION — AND WHY IT IS NOT AN INHERITANCE
+ * The levels are NOT a chain of inherited condition sets, and this table does
+ * not inherit by ordering. Measured against this table:
+ *
+ *   - L2 does not contain L1's `successfulAuditedOperations >= 1`.
+ *   - L3 does not contain L2's `successfulAuditedOperations >= 3`.
+ *   - L4 does not contain L3's `recoveryPrerequisitesPass === true`.
+ *
+ * The numeric bounds happen to subsume one another; the recovery-prerequisite
+ * condition does not, and L4's condition set has no recovery-prerequisite
+ * condition at all.
+ *
+ * The conjunction property holds anyway, for two reasons that are structural
+ * rather than inherited:
+ *
+ *   1. DOWNWARD EVALUATION. `evaluateAutonomyLevel` walks L5 down to L0 and
+ *      stops at the FIRST level whose OWN conditions all hold. A higher level
+ *      is therefore awarded only when its whole set holds, and a lower
+ *      level's satisfaction never substitutes for a higher level's.
+ *   2. THE DEMOTION FLOOR. `DEMOTION_CONDITIONS` is evaluated FIRST and
+ *      unconditionally. `recoveryPrerequisitesPass === true` is a demotion
+ *      condition, so an agent that fails it is demoted to L0 — which is what
+ *      stops L4's condition set, on its own, from letting an agent hold L4
+ *      with `recoveryPrerequisitesPass: false`.
+ *
+ * A level is therefore a conjunction of its own conditions plus a floor that
+ * no level may be traded against.
  */
 const LEVEL_CONDITIONS = {
   L0: [],
@@ -291,31 +318,64 @@ function evaluatePromotion({ currentLevel = 'L0', signals } = {}) {
   // Promotion targets the highest level whose conditions all hold, and only
   // ever a level ABOVE the current one.
   let target = LEVEL_ORDER[0];
-  let unmet = [];
 
   for (const level of [...LEVEL_ORDER].reverse()) {
     const conditions = LEVEL_CONDITIONS[level];
     const failed = conditions.filter((c) => !c.test(s));
     if (failed.length === 0) {
       target = level;
-      unmet = [];
       break;
-    }
-    if (level === 'L2' || level === 'L3') {
-      // Keep the nearest unmet set for the report.
-      unmet = failed.map((c) => ({ condition: c.condition, source: c.source }));
     }
   }
 
   const targetIndex = LEVEL_ORDER.indexOf(target);
   const promoted = targetIndex > currentIndex;
 
+  // The report must name what stands between the agent and the NEXT level it
+  // could reach. It is the SAME set `evaluateAutonomyLevel` reports, computed
+  // by the same helper, so the two reports cannot drift apart.
+  //
+  // It is computed from the earned target rather than from the loop's
+  // last-failing level: the last-failing level is the highest NEAR-MISS, which
+  // for an agent already at its maximum reachable level is a level it has
+  // already passed, not the level it is trying to reach.
+  const { unmetConditions } = unmetConditionsForNextLevel(target, s);
+
   return {
     promoted,
     targetLevel: promoted ? target : currentLevel,
-    unmetConditions: unmet,
+    unmetConditions,
     demotion
   };
+}
+
+/**
+ * The unmet conditions of the level immediately above `level`.
+ *
+ * This is the set an operator needs to see to promote an agent: it names the
+ * conditions that stand between the agent and its next level.
+ *
+ * `evaluateAutonomyLevel` and `evaluatePromotion` both report this set, so
+ * the computation lives here once. Two copies of this rule is how the two
+ * reports drift apart — and they did: `evaluatePromotion` returned an empty
+ * set for every promotion that was not to L2/L3.
+ *
+ * @param {string} level - The level the agent holds.
+ * @param {Object} s - The normalised signal set.
+ * @returns {Object} `{ nextLevel, unmetConditions }`. `nextLevel` is null at
+ *   the top level, and the unmet set is empty there.
+ */
+function unmetConditionsForNextLevel(level, s) {
+  const index = LEVEL_ORDER.indexOf(level);
+  const nextLevel = index < LEVEL_ORDER.length - 1 ? LEVEL_ORDER[index + 1] : null;
+
+  const unmetConditions = nextLevel
+    ? LEVEL_CONDITIONS[nextLevel]
+      .filter((c) => !c.test(s))
+      .map((c) => ({ condition: c.condition, source: c.source }))
+    : [];
+
+  return { nextLevel, unmetConditions };
 }
 
 /**
@@ -367,24 +427,17 @@ function evaluateAutonomyLevel(raw) {
     }
   }
 
-  const earnedIndex = LEVEL_ORDER.indexOf(earned);
-
   // The report names what stands between the agent and its NEXT level. It is
   // the unmet set of the level immediately above the earned one — which is
   // exactly the set an operator needs to see to promote the agent.
-  const nextLevel = earnedIndex < LEVEL_ORDER.length - 1 ? LEVEL_ORDER[earnedIndex + 1] : null;
-  const unmet = nextLevel
-    ? LEVEL_CONDITIONS[nextLevel]
-      .filter((c) => !c.test(s))
-      .map((c) => ({ condition: c.condition, source: c.source }))
-    : [];
+  const { nextLevel, unmetConditions } = unmetConditionsForNextLevel(earned, s);
 
   return {
     level: earned,
     levelName: AutonomyLevel[earned],
     demoted: false,
     demotionReasons: [],
-    unmetConditions: unmet,
+    unmetConditions,
     nextLevel
   };
 }

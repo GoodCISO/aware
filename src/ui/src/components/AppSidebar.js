@@ -1,5 +1,5 @@
 import React from 'react';
-import { Drawer, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Box, Divider, Typography } from '@mui/material';
+import { Drawer, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Box, Typography } from '@mui/material';
 import { Link, useLocation } from 'react-router-dom';
 import DashboardIcon from '@mui/icons-material/Dashboard';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
@@ -89,12 +89,6 @@ const AppSidebar = () => {
           );
         })}
       </List>
-      <Divider sx={{ mx: 2 }} />
-      <Box sx={{ p: 2, mt: 'auto' }}>
-        <Typography variant="caption" color="text.secondary">
-          v1.0.0 — Control Plane
-        </Typography>
-      </Box>
     </Drawer>
   );
 };

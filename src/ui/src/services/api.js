@@ -9,9 +9,16 @@ const api = axios.create({
   },
 });
 
-if (process.env.REACT_APP_API_KEY) {
-  api.defaults.headers.common['Authorization'] = `Bearer ${process.env.REACT_APP_API_KEY}`;
-}
+// UI auth: JWT from /login, stored locally. No baked-in API key.
+api.interceptors.request.use((config) => {
+  const token = window.localStorage.getItem('aware_token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+export const authAPI = {
+  login: (username, password) => axios.post('/login', { username, password }),
+  logout: () => { window.localStorage.removeItem('aware_token'); window.localStorage.removeItem('aware_user'); },
+};
 
 // Request interceptor for logging
 if (DEBUG) {
@@ -29,6 +36,10 @@ api.interceptors.response.use(
     if (DEBUG) {
       console.error(`[API Error] ${message}`);
     }
+    if (error.response?.status === 401 && window.location.pathname !== '/login') {
+      window.localStorage.removeItem('aware_token');
+      window.location.assign('/login');
+    }
     return Promise.reject(error);
   }
 );
@@ -39,15 +50,15 @@ export const agentAPI = {
   getById: (id) => api.get(`/agents/${id}`),
   getIdentity: (id) => api.get(`/agents/${id}/identity`),
   getTrustScore: (id) => api.get(`/agents/${id}/trust-score`),
+  // Framework totals, unattributed bucket, per-agent per-framework split.
+  getTrustSummary: () => api.get('/agents/trust-summary'),
   getCapabilities: (id) => api.get(`/agents/${id}/capabilities`),
 };
 
 // Constraint endpoints
 export const constraintAPI = {
+  // v2.13: tiers derived server-side from the policy store + registry.
   list: () => api.get('/constraints'),
-  get: (id) => api.get(`/constraints/${id}`),
-  enforce: (agentId, constraintId) => api.post(`/agents/${agentId}/constraints/${constraintId}/enforce`),
-  getEnforcementStatus: (agentId) => api.get(`/agents/${agentId}/constraints/status`),
 };
 
 // Kill switch endpoints
@@ -61,11 +72,15 @@ export const killSwitchAPI = {
 
 // Anomaly endpoints
 export const anomalyAPI = {
-  list: (params) => api.get('/anomalies', { params }),
-  getById: (id) => api.get(`/anomalies/${id}`),
-  getBaseline: (agentId) => api.get(`/agents/${agentId}/baseline`),
-  acknowledge: (id) => api.post(`/anomalies/${id}/acknowledge`),
-  getStats: () => api.get('/anomalies/stats'),
+  // Real backend surface is /api/alerts, file-backed and fed by the
+  // framework-agnostic sr2am producer (new failures/blocked outcomes).
+  list: (params) => api.get('/alerts', { params }),
+  getStats: async () => {
+    const res = await api.get('/alerts', { params: { limit: 1000 } });
+    const alerts = res.data?.alerts || [];
+    const open = alerts.filter((a) => !a.resolved);
+    return { data: { total: alerts.length, critical: open.filter((a) => a.level === 'ERROR' || a.level === 'CRITICAL').length } };
+  },
 };
 
 // Compliance endpoints
@@ -89,6 +104,8 @@ export const anomalyAPI = {
 export const complianceAPI = {
   // Overall posture across every framework, plus per-framework posture.
   getPosture: () => api.get('/compliance/posture'),
+  // Fully auto-detected assessment of every control (manual overrides).
+  getAutoDetection: (params) => api.get('/compliance/auto-detection', { params }),
   // Framework catalogue. The per-framework control count lives on the
   // posture entry (controlsTotal), so this is metadata only.
   getFrameworks: () => api.get('/compliance/frameworks'),
@@ -125,4 +142,6 @@ export const auditAPI = {
   getRoutingLog: (agentId) => api.get(`/agents/${agentId}/routing`),
 };
 
+export const historyAPI={get:()=>api.get('/history')};
+export const healthAPI={get:()=>axios.get('/health')};
 export default api;

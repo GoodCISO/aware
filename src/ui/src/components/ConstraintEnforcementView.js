@@ -14,7 +14,7 @@ export const CONSTRAINT_LEVELS = [
 
 const ConstraintEnforcementView = ({ constraints = [], agents = [] }) => {
   const getAgentCount = (levelId) =>
-    agents.filter((a) => (a.constraintLevel || 'T2') === levelId).length;
+    agents.filter((a) => a.constraintLevel === levelId).length;
 
   const getEnforcementRate = (levelId) => {
     const total = getAgentCount(levelId);
@@ -70,18 +70,25 @@ const ConstraintEnforcementView = ({ constraints = [], agents = [] }) => {
                 </Typography>
                 <Box mb={1}>
                   <Typography variant="caption" color="text.secondary">
-                    Enforcement: {rate}%
+                    Enforcement: {count === 0 ? 'n/a — no agents in tier' : rate + '%'}
                   </Typography>
                   <LinearProgress
                     variant="determinate"
-                    value={rate}
-                    color={rate > 90 ? 'success' : rate > 70 ? 'warning' : 'error'}
-                    sx={{ height: 6, borderRadius: 3, mt: 0.5 }}
+                    value={count === 0 ? 0 : rate}
+                    color={count === 0 || rate === 0 ? 'info' : rate > 90 ? 'success' : rate > 70 ? 'warning' : 'error'}
+                    sx={(theme) => ({
+                      height: 6, borderRadius: 3, mt: 0.5,
+                      // n/a (no agents in tier) / 0%: empty neutral track,
+                      // not a full-width red one.
+                      ...(count === 0 || rate === 0
+                        ? { backgroundColor: theme.palette.action.disabledBackground }
+                        : {}),
+                    })}
                   />
                 </Box>
-                {rate < 100 && (
+                {count > 0 && rate < 100 && (
                   <Button size="small" startIcon={<WarningIcon />} color="warning" variant="text">
-                    {100 - rate} agents not enforced
+                    {count - constraints.filter((c) => c.level === level.id && c.status === 'enforced').length} agents not enforced
                   </Button>
                 )}
               </CardContent>

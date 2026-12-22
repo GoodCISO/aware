@@ -18,7 +18,12 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Resolve repo root from GIT, not this script location: the hook is a symlink
+# into the COMMON .git/hooks dir, so dirname/../.. resolves to the MAIN
+# checkout even when pushing from a linked worktree, and the public-boundary
+# checker then reads scripts/ from the wrong tree (ENOENT false positives).
+# Same fix as scripts/hooks/pre-commit.
+REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
 REMOTE="$1"   # destination remote name (e.g. "origin")

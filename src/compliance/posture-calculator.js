@@ -107,6 +107,18 @@ class PostureCalculator {
     });
   }
 
+  /** Remove an assessment (durable store + in-memory cache). */
+  removeAssessment(controlId, frameworkId) {
+    let removed = false;
+    try {
+      removed = require('./persistence').deleteAssessment(frameworkId, controlId);
+    } catch (err) {
+      console.error('[posture-calculator] failed to delete assessment:', err.message);
+    }
+    const had = this.assessments.delete(`${frameworkId}:${controlId}`);
+    return removed || had;
+  }
+
   /**
    * Record a compliance gap
    * @param {Object} gap - Gap data
@@ -221,17 +233,18 @@ class PostureCalculator {
     assertTierABAllowed(framework, 'calculateTierABPosture');
 
     const controls = this.frameworkMapper.getFrameworkControls(frameworkId);
+    // Fully auto-detected: every control is assessed from live signals;
+    // manual assessments override. Nothing stays NOT_ASSESSED because a
+    // human has not recorded it.
+    const { autoAssessFramework } = require('./auto-detector');
+    const auto = autoAssessFramework(framework, controls, this.assessments);
+    const byControl = new Map(auto.results.map((r) => [r.controlId, r]));
     let totalWeight = 0;
     let achievedWeight = 0;
 
     for (const control of controls) {
-      const key = `${frameworkId}:${control.id}`;
-      const assessment = this.assessments.get(key);
-
-      if (!assessment || assessment.status === ComplianceStatus.NOT_ASSESSED) {
-        // Not assessed - contribute nothing
-        continue;
-      }
+      const assessment = byControl.get(control.id);
+      if (!assessment) continue;
 
       // Determine severity based on control
       const severity = this.determineSeverity(control.id);
@@ -255,10 +268,16 @@ class PostureCalculator {
       score,
       percentage: Math.round(score * 100),
       status: this.getPostureStatus(score),
-      controlsAssessed: this.getAssessedCount(frameworkId),
+      controlsAssessed: auto.controlsAssessed,
       controlsTotal: controls.length,
-      compliantControls: this.getCompliantCount(frameworkId),
-      nonCompliantControls: this.getNonCompliantCount(frameworkId),
+      controlsAutoDetected: auto.counts.autoDetected,
+      controlsManual: auto.counts.manual,
+      detectorCoverage: auto.detectorCoverage,
+      compliantControls: auto.counts.COMPLIANT,
+      partialControls: auto.counts.PARTIAL,
+      nonCompliantControls: auto.counts.NON_COMPLIANT,
+      assessmentMethod: 'auto-detected (manual overrides)',
+      assessedAt: auto.generatedAt,
       openGaps: this.getOpenGapCount(frameworkId)
     };
   }
@@ -329,6 +348,16 @@ class PostureCalculator {
       provenance: AWARE_MINTED_PROVENANCE,
       caveat: ADVISORY_CAVEAT
     };
+  }
+
+  /** Per-control assessments: manual override, else auto-detected. */
+  getControlAssessments(frameworkId) {
+    const framework = this.frameworkMapper.getFramework(frameworkId);
+    if (!framework) return null;
+    const { autoAssessFramework } = require('./auto-detector');
+    return autoAssessFramework(framework,
+      this.frameworkMapper.getFrameworkControls(frameworkId),
+      this.assessments);
   }
 
   /**
@@ -448,10 +477,23 @@ class PostureCalculator {
 
     const overallScore = totalWeight > 0 ? totalScore / totalWeight : 0;
 
+    const autoTotals = postures.reduce((acc, p) => ({
+      controls: acc.controls + (p.controlsTotal || 0),
+      assessed: acc.assessed + (p.controlsAssessed || 0),
+      autoDetected: acc.autoDetected + (p.controlsAutoDetected || 0),
+      manual: acc.manual + (p.controlsManual || 0),
+    }), { controls: 0, assessed: 0, autoDetected: 0, manual: 0 });
     return {
       overallScore,
       overallPercentage: Math.round(overallScore * 100),
       overallStatus: this.getPostureStatus(overallScore),
+      assessmentMethod: 'auto-detected (manual overrides)',
+      detectorCoverage: autoTotals.controls
+        ? autoTotals.assessed / autoTotals.controls : 0,
+      controlsTotal: autoTotals.controls,
+      controlsAssessed: autoTotals.assessed,
+      controlsAutoDetected: autoTotals.autoDetected,
+      controlsManual: autoTotals.manual,
       frameworks: postures,
       totalGaps: this.gaps.size,
       openGaps: Array.from(this.gaps.values()).filter(g => g.status === 'OPEN').length,

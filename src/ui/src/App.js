@@ -9,7 +9,12 @@ import AnomalyDetectionContainer from './containers/AnomalyDetectionContainer';
 import ComplianceContainer from './containers/ComplianceContainer';
 import AuditTrailContainer from './containers/AuditTrailContainer';
 import Operators from './containers/Operators';
+import LoginContainer from './containers/LoginContainer';
 import { connectWebSocket } from './services/websocket';
+
+const RequireAuth = ({ children }) => (
+  window.localStorage.getItem('aware_token') ? children : <Navigate to="/login" replace />
+);
 
 function App() {
   useEffect(() => {
@@ -19,7 +24,8 @@ function App() {
 
   return (
     <Routes>
-      <Route path="/" element={<MainLayout />}>
+      <Route path="/login" element={<LoginContainer />} />
+      <Route path="/" element={<RequireAuth><MainLayout /></RequireAuth>}>
         <Route index element={<DashboardContainer />} />
         <Route path="agents" element={<AgentIdentityContainer />} />
         <Route path="constraints" element={<ConstraintEnforcementContainer />} />

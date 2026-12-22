@@ -1,51 +1,40 @@
-// eslint-disable-next-line no-undef
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { Box, Alert, CircularProgress } from '@mui/material';
 import ConstraintEnforcementView from '../components/ConstraintEnforcementView';
-import { constraintAPI } from '../services/api';
+import { agentAPI, constraintAPI } from '../services/api';
 
-const mockAgents = [
-  { id: 'agent-001', name: 'Researcher', status: 'active', declaredTrustScore: 92, constraintLevel: 'T2', capabilities: ['research'] },
-  { id: 'agent-002', name: 'Architect', status: 'active', declaredTrustScore: 88, constraintLevel: 'T2', capabilities: ['design'] },
-  { id: 'agent-003', name: 'Designer', status: 'suspended', declaredTrustScore: 45, constraintLevel: 'T4', capabilities: ['ui_design'] },
-  { id: 'agent-004', name: 'Coder', status: 'active', declaredTrustScore: 85, constraintLevel: 'T2', capabilities: ['coding'] },
-  { id: 'agent-005', name: 'Tester', status: 'active', declaredTrustScore: 78, constraintLevel: 'T3', capabilities: ['testing'] },
-];
-
-const mockConstraints = [
-  { id: 'c1', level: 'T2', name: 'No external API calls without approval', status: 'enforced', agentId: 'agent-004' },
-  { id: 'c2', level: 'T2', name: 'Read-only filesystem access', status: 'enforced', agentId: 'agent-004' },
-  { id: 'c3', level: 'T3', name: 'Sandboxed execution only', status: 'enforced', agentId: 'agent-005' },
-  { id: 'c4', level: 'T4', name: 'No execution privileges', status: 'enforced', agentId: 'agent-003' },
-];
+const mapAgent = (a) => ({
+  ...a,
+  status: a.state || a.status || 'pending',
+  constraintLevel: a.metadata?.constraintLevel || null,
+  credentials: Boolean(a.credentials?.current) || a.metadata?.registered === true,
+  lastActivity: a.lastSeenAt || a.updatedAt || null,
+});
+const agentList = (data) => (Array.isArray(data) ? data : data?.agents || []).map(mapAgent);
 
 const ConstraintEnforcementContainer = () => {
   const [constraints, setConstraints] = useState([]);
   const [agents, setAgents] = useState([]);
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const [cRes, aRes] = await Promise.all([
-          constraintAPI.list(),
-          agentAPI.list(),
-        ]);
-        setConstraints(cRes.data);
-        setAgents(aRes.data);
-      } catch {
-        setConstraints(mockConstraints);
-        setAgents(mockAgents);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, []);
-
+  const [error, setError] = useState(null);
+  const load = useCallback(() => Promise.all([constraintAPI.list(), agentAPI.list()])
+      .then(([cRes, aRes]) => {
+        const constraints = cRes.data?.constraints || [];
+        const levelByAgent = Object.fromEntries(constraints.map((c) => [c.agentId, c.level]));
+        setConstraints(constraints);
+        setAgents(agentList(aRes.data).map((a) => ({ ...a, constraintLevel: levelByAgent[a.id] || a.constraintLevel })));
+      })
+      .catch((err) => setError(err?.response?.data?.error || err.message || 'Failed to load constraints'))
+      .finally(() => setLoading(false)), []);
+  useAutoRefresh(load);
   if (loading) return <Box display="flex" justifyContent="center" p={4}><CircularProgress /></Box>;
-
-  return <ConstraintEnforcementView constraints={constraints} agents={agents} />;
+  if (error) return <Alert severity="error">Could not load constraints: {error}</Alert>;
+  return (
+    <Box>
+      <Alert severity="info" sx={{ mb: 2 }}>Tiers are derived from the backend policy store and agent registry; T3/T4 require explicit declaration and are never inferred.</Alert>
+      <ConstraintEnforcementView constraints={constraints} agents={agents} />
+    </Box>
+  );
 };
-
 export default ConstraintEnforcementContainer;

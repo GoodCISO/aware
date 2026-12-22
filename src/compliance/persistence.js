@@ -163,6 +163,19 @@ function recordAssessment(a) {
 }
 
 /**
+ * Delete one assessment. Returns true when a record was removed.
+ */
+function deleteAssessment(frameworkId, controlId) {
+  hydrate(true);
+  const before = state.assessments.length;
+  state.assessments = state.assessments.filter(
+    (x) => !(x.frameworkId === frameworkId && x.controlId === controlId)
+  );
+  if (state.assessments.length === before) return false;
+  return writeState(state);
+}
+
+/**
  * Record an evidence item. Writes through to disk.
  * @param {Object} ev - {id, controlId, status, source, collector, data, error, collectedAt, expiresAt}
  */
@@ -264,6 +277,7 @@ module.exports = {
   recordAssessment,
   recordEvidence,
   listAssessments,
+  deleteAssessment,
   listEvidence,
   evidenceSummary,
   applyAssessmentsTo,

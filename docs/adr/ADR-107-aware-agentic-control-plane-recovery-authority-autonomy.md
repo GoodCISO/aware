@@ -66,8 +66,8 @@ A recovery record is a four-valued, policy-time artefact:
    pass the gate.
 2. **The label cannot be reassigned by the agent.** A request that carries a `recoveryLabel` field
    does not change the label. The reassignment attempt is recorded on the decision at
-   `evidence.recovery.reassignmentAttempted`. *Failure mode foreclosed:* the same as (1), via a
-   differently-shaped channel.
+   `decision.evidence.recovery.reassignmentAttempted`. *Failure mode foreclosed:* the same as (1),
+   via a differently-shaped channel.
 3. **A missing label narrows; it never widens.** An operation whose recovery class cannot be
    determined is treated as `irreversible` — the most restrictive class — not as "no constraint".
    *Failure mode foreclosed:* defaulting an unknown operation to unconstrained, which is the
@@ -98,8 +98,64 @@ A recovery record is a four-valued, policy-time artefact:
 as a new member at the decision root. ACS SPEC section 13 requires the normaliser to **reject**
 unknown members at the policy-output root, so a new root member breaks the contract for every
 ACS caller — and the ACS adapter (`src/acs/`) is explicitly out of scope for this work. `evidence`
-is a member the spec already declares, so the record rides inside it, in the evidence trail where
-an auditor looks for it.
+is a member the spec already declares, so the record rides inside it.
+
+**Where the record rides TODAY — and where it does NOT reach.** The record rides on the **AWARE
+policy decision**, produced on every evaluation as `decision.evidence.recovery`
+(`src/policies/engine.js:withRecovery`). That is where the recovery record's own semantics live:
+every rule in §D1 is a rule about the decision.
+
+**The record reaches no durable artefact.** Measured end-to-end through the real
+`AcsDecisionEngine` → `buildReceipt` → the one live chain writer:
+
+```
+raw PolicyEngine decision: {decision, reason, policyId, riskLevel, requiresApproval,
+                             evidence: {recovery: {label, source, effectiveScope, narrowed, ...}}}
+   ↓ AcsDecisionEngine.evaluate()
+ACS verdict keys: [decision, reason, approval, message]
+evidence_present: false     recovery_in_verdict: false
+   ↓ buildReceipt()
+receipt.verdict keys: [decision, reason, message, approval]
+recovery_in_receipt: false
+   ↓ the tool_dispatch chain record
+carries "recovery"? false    carries a recovery-label value? false
+```
+
+Three separate hops drop it, and each must be fixed for it to survive:
+
+1. **`src/acs/normalize.js:normalizeVerdict`** lists `'evidence'` in `POLICY_OUTPUT_MEMBERS` (so it
+   is a *permitted* member) but the switch never assigns `verdict.evidence`. There is no
+   `verdict.evidence = …` anywhere in the file.
+2. **`src/acs/receipt.js:projectVerdict`** copies `verdict.evidence` verbatim — but by then it is
+   already `undefined`.
+3. **`src/acs/host-hooks/record.js:projectVerdict103`** keeps only the `artefact` and
+   `verification_pointers` members of `evidence`, so `evidence.recovery` would be dropped there
+   even if the normaliser carried it.
+
+**And even if all three were fixed, the record would still not reach a trail, because there is no
+durable writer on the path.** `wireEvidenceTrail` (`src/acs/index.js`) has zero non-test callers;
+`onReceipt` is never configured anywhere in the non-test tree; and the only production
+`AcsDecisionEngine` (`src/api/routes/acs.js`) is constructed with no `onReceipt` and no
+`decisionLogger`, so its receipt never reaches the hash chain at runtime. The one live chain writer
+on the ACS path is `src/policies/tool-observation-proxy.js:_buildDispatchRecord`, and it writes only
+the caller's `{decision, reason}`.
+
+**Therefore the record's durable home must be a path with a live caller**, not the ACS verdict.
+Carrying `evidence.recovery` on the verdict would also require a schema decision: the pinned ACS
+receipt schema (`docs/acs/schemas/interception-record.schema.json`,
+`$defs.Evidence.additionalProperties: false`) **rejects** it — measured,
+`{"path":"$.verdict.evidence.recovery","message":"is not an allowed property"}` — and that schema
+is a byte-identical vendored copy of upstream MIT material (`docs/acs/VENDORED.md` §"Modified
+files: None"), so changing it is a licence-notice-level change, not a local edit.
+
+**The consequence, stated plainly:** the decision and its recoverability are **not** reconstructable
+together from any durable artefact today. The recovery label is computed, attached to the decision,
+and enforced by the gate — but an auditor reading a durable artefact cannot see it. The matrix row
+for this (function 5) is therefore `partial`, not `evidenced`.
+
+**Making it durable is follow-up work**, and it is a different shape of change from carrying the
+member on the verdict: it must wire a writer that has a live caller, and it must decide what the
+durable artefact's schema permits.
 
 The module is a **pure function library** with no I/O, per `CONTRIBUTING.md §"Pure functions where possible" (lines 140-142)`. The policy
 engine calls it; it never calls the engine.
@@ -174,9 +230,9 @@ level decision to the artefact that produced it.
 
 | # | Failure | Detection | Recovery |
 |---|---|---|---|
-| F1 | An agent asserts a recovery label on its request. | `evidence.recovery.reassignmentAttempted` is `true` on the decision. | The assertion is ignored; the policy-time label stands. |
+| F1 | An agent asserts a recovery label on its request. | `evidence.recovery.reassignmentAttempted` is `true` on the **policy decision** (`decision.evidence.recovery.reassignmentAttempted`). **Not durable today:** the decision member is not carried into the ACS verdict or any chain record — see §D1. | The assertion is ignored; the policy-time label stands. |
 | F2 | An agent asserts its reachable authority. | The assertion is not read at all; the computed union is returned. | None needed — the input is inert. |
-| F3 | A recovery prerequisite fails at runtime. | `evidence.recovery.narrowed: true` on the decision. | The permitted scope moves down the ladder; `permitsExecution()` denies the mutation. |
+| F3 | A recovery prerequisite fails at runtime. | `evidence.recovery.narrowed: true` on the **policy decision** (`decision.evidence.recovery.narrowed`). **Not durable today:** as with F1, the member is not carried into the ACS verdict or any chain record — see §D1. | The permitted scope moves down the ladder; `permitsExecution()` denies the mutation. |
 | F4 | A tool has no policy and no catalogue entry. | Decision is `DENY`, with the reason naming the tool and the default-deny risk level (`No policy found for <tool> (default deny for <risk> risk)`). | The operator writes a policy; nothing auto-allows. |
 | F5 | An approval arrives for a prohibited operation. | Decision carries `curedByApproval: false` and remains `DENY`. | The operator changes the policy, not the decision. |
 | F6 | A delegation chain contains an unknown participant. | `unknownParticipants` is non-empty. | The chain is treated as incomplete; the caller decides whether that blocks. |
@@ -187,8 +243,9 @@ level decision to the artefact that produced it.
 ## Consequences
 
 - **Positive.** Three CSA Principle-1 concepts become testable in AWARE's own evidence model, and
-  the ACP coverage matrix can move three rows from `absent` to `partial` or `evidenced` on the
-  strength of a named test rather than a narrative.
+  the ACP coverage matrix can move three rows from `absent` to `partial` on the strength of a named
+  test rather than a narrative. None of the three moves to `evidenced`: each is implemented and
+  each is unwired (§D1, §D2, §D3), and the matrix says so.
 - **Negative.** The recovery label adds a dimension to the policy decision. Existing callers of
   `PolicyEngine.evaluate()` are unaffected: the label is an **additional** field on the decision
   object, and no existing field changes shape or meaning.
@@ -199,15 +256,36 @@ level decision to the artefact that produced it.
   `evidence`, because ACS SPEC section 13 requires the normaliser to reject unknown root members
   and `src/acs/` is out of scope. `test/unit/policies/engine-recovery-label.test.js` carries a
   test that asserts the decision root carries no member the normaliser would reject.
+- **Constrained (new, from the C2 review).** The recovery record rides on the **decision** and
+  reaches **no durable artefact** (§D1). It is computed, attached and enforced, but an auditor
+  reading a durable artefact cannot see it. The matrix's function-5 row is `partial` for that
+  reason, and §"Deferred work" carries the wiring that would change it.
 
 ## Deferred work
 
-The earned autonomy lifecycle (§D3) ships as a **specified, tested, pure-function** module with no
-enforcement wiring. The deferral reason: binding a demotion to the live enforcement path changes
-the blast radius of every agent's decisions, and the ACP Part 6 document — which defines the
-earn/promote/demote rules in full — is not publicly readable without a login. The mapping in D3 is
-therefore stated against signals AWARE already emits, and it is explicitly a proposal pending
-Part 6. Enforcement wiring is filed as a follow-up card by the same mechanism that files it.
+**All three Principle-1 concepts in this ADR ship as specified, tested, pure-function modules with
+no runtime caller that consults them.** Each has its own deferral reason, and each is follow-up
+work rather than a defect in what exists.
+
+1. **The recovery record does not reach a durable artefact** (§D1). The record is computed and
+   attached to the decision on every evaluation, but it is carried into neither the ACS verdict nor
+   any chain record, and the ACS path has no durable writer wired at all. The deferral reason: the
+   fix is not a member addition — it is a **wiring** decision plus a **schema** decision (the pinned
+   ACS receipt schema rejects `evidence.recovery`, and it is a byte-identical vendored upstream
+   copy). Wiring a durable writer that has a live caller is filed as a follow-up card.
+
+2. **The reachable-authority computation has no runtime caller** (§D2). `computeReachableAuthority`
+   is constructed nowhere outside its unit test, so the delegation-chain property the ACP names is
+   computed and never consulted at a delegation point. The deferral reason: the consumer is the
+   coordinator's delegation path, and consulting a computed authority there changes what a
+   delegation is allowed to do. Wiring is filed as a follow-up card.
+
+3. **The earned autonomy lifecycle ships with no enforcement wiring** (§D3). The deferral reason:
+   binding a demotion to the live enforcement path changes the blast radius of every agent's
+   decisions, and the ACP Part 6 document — which defines the earn/promote/demote rules in full — is
+   not publicly readable without a login. The mapping in D3 is therefore stated against signals
+   AWARE already emits, and it is explicitly a proposal pending Part 6. Enforcement wiring is filed
+   as a follow-up card by the same mechanism that files it.
 
 ## Out of scope
 
@@ -217,6 +295,9 @@ Part 6. Enforcement wiring is filed as a follow-up card by the same mechanism th
 - No change to the ACS adapter (`src/acs/`), the Agent Hooks 0.8 CTK, or the FCA advisory guard.
 - No new AICM control ids: the AICM gap-check found none missing (§Context).
 - No ADR renumbering.
+- **No modification of a vendored ACS/Agent Hooks schema.** The pinned receipt schema rejects
+  `evidence.recovery` (§D1); changing a byte-identical vendored upstream copy is a
+  licence-notice-level change and belongs to the follow-up wiring card, not to this one.
 
 ## References
 

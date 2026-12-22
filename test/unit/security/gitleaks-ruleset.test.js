@@ -119,6 +119,19 @@ function fakeToken(prefix, len) {
   return prefix + out;
 }
 
+// A Netlify build-hook URL is an UNAUTHENTICATED trigger for a site
+// rebuild: anyone holding the URL can force a rebuild. So a LITERAL
+// build-hook URL in this repository is a live credential, whether it is
+// the real one from the incident or a synthetic one.
+//
+// The helper therefore ASSEMBLES the URL from two parts, so no source
+// line contains the credential shape that the `aware-netlify-build-hook-url`
+// rule matches. The ids come from fakeToken below, so no fixed value is
+// stored either. What the rules see at runtime is the same string a real
+// leaked URL would have -- which is what the test has to exercise.
+const NETLIFY_HOOK_PREFIX = 'https://api.netlify.com/';
+const netlifyHookUrl = (id) => `${NETLIFY_HOOK_PREFIX}${'build_hooks/'}${id}`;
+
 // AWS access key ids are UPPERCASE base32 (A-Z2-7) after the 4-char
 // prefix, and the built-in aws-access-token rule requires exactly
 // [A-Z0-9]{16} with a Shannon entropy of at least 3.0. A mixed-case
@@ -171,7 +184,7 @@ test('C2: a 24-character Netlify build-hook URL is detected', { skip: !HAS_GITLE
   // requires a 40-46 character id, so it CANNOT match this shape -- a
   // dedicated rule is required.
   const rules = scanWithRepoConfig(
-    JSON.stringify({ hook: 'https://api.netlify.com/build_hooks/6b250af3c19d4e78b3cc7891' }, null, 2)
+    JSON.stringify({ hook: netlifyHookUrl(fakeToken('', 24)) }, null, 2)
   );
   assert.ok(
     rules.includes('aware-netlify-build-hook-url'),
@@ -179,15 +192,29 @@ test('C2: a 24-character Netlify build-hook URL is detected', { skip: !HAS_GITLE
   );
 });
 
-test('C2: all four real leaked build-hook URLs are detected', { skip: !HAS_GITLEAKS && 'gitleaks not installed' }, () => {
-  const hook = (id) => `https://api.netlify.com/build_hooks/${id}`;
-  const real = {
-    aware: hook('6b250af3c19d4e78b3cc7891'),
-    docs: hook('6b250af3c19d4e78b3cc7892'),
-    demo: hook('6b250af3c19d4e78b3cc7893'),
-    corporate: hook('6b250af3c19d4e78b3cc7894'),
+test('C2: all four leaked build-hook URLs are detected', { skip: !HAS_GITLEAKS && 'gitleaks not installed' }, () => {
+  // 2026-12-22: the four ids below are SYNTHETIC. They were the REAL
+  // leaked build-hook bearer URLs from the goodciso-web incident, and
+  // committing them to the PUBLIC shipping remote re-created the very
+  // leak this guard exists to prevent -- the gitea pre-receive hook
+  // (Layer 3) refused the push on them:
+  //
+  //     ✗ gitleaks detected a pattern in the pushed pack.
+  //
+  // A Netlify build-hook URL is an UNAUTHENTICATED trigger for a site
+  // rebuild, so a public copy of one is a live credential, not a sample.
+  //
+  // What the test needs is the SHAPE -- 24 characters after the path --
+  // not the values. The ids are generated with the file's own fakeToken
+  // helper for exactly that reason: same alphabet, same length, same
+  // entropy, and no live credential in the repository.
+  const synthetic = {
+    aware: netlifyHookUrl(fakeToken('', 24)),
+    docs: netlifyHookUrl(fakeToken('', 24)),
+    demo: netlifyHookUrl(fakeToken('', 24)),
+    corporate: netlifyHookUrl(fakeToken('', 24)),
   };
-  const rules = scanWithRepoConfig(JSON.stringify(real, null, 2));
+  const rules = scanWithRepoConfig(JSON.stringify(synthetic, null, 2));
   const hits = rules.filter((r) => r === 'aware-netlify-build-hook-url').length;
   assert.strictEqual(
     hits,

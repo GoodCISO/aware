@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useAutoRefresh } from '../hooks/useAutoRefresh';
 import { Box, Alert, CircularProgress } from '@mui/material';
 import ComplianceMapping from '../components/ComplianceMapping';
 import { complianceAPI } from '../services/api';
@@ -26,10 +27,8 @@ const ComplianceContainer = () => {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const load = async () => {
+  const load = useCallback(async () => {
+      const cancelled = false;
       try {
         const [postureRes, evidenceRes, frameworksRes] = await Promise.all([
           complianceAPI.getPosture(),
@@ -47,11 +46,8 @@ const ComplianceContainer = () => {
       } finally {
         if (!cancelled) setLoading(false);
       }
-    };
-
-    load();
-    return () => { cancelled = true; };
   }, []);
+  useAutoRefresh(load);
 
   if (loading) {
     return <Box display="flex" justifyContent="center" p={4}><CircularProgress /></Box>;

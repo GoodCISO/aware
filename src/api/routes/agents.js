@@ -6,6 +6,25 @@ const express = require('express');
 const { body, param, validationResult } = require('express-validator');
 const rateLimit = require('express-rate-limit');
 const { Agent, AgentState } = require('../models/Agent');
+const { measuredTrustFor, trustSummary } = require('../services/observations');
+
+// Declared trust is the agent claim; measured trust is derived from real
+// sr2am resolved outcomes (null when there are none). Both are exposed,
+// labelled, and never conflated.
+const withMeasuredTrust = (agent) => ({
+  ...agent.toJSON(),
+  ...measuredTrustFor(agent),
+  // Identity is a registry snapshot taken at registration, not a live
+  // feed, whatever framework the agent came from.
+  identityProvenance: {
+    source: agent.metadata?.source || 'registry',
+    snapshotAt: agent.metadata?.registeredAt || agent.createdAt || null,
+    lastSeenAt: agent.lastSeenAt || null,
+    freshness: 'snapshot-not-live',
+    label: `${agent.metadata?.source || 'registry'} identity snapshot (not a live feed)`,
+  },
+  credentials: undefined,
+});
 
 const router = express.Router();
 
@@ -60,21 +79,58 @@ router.get('/', (req, res) => {
       agents = agents.slice(0, parseInt(limit, 10));
     }
     
-    // Strip credentials from response
-    const safeAgents = agents.map(a => ({
-      ...a.toJSON(),
-      credentials: undefined // Never expose credentials in list
-    }));
+    const safeAgents = agents.map(withMeasuredTrust);
     
     res.json({
       agents: safeAgents,
-      count: safeAgents.length
+      count: safeAgents.length,
+      // v2.13.1: framework totals, the explicit unattributed bucket and
+      // aggregate freshness travel with the list so no panel has to
+      // guess where its numbers came from.
+      trustProvenance: trustSummary(),
     });
   } catch (error) {
     console.error('Error listing agents:', error);
     res.status(500).json({ error: 'Failed to list agents' });
   }
 });
+
+// GET /api/agents/trust-summary - Framework totals + unattributed bucket.
+// Declared before /:id so "trust-summary" is not read as an agent id.
+router.get('/trust-summary', (req, res) => {
+  const summary = trustSummary();
+  const agents = Agent.findAll().map((agent) => {
+    const trust = measuredTrustFor(agent);
+    return {
+      name: agent.name,
+      profile: agent.metadata?.profile || agent.name,
+      declaredTrustScore: agent.declaredTrustScore,
+      overall: {
+        measuredTrustScore: trust.measuredTrustScore,
+        successRate: trust.successRate,
+        observations: trust.observations,
+      },
+      byFramework: trust.byFramework,
+    };
+  });
+  res.json({ ...summary, agents });
+});
+
+// GET /api/agents/:id/trust-score - Declared vs measured trust
+// (overall beside per-framework counts; framework-agnostic)
+router.get('/:id/trust-score',
+  param('id').isUUID(),
+  validate,
+  (req, res) => {
+    const agent = Agent.findById(req.params.id);
+    if (!agent) return res.status(404).json({ error: 'Agent not found' });
+    return res.json({
+      agentId: agent.id,
+      declaredTrustScore: agent.declaredTrustScore,
+      ...measuredTrustFor(agent),
+    });
+  }
+);
 
 // GET /api/agents/:id - Get agent by ID
 router.get('/:id',
@@ -88,11 +144,7 @@ router.get('/:id',
         return res.status(404).json({ error: 'Agent not found' });
       }
       
-      // Strip credentials from response
-      const safeAgent = {
-        ...agent.toJSON(),
-        credentials: undefined
-      };
+      const safeAgent = withMeasuredTrust(agent);
       
       res.json(safeAgent);
     } catch (error) {
@@ -112,11 +164,7 @@ router.get('/agentId/:agentId',
         return res.status(404).json({ error: 'Agent not found' });
       }
       
-      // Strip credentials from response
-      const safeAgent = {
-        ...agent.toJSON(),
-        credentials: undefined
-      };
+      const safeAgent = withMeasuredTrust(agent);
       
       res.json(safeAgent);
     } catch (error) {
@@ -168,11 +216,7 @@ router.post('/',
         state: AgentState.ACTIVE // Agents are active on creation
       });
       
-      // Strip credentials from response
-      const safeAgent = {
-        ...agent.toJSON(),
-        credentials: undefined
-      };
+      const safeAgent = withMeasuredTrust(agent);
       
       res.status(201).json({
         message: 'Agent registered successfully',

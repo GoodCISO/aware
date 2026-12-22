@@ -68,20 +68,28 @@ not rot when the file moves.
 
 | | Objectives | Functions | Total |
 |---|---|---|---|
-| `evidenced` | 2 — #2 Runtime Behavioral Governance, #5 Delegation Chain Integrity | 6 — #2 Identity and Credential Management, #3 Policy Definition and Enforcement, #4 Safety and Security Enforcement, #5 Monitoring and Observability, #7 Compliance and Audit, #8 Human Oversight and Escalation | **8** |
+| `evidenced` | 3 — #2 Runtime Behavioral Governance, #3 Full-Stack Observability, #5 Delegation Chain Integrity | 6 — #2 Identity and Credential Management, #3 Policy Definition and Enforcement, #4 Safety and Security Enforcement, #5 Monitoring and Observability, #7 Compliance and Audit, #8 Human Oversight and Escalation | **9** |
 | `partial` | 3 — #1 Continuous Identity Assurance, #4 Supply Chain Accountability, #6 Adaptive Governance | 2 — #1 Agent Lifecycle Management, #6 Orchestration Governance | **5** |
 | `absent` | 0 | 0 | **0** |
 
-**Read this honestly:** the three concepts the research record identified as ABSENT — the recovery
+**Read this honestly:** the concepts the research record identified as ABSENT — the recovery
 label, reachable-authority computation and the earned autonomy lifecycle — were the substance of
-this work, and all three are now implemented (`evidenced` for the first two, `partial` for the
-third because its enforcement wiring is deferred). No row was `absent` at the start of this card
-and is `absent` now: the matrix does not manufacture coverage, it records what is measured.
+this work. Each now has an implementation, and each row's own measured reason carries its status:
+the matrix records what is measured, it does not manufacture coverage. No row was `absent` at the
+start of this card and is `absent` now.
 
-Two rows remain `partial` for the same underlying reason — **the last mile of enforcement**:
-objective 6 (autonomy does not yet constrain the runtime) and function 6 (the computed reachable
-authority is not yet consulted at the delegation point). Both are named in ADR-107 §"Deferred
-work" and both are follow-up work, not defects in what exists.
+**The score above is computed from the rows, not written by hand.**
+`scripts/regenerate-acp-coverage-score.js` counts the status of every row in §1 and §2 and
+rewrites this table from that count, and `test/unit/compliance/acp-coverage-matrix.test.js`
+asserts that the committed table equals the count. A hand-edited score therefore cannot survive
+the test, and a row status change cannot leave the score stale. Read the table as a census of the
+rows, and read each row's measured reason for why it carries the status it carries.
+
+**`partial` is a named gap, not a defect.** Every `partial` row states in its measured reason what
+is missing. Objective 6 (autonomy does not yet constrain the runtime) and function 6 (the computed
+reachable authority is not yet consulted at the delegation point) are the same underlying gap —
+**the last mile of enforcement** — and both are named in ADR-107 §"Deferred work" as follow-up
+work, not defects in what exists.
 
 ---
 

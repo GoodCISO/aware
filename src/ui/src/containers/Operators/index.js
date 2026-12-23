@@ -28,7 +28,8 @@
  * route in App.js and a selected operator survives a reload.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useAutoRefresh } from '../../hooks/useAutoRefresh';
 import { Alert, Box, Button, CircularProgress, Pagination, Typography } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 
@@ -52,8 +53,9 @@ const Operators = () => {
 
   const selectedOperatorId = searchParams.get('operator');
 
+  const firstLoad = useRef(true);
   const load = useCallback(async () => {
-    setLoading(true);
+    if (firstLoad.current) setLoading(true);
     setError(null);
     try {
       const res = await diaryAPI.listEntries({ limit: DIARY_MAX_LIMIT });
@@ -63,13 +65,12 @@ const Operators = () => {
       setError(err);
       setEntries([]);
     } finally {
+      firstLoad.current = false;
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useAutoRefresh(load);
 
   const records = useMemo(() => collectOperators(entries), [entries]);
   const pageView = useMemo(

@@ -5,8 +5,14 @@
  * Generates dev-only agent fixtures at install/setup time.
  * These are NOT real agents — they're test data for local development.
  * 
- * Usage: node scripts/seed-dev-agents.js
+ * Usage: node scripts/seed-dev-agents.js [--force]
  * Output: src/data/agents.json (gitignored)
+ *
+ * Overwrite guard: if agents.json already holds any non-fixture agent
+ * (e.g. a real registry), this script REFUSES to overwrite it and
+ * exits non-zero, for the same reason seed-dev-users.js does: seeding
+ * fixtures over a real registry silently destroys it. Pass --force
+ * only if destroying the existing registry is really intended.
  * 
  * Security: This file is committed because it's the seeder SOURCE.
  * The OUTPUT (src/data/agents.json) is gitignored and generated at install.
@@ -98,6 +104,32 @@ const agents = [
 ];
 
 const outputPath = path.join(__dirname, '..', 'src', 'data', 'agents.json');
+
+// Overwrite guard (see header): refuse to clobber a registry that
+// holds anything other than the dev fixtures, unless --force.
+if (!process.argv.includes('--force') && fs.existsSync(outputPath)) {
+  let existing = null;
+  try {
+    existing = JSON.parse(fs.readFileSync(outputPath, 'utf8')).agents;
+  } catch {
+    existing = null; // unparseable: treat as unknown contents, do not clobber
+  }
+  const fixtureIds = new Set(agents.map((a) => a.id));
+  const fixtureAgentIds = new Set(agents.map((a) => a.agentId));
+  const nonFixture = Array.isArray(existing)
+    ? existing.filter((a) => !(fixtureIds.has(a.id) && fixtureAgentIds.has(a.agentId)))
+    : [{}];
+  if (nonFixture.length > 0) {
+    console.error(
+      `REFUSING to overwrite ${outputPath}: it already contains ` +
+      `${Array.isArray(existing) ? existing.length : 'unparseable'} agent(s), ` +
+      'including non-fixture registry entries. Seeding dev fixtures would ' +
+      'destroy the real registry. Re-run with --force only if that is intended.'
+    );
+    process.exit(1);
+  }
+}
+fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 fs.writeFileSync(outputPath, JSON.stringify({ agents }, null, 2) + '\n');
 console.log(`✅ Wrote ${agents.length} dev agents to ${outputPath}`);
 console.log('   These are TEST FIXTURES — never use for production.');

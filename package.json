@@ -1,6 +1,6 @@
 {
   "name": "@goodciso/aware",
-  "version": "2.12.5",
+  "version": "2.13.3",
   "description": "AWARE - Autonomous Compliance Infrastructure for AI Agents",
   "repository": {
     "type": "git",
@@ -77,6 +77,7 @@
     "seed:dev:users": "node scripts/seed-dev-users.js",
     "seed:dev:agents": "node scripts/seed-dev-agents.js",
     "seed:dev": "npm run seed:dev:users && npm run seed:dev:agents",
+    "diary:produce": "python3 scripts/produce-diary.py",
     "seed:dev:clean": "rm -f src/data/users.json src/data/agents.json",
     "test": "node --test 'test/unit/**/*.test.js'",
     "test:ast10-standards": "node --test 'test/standards/owasp-ast10/*.test.js'",
@@ -103,7 +104,9 @@
     "test:acs": "node --test --test-force-exit 'test/unit/acs/*.test.js'",
     "verify:acs": "bash scripts/verify-acs-conformance.sh",
     "prepack": "node scripts/prepack-guard.mjs",
-    "postpack": "node scripts/prepack-guard.mjs --restore"
+    "postpack": "node scripts/prepack-guard.mjs --restore",
+    "verify:hooks": "node harness/run-ctk.mjs --json --out docs/acs/ctk-report-0.8.json",
+    "producer:audit": "python3 scripts/produce-audit-alerts.py"
   },
   "keywords": [
     "cluster",
@@ -113,7 +116,7 @@
     "ant-colony",
     "automated-resource-engine"
   ],
-  "author": "Alvin Chang",
+  "author": "Alvin Chang <alvin@goodciso.org>",
   "license": "Apache-2.0",
   "dependencies": {
     "ajv": "^6.12.6",

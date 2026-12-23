@@ -107,6 +107,16 @@ const CONTROL_STATUS_STYLE = {
 
 const formatStatus = (s) => (s ? s.replace(/_/g, ' ').toUpperCase() : 'UNKNOWN');
 
+// A 0% bar must look empty: neutral track, no severity colour. With the
+// status colour (error for CRITICAL) MUI tints the whole track, so an
+// unassessed framework rendered as a full-width red bar.
+const barColor = (value, style) => (value > 0 ? style.color : 'info');
+const barSx = (value) => (theme) => ({
+  height: 8,
+  borderRadius: 4,
+  ...(value > 0 ? {} : { backgroundColor: theme.palette.action.disabledBackground }),
+});
+
 /**
  * Resolve a status to its {colour, icon} pair.
  *
@@ -150,7 +160,10 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
       controlsAssessed: p.controlsAssessed ?? 0,
       controlsTotal: p.controlsTotal ?? 0,
       compliantControls: p.compliantControls ?? 0,
+      partialControls: p.partialControls ?? 0,
       nonCompliantControls: p.nonCompliantControls ?? 0,
+      controlsAutoDetected: p.controlsAutoDetected ?? 0,
+      controlsManual: p.controlsManual ?? 0,
       openGaps: p.openGaps ?? 0,
     };
   });
@@ -183,15 +196,16 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
         </Typography>
       </Box>
 
-      {totals.assessed === 0 && (
-        <Alert severity="warning" sx={{ mb: 3 }}>
-          No controls have been assessed. Every framework below shows 0
-          compliant controls because no assessment has been recorded — this
-          is an absence of measurement, not a measured failure. Run an
-          evidence collection and record assessments to populate these
-          figures.
-        </Alert>
-      )}
+      <Alert severity="info" sx={{ mb: 3 }}>
+        Fully auto-detected: every control is assessed from live runtime
+        and repository signals (registry, policies, audit chain, alerts,
+        observations, docs, tests); manual assessments override.
+        Organisation/process controls are capped at Partial on software
+        evidence alone. Advisory frameworks report coverage, not compliance.
+        {posture?.controlsAssessed != null
+          ? ` ${posture.controlsAssessed}/${posture.controlsTotal} controls assessed (${posture.controlsAutoDetected || 0} auto-detected, ${posture.controlsManual || 0} manual).`
+          : ''}
+      </Alert>
 
       <Box display="grid" gridTemplateColumns="repeat(auto-fill, minmax(320px, 1fr))" gap={2} mb={3}>
         {rows.map((r) => {
@@ -207,7 +221,7 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
                   {style.icon}
                 </Box>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                  {r.id}{r.version ? ` · v${r.version}` : ''}
+                  {r.id}{r.version ? ` · v${String(r.version).replace(/^v/i, '')}` : ''}
                 </Typography>
 
                 <Box mb={1}>
@@ -220,8 +234,8 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
                   <LinearProgress
                     variant="determinate"
                     value={r.controlsTotal > 0 ? (r.controlsAssessed / r.controlsTotal) * 100 : 0}
-                    color={style.color}
-                    sx={{ height: 8, borderRadius: 4 }}
+                    color={barColor(r.controlsAssessed, style)}
+                    sx={barSx(r.controlsAssessed)}
                   />
                 </Box>
 
@@ -235,14 +249,20 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
                   <LinearProgress
                     variant="determinate"
                     value={r.controlsTotal > 0 ? (r.compliantControls / r.controlsTotal) * 100 : 0}
-                    color={style.color}
-                    sx={{ height: 8, borderRadius: 4 }}
+                    color={barColor(r.compliantControls, style)}
+                    sx={barSx(r.compliantControls)}
                   />
                 </Box>
 
                 <Box display="flex" gap={1} mt={2} flexWrap="wrap">
                   <Chip label={formatStatus(r.status)} size="small" color={style.color} variant="outlined" />
                   <Chip label={`${r.controlsTotal} controls`} size="small" variant="outlined" />
+                  <Chip label={`${r.controlsAutoDetected} auto-detected`} size="small" variant="outlined" />
+                  {r.controlsManual > 0 && (
+                    <Chip label={`${r.controlsManual} manual`} size="small" variant="outlined" />
+                  )}
+                  <Chip label={`${r.partialControls} partial`} size="small" variant="outlined" />
+                  <Chip label={`${r.nonCompliantControls} non-compliant`} size="small" variant="outlined" />
                   {r.openGaps > 0 && (
                     <Chip label={`${r.openGaps} open gaps`} size="small" color="warning" variant="outlined" />
                   )}
@@ -271,7 +291,7 @@ const ComplianceMapping = ({ posture = null, evidence = null, frameworks = [] })
               </Typography>
             </Box>
             <Box>
-              <Typography variant="body2" color="text.secondary">Control assessment coverage</Typography>
+              <Typography variant="body2" color="text.secondary">Auto-detected assessment coverage</Typography>
               <Typography variant="h6" fontWeight={600}>
                 {totals.assessed}/{totals.controls} ({coveragePct}%)
               </Typography>

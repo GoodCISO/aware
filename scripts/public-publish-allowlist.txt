@@ -1,0 +1,57 @@
+# scripts/public-publish-allowlist.txt
+#
+# Reviewed allowlist of local-only document paths that MAY be published.
+#
+# WHAT THIS IS
+# ------------
+# The publication gates (scripts/hooks/pre-push, scripts/prepack-guard.mjs,
+# scripts/check-publication-surface.mjs) block these trees outright:
+#
+#     docs/investor/
+#     docs/research/
+#     docs/design/
+#     docs/private/
+#
+# The only way past that block is an entry in THIS file naming the exact
+# repo-relative path. Entries are reviewed decisions, not a convenience:
+# each one is a deliberate statement that a specific file is public.
+#
+# HOW TO USE
+# ----------
+#   1. Add the exact path, one per line, below the "ALLOWED" heading.
+#   2. Commit the allowlist change ON ITS OWN or as part of the commit that
+#      publishes the file.
+#   3. The gates then permit that exact path and nothing else — a
+#      directory is NOT allowlisted by listing one file in it.
+#
+# An empty list is the safe and correct state. The trees are blocked by
+# default so that publishing local material is always an explicit act.
+#
+# Example:
+#
+#   docs/investor/aware-pitch-deck.pdf
+#
+# ALLOWED
+
+# The measured null-band evaluation (card t_44535590, published in
+# 2971ecdb). These two files were ALREADY in the public repository before
+# the publication-surface gate existed, and the gate blocks the whole
+# docs/research/ tree by default — so without these entries the gate
+# refuses to republish a file the public repo has carried since
+# 2026-11-23.
+#
+# REVIEWED (2026-12-16): the content is safe to publish.
+#   - The .json carries NO host references. Its `host` field records model
+#     metadata only: ollama_version, node_version, model, model_digest,
+#     model_size_bytes, per_problem_timeout_ms.
+#   - The .md names the Ollama sidecar as `127.0.0.1:11434`. That is the
+#     LOOPBACK default, and it is already public in this repository:
+#     docs/config.md publishes `http://127.0.0.1:11434` as the default
+#     `ollamaUrl` (twice), and README.md lists :11434 among the ports.
+#   - No RFC1918 address, no host path, and no credential appears in
+#     either file.
+#
+# The entries name EXACT paths. Every other file under docs/research/ stays
+# blocked, and the investor tree stays blocked outright.
+docs/research/aware-eval-null-band-2026-11-23.json
+docs/research/aware-eval-null-band-2026-11-23.md

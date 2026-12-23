@@ -49,6 +49,17 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/package-lock.json ./package-lock.json
 COPY --from=build /app/src ./src
 COPY --from=build /app/scripts ./scripts
+# src/acs/schemas.js reads the PINNED ACS JSON Schema documents from
+# docs/acs/schemas/ at runtime (SCHEMA_DIR, src/acs/schemas.js:18) and
+# THROWS when one is unreadable, which makes the ACS surface fail closed
+# with runtime_error:policy_output_invalid on every evaluation. The build
+# stage's `COPY . .` brought docs/ into /build, but the runtime stage
+# copied only src and scripts — so `npm start` (node src/api/index.js,
+# which mounts the ACS router) failed closed on every ACS request.
+# docs/acs is RUNTIME DATA, not documentation, so it travels with the
+# module that reads it. The MIT notice (docs/acs/LICENSE.acs) and the
+# provenance record (docs/acs/VENDORED.md) ship with it deliberately.
+COPY --from=build /app/docs/acs ./docs/acs
 
 # SC-MOD-005: install ONLY production dependencies — drops devDeps
 # (eslint, jest, c8, nodemon, react-scripts, etc.) from the runtime image.

@@ -22,7 +22,10 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
         <Typography variant="h5" fontWeight={600}>Agent Identity Dashboard</Typography>
         <Typography variant="body2" color="text.secondary">
-          {agents.length} registered agents
+          {agents.length} registered agents · identity is a registry snapshot
+          {agents[0]?.identityProvenance?.snapshotAt ? ` taken ${agents[0].identityProvenance.snapshotAt}` : ''},
+          not a live feed · measured trust is an sr2am hourly aggregate
+          {agents[0]?.freshness?.generatedAt ? ` generated ${agents[0].freshness.generatedAt}` : ''}
         </Typography>
       </Box>
 
@@ -33,7 +36,9 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
               <TableCell>Agent ID</TableCell>
               <TableCell>Name</TableCell>
               <TableCell>Status</TableCell>
-              <TableCell>Trust Score</TableCell>
+              <TableCell>Declared Trust (not measured)</TableCell>
+              <TableCell>Measured Trust — all frameworks</TableCell>
+              <TableCell>Per-framework breakdown</TableCell>
               <TableCell>Capabilities</TableCell>
               <TableCell>Credentials</TableCell>
               <TableCell>Last Activity</TableCell>
@@ -64,18 +69,23 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
                     value={normaliseTrustScore(agent.declaredTrustScore) * 100}
                     band={trustBandForTrustScore(agent.declaredTrustScore)}
                     entityKind="agent"
-                    label={`Trust Score: ${formatTrustScore(agent.declaredTrustScore)}`}
+                    label={`Declared Trust (not measured): ${formatTrustScore(agent.declaredTrustScore)}`}
                   />
                 </TableCell>
                 <TableCell>
-                  <Box display="flex" gap={0.5} flexWrap="wrap">
-                    {(agent.capabilities || []).slice(0, 3).map((cap) => (
-                      <Chip key={cap} label={cap} size="small" variant="outlined" />
-                    ))}
-                    {(agent.capabilities?.length || 0) > 3 && (
-                      <Chip label={`+${agent.capabilities.length - 3}`} size="small" />
-                    )}
-                  </Box>
+                  {agent.measuredTrustScore != null
+                    ? `${formatTrustScore(agent.measuredTrustScore)} · ${agent.observations.success.toLocaleString()}✓/${agent.observations.failure.toLocaleString()}✗`
+                    : 'no resolved observations'}
+                </TableCell>
+                <TableCell>
+                  {Object.entries(agent.byFramework || {}).length
+                    ? Object.entries(agent.byFramework).map(([fw, t]) => `${fw}: ${t.measuredTrustScore != null ? formatTrustScore(t.measuredTrustScore) : '—'} (n=${t.observations.resolved.toLocaleString()})`).join(' · ')
+                    : '—'}
+                </TableCell>
+                <TableCell>
+                  {agent.capabilities?.length
+                    ? agent.capabilities.join(', ')
+                    : <Typography variant="caption" color="text.secondary">None registered</Typography>}
                 </TableCell>
                 <TableCell>
                   <Tooltip title={agent.credentials ? 'Verified' : 'No credentials'}>
@@ -86,7 +96,7 @@ const AgentIdentityDashboard = ({ agents = [] }) => {
                 </TableCell>
                 <TableCell>
                   <Typography variant="caption" color="text.secondary">
-                    {agent.lastActivity ? new Date(agent.lastActivity).toLocaleString() : '—'}
+                    {agent.lastActivity ? `${new Date(agent.lastActivity).toLocaleString()} (at snapshot)` : '—'}
                   </Typography>
                 </TableCell>
               </TableRow>

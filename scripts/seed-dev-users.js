@@ -5,8 +5,15 @@
  * Generates dev-only user fixtures at install/setup time.
  * These are NOT real users — they're test data for local development.
  * 
- * Usage: node scripts/seed-dev-users.js
+ * Usage: node scripts/seed-dev-users.js [--force]
  * Output: src/data/users.json (gitignored)
+ *
+ * Overwrite guard: if users.json already holds any non-fixture user
+ * (e.g. a real admin provisioned on this machine), this script REFUSES
+ * to overwrite it and exits non-zero. Re-seeding fixtures over a real
+ * user store silently destroys real logins -- that happened on
+ * 2026-12-21. Pass --force only if destroying the existing users is
+ * really intended.
  * 
  * Security: This file is committed because it's the seeder SOURCE.
  * The OUTPUT (src/data/users.json) is gitignored and generated at install.
@@ -87,6 +94,32 @@ const users = [
 ];
 
 const outputPath = path.join(__dirname, '..', 'src', 'data', 'users.json');
+
+// Overwrite guard (see header): refuse to clobber a user store that
+// holds anyone other than the two dev fixtures, unless --force.
+if (!process.argv.includes('--force') && fs.existsSync(outputPath)) {
+  let existing = null;
+  try {
+    existing = JSON.parse(fs.readFileSync(outputPath, 'utf8')).users;
+  } catch {
+    existing = null; // unparseable: treat as unknown contents, do not clobber
+  }
+  const fixtureIds = new Set(users.map((u) => u.id));
+  const fixtureNames = new Set(users.map((u) => u.username));
+  const nonFixture = Array.isArray(existing)
+    ? existing.filter((u) => !(fixtureIds.has(u.id) && fixtureNames.has(u.username)))
+    : [{}];
+  if (nonFixture.length > 0) {
+    console.error(
+      `REFUSING to overwrite ${outputPath}: it already contains ` +
+      `${Array.isArray(existing) ? existing.length : 'unparseable'} user(s), ` +
+      'including non-fixture accounts. Seeding dev fixtures would destroy ' +
+      'real logins. Re-run with --force only if that is intended.'
+    );
+    process.exit(1);
+  }
+}
+fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 fs.writeFileSync(outputPath, JSON.stringify({ users }, null, 2) + '\n');
 console.log(`✅ Wrote ${users.length} dev users to ${outputPath}`);
 console.log('   These are TEST FIXTURES — never use for production.');

@@ -201,12 +201,21 @@ router.get('/frameworks/:frameworkId', (req, res) => {
     // structural rather than a branch that a future edit could delete.
     assertTierABAllowed(framework, 'GET /api/compliance/frameworks/:frameworkId');
 
+    // Fully auto-detected: manual assessment overrides, otherwise the
+    // detector assesses from live signals. No control is NOT_ASSESSED
+    // merely because nobody recorded it by hand.
+    const auto = postureCalc.getControlAssessments(frameworkId);
+    const byControl = new Map(auto.results.map((r) => [r.controlId, r]));
     const controlsWithPosture = controls.map(c => {
-      const key = `${frameworkId}:${c.id}`;
-      const assessment = postureCalc.assessments.get(key);
+      const assessment = byControl.get(c.id);
       return {
         ...c,
         status: assessment?.status || ComplianceStatus.NOT_ASSESSED,
+        assessmentSource: assessment?.source || null,
+        assessmentScore: assessment?.score ?? null,
+        evidence: assessment?.evidence || [],
+        gaps: assessment?.gaps || [],
+        domains: assessment?.domains || [],
         lastAssessed: assessment?.assessedAt || null
       };
     });
@@ -281,32 +290,133 @@ router.get('/posture', (req, res) => {
 });
 
 /**
- * POST /api/compliance/assessments
- * Record assessment for a control
+ * GET /api/compliance/auto-detection
+ * Fully auto-detected assessment of every control in every framework:
+ * live signals, per-framework counts, and (with ?framework=ID or
+ * ?controls=1) per-control status/evidence/gaps. Advisory frameworks
+ * report coverage classes only, never compliance statuses.
  */
-router.post('/assessments', (req, res) => {
+router.get('/auto-detection', (req, res) => {
   try {
-    const { controlId, frameworkId, status, evidence, notes } = req.body;
-
-    if (!controlId || !frameworkId) {
-      return res.status(400).json({
-        error: 'CONTROL_ID_AND_FRAMEWORK_ID_REQUIRED',
-        message: 'controlId and frameworkId are required'
-      });
-    }
-
+    const mapper = getFrameworkMapper();
     const postureCalc = getPostureCalculator();
-    postureCalc.recordAssessment(controlId, frameworkId, {
-      status: status || ComplianceStatus.NOT_ASSESSED,
-      evidence: evidence || [],
-      notes: notes || '',
-      assessedBy: req.user?.agentId || 'system'
-    });
+    const { autoAssessAll } = require('../../compliance/auto-detector');
+    const report = autoAssessAll(mapper, postureCalc.assessments);
+    const frameworkId = req.query.framework;
+    if (frameworkId) {
+      const framework = report.frameworks.find((f) => f.frameworkId === frameworkId);
+      if (!framework) {
+        return res.status(404).json({
+          error: 'FRAMEWORK_NOT_FOUND',
+          message: `Framework '${frameworkId}' not found`,
+        });
+      }
+      return res.json({ ...report, frameworks: [framework] });
+    }
+    if (req.query.controls !== '1') {
+      report.frameworks = report.frameworks.map(({ results, ...rest }) => rest);
+    }
+    return res.json(report);
+  } catch (error) {
+    console.error('Failed to auto-detect compliance:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
 
-    res.json({ success: true, controlId, frameworkId });
+// Assessment controls (v2.13). Manual assessments override auto-detection. Recording an assessment is a write to the
+// compliance record, so it is admin-gated and validated against the real
+// framework catalogue: unknown frameworks/controls, unknown statuses and
+// advisory (Tier D) frameworks are refused rather than stored, because a
+// stored assessment for a control that does not exist silently inflates
+// posture. Reads list the durable record.
+const ASSESSMENT_WRITE_ROLES = new Set(['admin', 'compliance-admin', 'compliance-officer']);
+function requireAssessmentWriter(req, res, next) {
+  const role = req.user?.complianceRole || req.user?.role;
+  if (!ASSESSMENT_WRITE_ROLES.has(role)) {
+    return res.status(403).json({ error: 'ACCESS_DENIED', message: 'Admin role required to record assessments' });
+  }
+  return next();
+}
+
+function validateAssessment(body, mapper) {
+  const { controlId, frameworkId, status, evidence, notes } = body || {};
+  if (!controlId || !frameworkId) {
+    return { error: 'CONTROL_ID_AND_FRAMEWORK_ID_REQUIRED', message: 'controlId and frameworkId are required' };
+  }
+  const framework = mapper.getFramework(frameworkId);
+  if (!framework) return { error: 'FRAMEWORK_NOT_FOUND', message: `Framework '${frameworkId}' not found` };
+  if (isAdvisoryFramework(framework)) {
+    return { error: 'ADVISORY_FRAMEWORK', message: 'Advisory frameworks do not take Tier A/B assessments' };
+  }
+  const controls = mapper.getFrameworkControls(frameworkId);
+  if (!controls.some((c) => c.id === controlId)) {
+    return { error: 'CONTROL_NOT_FOUND', message: `Control '${controlId}' not found in framework '${frameworkId}'` };
+  }
+  const finalStatus = status || ComplianceStatus.NOT_ASSESSED;
+  if (!Object.values(ComplianceStatus).includes(finalStatus)) {
+    return { error: 'INVALID_STATUS', message: `status must be one of: ${Object.values(ComplianceStatus).join(', ')}` };
+  }
+  if (evidence !== undefined && !Array.isArray(evidence)) {
+    return { error: 'INVALID_EVIDENCE', message: 'evidence must be an array' };
+  }
+  if (notes !== undefined && (typeof notes !== 'string' || notes.length > 2000)) {
+    return { error: 'INVALID_NOTES', message: 'notes must be a string of at most 2000 characters' };
+  }
+  return { value: { controlId, frameworkId, status: finalStatus, evidence: evidence || [], notes: notes || '' } };
+}
+
+/**
+ * GET /api/compliance/assessments
+ * List recorded assessments (durable record), optionally filtered.
+ */
+router.get('/assessments', (req, res) => {
+  try {
+    const { frameworkId, status } = req.query;
+    let assessments = require('../../compliance/persistence').listAssessments();
+    if (frameworkId) assessments = assessments.filter((a) => a.frameworkId === frameworkId);
+    if (status) assessments = assessments.filter((a) => a.status === status);
+    res.json({ assessments, count: assessments.length });
+  } catch (error) {
+    console.error('Failed to list assessments:', error);
+    res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+/**
+ * POST /api/compliance/assessments
+ * Record assessment for a control (admin, validated)
+ */
+router.post('/assessments', requireAssessmentWriter, (req, res) => {
+  try {
+    const result = validateAssessment(req.body, getFrameworkMapper());
+    if (result.error) return res.status(400).json(result);
+    const { controlId, frameworkId, status, evidence, notes } = result.value;
+    getPostureCalculator().recordAssessment(controlId, frameworkId, {
+      status,
+      evidence,
+      notes,
+      assessedBy: req.user?.username || req.user?.userId || 'system'
+    });
+    return res.status(201).json({ success: true, controlId, frameworkId, status });
   } catch (error) {
     console.error('Failed to record assessment:', error);
-    res.status(500).json({ error: 'INTERNAL_ERROR' });
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+/**
+ * DELETE /api/compliance/assessments/:frameworkId/:controlId
+ * Remove an assessment (admin); posture returns to NOT_ASSESSED.
+ */
+router.delete('/assessments/:frameworkId/:controlId', requireAssessmentWriter, (req, res) => {
+  try {
+    const { frameworkId, controlId } = req.params;
+    const removed = getPostureCalculator().removeAssessment(controlId, frameworkId);
+    if (!removed) return res.status(404).json({ error: 'ASSESSMENT_NOT_FOUND' });
+    return res.json({ success: true, controlId, frameworkId });
+  } catch (error) {
+    console.error('Failed to delete assessment:', error);
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
   }
 });
 
@@ -995,3 +1105,5 @@ router.get('/mcp-top10', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.validateAssessment = validateAssessment;
+module.exports.requireAssessmentWriter = requireAssessmentWriter;

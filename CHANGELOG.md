@@ -83,6 +83,154 @@ It does not evidence conformance to the paper. The paper has never been read.
 It asserts no regulatory compliance and claims no certification. The paper is
 non-binding supervisory guidance.
 
+## [2.13.3] — 2026-12-21
+
+**Audit-trail fixes.** The two fixes that landed after the 2.13.2 release
+commit, now released properly:
+
+- **Labelled historical backfill for an empty audit trail**: the Hermes
+  audit/alert producer gains `--backfill N`, appending the latest historical
+  Hermes failure/blocked outcomes as clearly labelled audit-only backfill
+  entries (deterministic ids, deduplicated, no historical alerts), so a
+  fresh deployment does not present an empty audit page while agents are
+  parked.
+- **Audit page blank-crash fix**: `hermes-tool-outcome` entries hit a MUI
+  Chip `color="grey"` default with no palette `main`, throwing during render
+  and unmounting the whole app. The default colour is now `default`, with a
+  render regression test.
+- **Copyright notices**: NOTICE files now read "Copyright 2026 Alvin Chang
+  and AWARE contributors" and no longer describe the Apache-2.0-licensed
+  source as proprietary.
+- **Framework-agnostic data**: no framework is special-cased. Measured
+  trust is one overall score plus a per-framework breakdown (the
+  Hermes-only score is gone); the audit/alert producer
+  (`scripts/produce-audit-alerts.py`, `npm run producer:audit`) polls
+  sr2am for failures/blocked outcomes from ANY framework (test
+  frameworks excluded), with legacy state-file migration.
+- **Dashboard auto-update**: every screen refreshes itself every 30
+  seconds (paused while the tab is hidden, immediate refresh on
+  focus/visibility, no overlapping loads), with a header
+  "auto-updates every 30s · updated …" indicator.
+- **Fully auto-detected compliance**: every catalogue control (313
+  across 10 frameworks) is assessed from live runtime/repository
+  signals — registry, policies, audit chain, alerts, observations,
+  docs, tests, capability modules — with evidence and gaps per
+  control (`GET /api/compliance/auto-detection`). Manual assessments
+  override; organisation/process/physical controls cap at Partial on
+  software evidence alone; advisory frameworks report coverage only,
+  never a compliance status. Nothing sits at NOT_ASSESSED because
+  nobody recorded it by hand.
+
+## [2.13.2] — 2026-12-21
+
+**Error-fix release.** No new surfaces; the defects a live QA pass found:
+
+- **Proxy trust + loopback bind**: the API now sets Express
+  `trust proxy: 'loopback'` (the frontend/Tailscale-serve proxies are
+  loopback; without it express-rate-limit threw
+  `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR` on proxied requests) and binds
+  `127.0.0.1` by default instead of `*:3000`. `API_HOST` overrides the
+  bind address (docker-compose sets `0.0.0.0` for the container).
+- **Seed overwrite guards**: `scripts/seed-dev-users.js` and
+  `scripts/seed-dev-agents.js` refuse to overwrite a store holding
+  non-fixture users/agents unless `--force` is passed — re-seeding
+  fixtures over the real admin/registry silently destroyed them.
+- **UI severity honesty**: Compliance/Critical-Alerts card colours now
+  follow the value (0% compliance is red, 0 critical alerts is green,
+  unavailable is neutral); 0%/n/a progress bars render empty on a
+  neutral track instead of full-width red; framework versions no
+  longer render as `vv1.0`; Agent Identity shows a Capabilities column
+  (`None registered` when empty); dashboard trust bars are labelled
+  "Showing 10 of N agents"; kill-switch tables get bottom room and
+  horizontal scroll instead of clipping the last row.
+
+## [2.13.1] — 2026-12-21
+
+**Truthful telemetry.** The v2.13 dashboard was real but its provenance
+was easy to misread: measured trust matched by profile name across
+frameworks, the largest sr2am row was silently excluded, and audit /
+alerts had no producer. This release makes each number say where it
+came from:
+
+- **Framework-split measured trust**: every agent carries a Hermes-only
+  score beside the all-era (Hermes+OpenClaw) score, with per-framework
+  success/failure counts (`hermesTrust`, `byFramework` on
+  `GET /api/agents`, `GET /api/agents/:id/trust-score`, and the new
+  `GET /api/agents/trust-summary`). An agent with only OpenClaw-era
+  evidence now shows "no Hermes evidence" instead of borrowing it.
+- **Explicit unattributed bucket**: sr2am rows with no agent identity
+  (`unknown-agent` et al.) are reported with counts by framework in
+  `trustProvenance` / trust-summary and on the dashboard, excluded from
+  every agent score but no longer omitted from the totals.
+- **Freshness labels**: identity is labelled a Hermes snapshot (with
+  snapshot time, not a live feed); diary/history/trust aggregates carry
+  their hourly generation timestamps; alerts/audit carry producer
+  last-poll freshness.
+- **Hermes audit/alert producer** (`scripts/produce-hermes-audit-alerts.py`,
+  `npm run producer:hermes-audit`, LaunchAgent template in
+  `deploy/launchd/`): polls sr2am every 5 minutes (one PK range scan, no
+  model loads) and turns new Hermes failure/blocked outcomes into
+  hash-chained audit entries and alerts, deduplicated by deterministic
+  ids. First run sets the watermark without backfilling history. Raw
+  params/error text are never selected. Alerts are now file-backed
+  (`alerts.jsonl`) so they survive restarts; the audit logger re-reads
+  the chain head from disk before appending so producer and backend
+  cannot fork the chain.
+
+## [2.13.0] — 2026-12-21
+
+**Real dashboard backend.** The surfaces the dashboard already rendered
+honestly-empty now have real producers and controls, with no fabricated
+data:
+
+- **Diary producer** (`scripts/produce-diary.py`, `npm run diary:produce`)
+  reads the sr2am cortex store read-only and writes aggregates only
+  (raw params/prompts are never selected): `diary.jsonl`,
+  `observations-summary.json` and `history-summary.json` under
+  the AWARE data directory. `GET /api/diary/entries` gains `offset` and
+  `agent`/`entity_kind` filters.
+- **Measured trust** (`src/api/services/observations.js`): agents carry
+  `measuredTrustScore` (Wilson 95% lower bound of the sr2am resolved
+  success rate, `null` with no resolved observations) beside the declared
+  score, plus `GET /api/agents/:id/trust-score`. Unattributed sr2am rows
+  are never assigned to a registered agent.
+- **Constraint tiers** (`GET /api/constraints`, `/api/constraints/tiers`):
+  T0–T4 derived from evidence — declared metadata, enabled policies in
+  the policy store, registered identity, else audit-only. T3/T4 are
+  never inferred. The UI constraint client now calls the real route.
+- **Compliance assessment controls**: `GET /api/compliance/assessments`
+  lists the durable record; `POST` is admin-gated and validated against
+  the framework catalogue (unknown framework/control/status and advisory
+  frameworks refused); `DELETE /api/compliance/assessments/:frameworkId/:controlId`
+  removes an assessment durably.
+
+## [2.12.6] — 2026-12-13
+
+**ACS host migrated to Agent Hooks 0.8** (`feat/agent-hooks-0.8`, six commits,
+merged onto `main`). The 0.8 wire contract (§4–§5), the 13 `host_error:*`
+reason codes plus `host_warning:control_failed` (§11), whole-member transforms
+with validate-before-commit (§5.1.2.4), jcs-sha256 identity and §10.3 records
+into the hash chain (§10), and the declared composition surface — sequential,
+first_deny, on_approval `stop`, `int64_json: false`, `buffered_output: true`,
+5000 ms timeout, on_error deny (§6) — are implemented under
+`src/acs/host-hooks/` and exported from `src/acs/index.js`.
+
+Conformance evidence: the new CTK harness (`harness/acs-harness.mjs`, run by
+`npm run verify:hooks`) passes **52 of 52 applicable Agent Hooks 0.8 vectors**
+through the SDK's shipped draft runner, with the 65 inapplicable vectors
+skipped for named reasons (43 declaration vectors refused by upstream loader
+version skew — measured failing identically under upstream's own reference
+harness; 21 outside the declared surface; AH-CTK-099's draft identity
+recomputation, which cannot match a conformant 0.8 host). **No §13.3 claim is
+made**: the shipped SDK has no released 0.8 runner. `docs/acs/CONFORMANCE.md`
+carries the claim tuple as a target statement; `docs/acs/CTK-REPORT-0.8.md`
+records the full per-part evidence and the spec ambiguities found.
+
+Also: the conformance gate's issue-#83 source scan is now recursive — it
+previously did not cover `src/acs/host-hooks/` at all — and the gate gained a
+CTK check (7) that runs when an Agent Hooks SDK build is present.
+
+
 ## [2.12.3] — 2026-11-12 — A revoked agent can be reinstated; `registry.verify()` compares correctly
 
 **Release type:** patch. Two runtime defects in agent lifecycle and credential verification are fixed. Both were found by a source audit of the decision-chain, identity and revocation controls, cross-checked against the deployed stack on 2026-11-12. One is live-reachable today; one is latent.

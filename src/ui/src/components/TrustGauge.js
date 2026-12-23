@@ -154,9 +154,9 @@ const TrustGauge = ({ value, max = 100, band, entityKind = 'agent', label, value
           />
         </Box>
       </Tooltip>
-      {valueLabel ? (
+      {(valueLabel || Number.isFinite(Number(value))) ? (
         <Typography variant="body2" fontFamily="monospace" color="text.secondary">
-          {valueLabel}
+          {valueLabel || `${Math.round(pct)}%`}
         </Typography>
       ) : null}
       {entityKind === 'operator' ? (

@@ -502,6 +502,45 @@ const LENGTH_EXCEPTIONS = new Map([
       + 'as the ComplianceMapping floors: a responsive layout breakpoint, '
       + 'not a theme scale step; the element\'s gap={2} is theme-scaled.',
   }],
+
+  // -- 2026-12-21: the trust-bar grid of the dashboard (t_dashboard-2.13.3) --
+  // The agent trust bars must share ONE set of grid columns so every bar
+  // track is the same 100% width and the fills are directly comparable --
+  // otherwise a 94% bar can render longer than a 97% bar purely because
+  // its chips are shorter. That is a LAYOUT invariant, not a style choice,
+  // and it is expressed as a fixed column template per breakpoint.
+  //
+  // The column widths are layout breakpoints for the same reason the
+  // ComplianceMapping floors are: the theme defines no WIDTH scale for
+  // them to follow (src/ui/src/styles/theme.js defines only
+  // shape.borderRadius), and they are not steps on the spacing scale
+  // (120/180/200/140/260px are not 8px-multiples). The SPACING on this
+  // very element IS theme-scaled -- columnGap: 2 and rowGap: 0.5 -- so
+  // only the column widths are literal.
+  //
+  // The two entries are separate because the guard keys on
+  // file|prop|length: the small breakpoint starts at 120px and the large
+  // one at 180px, and each is a distinct literal.
+
+  ['containers/DashboardContainer.js|xs|120px', {
+    values: ['120px minmax(120px, 1fr)'],
+    reason:
+      'the small-breakpoint column template of the agent trust-bar grid. The '
+      + 'first column is the label, the second is the bar track (a minmax '
+      + 'floor so the track is never narrower than the label). Same '
+      + 'rationale as the ComplianceMapping floors: a responsive layout '
+      + 'breakpoint, not a theme scale step; the element\'s columnGap: 2 '
+      + 'and rowGap: 0.5 ARE theme-scaled.',
+  }],
+  ['containers/DashboardContainer.js|lg|180px', {
+    values: ['180px minmax(200px, 1fr) 140px 260px'],
+    reason:
+      'the large-breakpoint column template of the agent trust-bar grid: '
+      + 'label, bar track, score chip, framework chip. Same rationale as '
+      + 'the xs entry above: a responsive layout breakpoint, not a theme '
+      + 'scale step; the element\'s columnGap: 2 and rowGap: 0.5 ARE '
+      + 'theme-scaled.',
+  }],
 ]);
 
 test('F5: no hand-copied length literals survive in the component tree', () => {

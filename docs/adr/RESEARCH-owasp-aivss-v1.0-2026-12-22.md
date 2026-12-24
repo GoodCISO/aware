@@ -2,7 +2,7 @@
 
 **Source (read verbatim, primary):** OWASP AI Vulnerability Scoring System (AIVSS) **v1.0 — 22 December 2026**, "the final version", jointly published by OWASP AIVSS, AIUC-1, OWASP AI Exchange and OWASP Citizen Development Top 10.
 
-- Repo read: <https://github.com/OWASP/www-project-artificial-intelligence-vulnerability-scoring-system> (HEAD `834b50c`), cloned to `/Users/alfie/src/aivss-repo`
+- Repo read: <https://github.com/OWASP/www-project-artificial-intelligence-vulnerability-scoring-system> (HEAD `834b50c`), cloned locally to `<agent-hooks>/aivss-repo` (a scratch clone of that repo, outside this tree)
 - Project page: <https://owasp.org/aivss/> — "OWASP AI Vulnerability Scoring System (AIVSS) — An OWASP incubator project", 19 contributors, 93 stars, classification "Framework"
 - Spec PDF (linked from the README): <https://aivss.owasp.org/assets/OWASP-AIVSS-v1.0.pdf> — **not fetched**; the authoritative machine-readable sources below were read instead
 - Authoritative artefacts read: `calculator-source/schemas/aivss-report-v1.0.json` (32,227 B, `urn:aivss:report:1.0`), `calculator-source/aivss_calc/ai_metrics.py` (39,141 B, the rubric implementation), `calculator-source/aivss_calc/lookup.py` (Table 12), `calculator-source/aivss_calc/versions.py`

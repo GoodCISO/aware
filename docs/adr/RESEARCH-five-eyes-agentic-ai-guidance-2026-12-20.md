@@ -1,5 +1,7 @@
 # Five Eyes joint guidance "Careful adoption of agentic AI services" — AWARE mapping
 
+**ADR-number: skipped** (this is a research record, not a numbered architecture decision; this line is the exemption the pre-commit check recognises)
+
 **Source (read verbatim, primary):** *Careful adoption of agentic AI services*, **Joint Guidance**, co-authored by the Australian Signals Directorate's Australian Cyber Security Centre (ASD's ACSC), the US Cybersecurity and Infrastructure Security Agency (CISA) and National Security Agency (NSA), the Canadian Centre for Cyber Security (Cyber Centre), the New Zealand National Cyber Security Centre (NCSC-NZ) and the UK National Cyber Security Centre (NCSC-UK). 35 pages.
 
 - PDF read: <https://www.ncsc.govt.nz/assets/guidance/Documents/Careful-adoption-of-agentic-AI-services.pdf> (980,561 B, 35 pages, PDF 1.6)

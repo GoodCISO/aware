@@ -167,12 +167,101 @@ function runtimeSources() {
 }
 
 /**
- * Count the runtime files that reference a symbol, excluding the file that
+ * Strip COMMENTS and STRING LITERALS from a source file.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * The census below counts CALLERS. A mention is not a call: a docstring
+ * that names a symbol, an evidence citation of the form
+ * `src/x.js:someSymbol`, or a comment describing a function are all
+ * mentions of a symbol in prose, and none of them is a runtime path that
+ * consults it.
+ *
+ * That distinction stopped being academic on 2026-12-24, when the Five
+ * Eyes coverage work shipped modules whose hazard analysis and
+ * responsibility split CITE `computeReachableAuthority` as an evidence
+ * pointer. The mention-only census then reported two runtime callers where
+ * there are none, and the guard below correctly complained that the ACP
+ * matrix's "zero non-test callers" claim had become false — when what had
+ * actually happened is that a DOCUMENTATION mention had been counted as a
+ * call.
+ *
+ * So the census strips prose before it counts. A file that mentions the
+ * symbol only in a comment or a string is not a caller; a file that
+ * references it in code is.
+ *
+ * The scanner is a character loop rather than a regex because a regex
+ * cannot tell a `//` inside a string from a comment, nor a `'` inside a
+ * double-quoted string from a quote.
+ *
+ * @param {string} source - The file's source.
+ * @returns {string} The source with comments and string bodies removed.
+ */
+function stripCommentsAndStrings(source) {
+  let out = '';
+  let i = 0;
+
+  while (i < source.length) {
+    const two = source.slice(i, i + 2);
+    const char = source[i];
+
+    // A line comment.
+    if (two === '//') {
+      while (i < source.length && source[i] !== '\n') {
+        i += 1;
+      }
+      continue;
+    }
+
+    // A block comment.
+    if (two === '/*') {
+      i += 2;
+      while (i < source.length && source.slice(i, i + 2) !== '*/') {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+
+    // A string literal of either quote style. The body is dropped; the
+    // quotes are kept so the surrounding code stays parseable enough for
+    // a word match.
+    if (char === '"' || char === "'" || char === '`') {
+      const quote = char;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out += '""';
+      continue;
+    }
+
+    out += char;
+    i += 1;
+  }
+
+  return out;
+}
+
+/**
+ * Count the runtime files that CALL a symbol, excluding the file that
  * DEFINES it.
+ *
+ * A file counts as a caller when the symbol appears in its CODE, not in
+ * its prose. See `stripCommentsAndStrings` for why the distinction
+ * matters.
  *
  * @param {string} symbol - The symbol to look for.
  * @param {string} definingFile - The file that defines the symbol.
- * @returns {string[]} The referencing files, relative to the repo root.
+ * @returns {string[]} The calling files, relative to the repo root.
  */
 function runtimeCallers(symbol, definingFile) {
   const pattern = new RegExp(`\\b${symbol}\\b`);
@@ -182,7 +271,7 @@ function runtimeCallers(symbol, definingFile) {
     if (path.resolve(file) === path.resolve(definingFile)) {
       continue;
     }
-    if (pattern.test(source)) {
+    if (pattern.test(stripCommentsAndStrings(source))) {
       callers.push(path.relative(REPO_ROOT, file));
     }
   }

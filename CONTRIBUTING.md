@@ -105,7 +105,7 @@ git push
 **Commit message prefix convention** (matches existing history):
 
 - `aware:` — code change (src/, config/, scripts/, training/)
-- `docs:` — documentation only (README, redacted-internal-doc, docs/, sop/)
+- `docs:` — documentation only (README, CHANGELOG.md, docs/)
 - `test:` — test-only change
 - `chore:` — tooling / dependency bumps / .gitignore
 
@@ -274,7 +274,7 @@ review can replace:
 2. **Bring-up test (Phase 5 "fresh VM in <30 min"):** `./scripts/aware-up` on a clean Ubuntu 22.04 VM, see [README.md](README.md#quickstart-v2).
 3. **Coverage gate (BRINGUP_FULL=1):** the bring-up's smoke 8i enforces ≥80% lines. Run `BRINGUP_FULL=1 ./scripts/bring-up-coordinator.sh` before tagging a release.
 
-The repo's `redacted-internal-doc` records every phase closure with the commit hash.
+The repo's [CHANGELOG.md](CHANGELOG.md) records every release closure with the commit hash.
 The `redacted-host-config/sops/` mirror is the canonical SOP store for the
 operator's runtime.
 
@@ -317,10 +317,35 @@ code review. If you want to add a formatter, propose it as an ADR first.
 ## Further reading
 
 - [README.md](README.md) — operator onboarding, architecture overview, what AWARE is
-- [redacted-internal-doc](redacted-internal-doc) — closure status of every phase, with commit hashes
-- [docs/adr/ADR (internal).md](docs/adr/ADR (internal).md) — the v2 master architecture decision
+- [CHANGELOG.md](CHANGELOG.md) — closure status of every release, with commit hashes
+- [docs/adr/](docs/adr/) — the architecture decision records
 - [docs/config.md](docs/config.md) — full config reference (auto-generated from `src/config/index.cjs`)
-- [internal SOPs/](internal SOPs/) — Standard Operating Procedures per phase
-- [docs/adr/](docs/adr/) — full ADR index (ADR (internal) through ADR (internal))
-- [CHANGELOG.md](CHANGELOG.md) — version history
-- [docs/EVOLUTION-BRIEF.md](docs/EVOLUTION-BRIEF.md) — v1 background (the bio-inspired routing layer)
+- [docs/security/threat-model.md](docs/security/threat-model.md) — the threat model and the enforcement surfaces
+- [docs/rlm.md](docs/rlm.md) — the recursive language model configuration
+
+
+---
+
+## License and Developer Certificate of Origin (DCO)
+
+AWARE is open core: everything in this repository is open source under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE.md) for attribution), while Cofactor, official commercial builds, hosting, and support are proprietary and available only under separate commercial terms. The full boundary — including the cofactor.work, goodciso.org, and changtech.net sites, which are outside this repository's license — is in the README's [License and open-core boundary](README.md) section.
+
+Contributions are accepted under the [Developer Certificate of Origin 1.1](https://developercertificate.org/) (DCO), with **inbound = outbound** licensing:
+
+- Your contribution is licensed under Apache 2.0, the same license as the project. There is no copyright assignment and no separate Contributor License Agreement (CLA); you keep your copyright.
+- By signing off, you certify that you wrote the contribution or otherwise have the right to submit it under Apache 2.0, and that you understand the contribution and your sign-off are public and kept on record.
+- Only submit work you have the right to license this way. Do not submit proprietary Cofactor code, customer data, credentials, or other confidential material to this public repository, and do not copy in third-party code under terms incompatible with Apache 2.0. If a change needs a new dependency, call out its license in the pull request.
+
+**Sign off every commit** by adding a `Signed-off-by` line with your real name and the email address you commit with:
+
+```bash
+git commit -s -m "feat: your change"
+# produces a trailer like:
+# Signed-off-by: Your Name <you@example.com>
+```
+
+Forgot on the last commit? `git commit --amend -s --no-edit`. Forgot on a branch? `git rebase --signoff main`. Pull requests whose commits are not signed off will be asked to add the sign-off before merge.
+
+Further reading, continued:
+
+- [docs/compliance-matrix.md](docs/compliance-matrix.md) — the generated component-to-control crosswalk

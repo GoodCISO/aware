@@ -56,7 +56,19 @@
     "CHANGELOG.md",
     "package.json",
     "config/rlm.yaml",
-    "config/rlm.schema.json"
+    "config/rlm.schema.json",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "docs/compliance-matrix.md",
+    "!docs/investor/",
+    "!docs/research/",
+    "!docs/design/",
+    "!docs/private/",
+    "!*.bak",
+    "!*.orig",
+    "!*.rej",
+    "!*.tmp",
+    "!*.swp"
   ],
   "main": "src/index.js",
   "scripts": {
@@ -76,6 +88,11 @@
     "test:jest": "jest",
     "test:watch": "node --test --watch 'test/unit/**/*.test.js'",
     "lint": "eslint src/",
+    "coverage": "c8 --reporter=text --reporter=lcov --reporter=html npm test",
+    "coverage:summary": "c8 --reporter=lcov --reporter=text npm test && node scripts/coverage-summary.mjs",
+    "compliance:matrix": "node scripts/generate-compliance-matrix.js",
+    "compliance:matrix:check": "node scripts/generate-compliance-matrix.js --check",
+    "test:host": "bash scripts/aware-test-run.sh",
     "ui-dev": "cd src/ui && npm start",
     "ui-build": "cd src/ui && npm run build",
     "ui-install": "cd src/ui && npm install",
@@ -85,6 +102,8 @@
     "prepublishOnly": "node scripts/publish-guard.mjs --tag v$(node -p \"require('./package.json').version\") --audit-worktree",
     "test:acs": "node --test --test-force-exit 'test/unit/acs/*.test.js'",
     "verify:acs": "bash scripts/verify-acs-conformance.sh",
+    "prepack": "node scripts/prepack-guard.mjs",
+    "postpack": "node scripts/prepack-guard.mjs --restore",
     "verify:hooks": "node harness/run-ctk.mjs --json --out docs/acs/ctk-report-0.8.json"
   },
   "keywords": [

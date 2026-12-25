@@ -1,7 +1,7 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aware-by-goodciso-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/aware-by-goodciso-light.svg">
-  <img alt="AWARE by GoodCISO" src="docs/assets/aware-by-goodciso-light.svg" width="356">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aware-lockup-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/aware-lockup-light.svg">
+  <img alt="AWARE" src="docs/assets/aware-lockup-light.svg" width="356">
 </picture>
 
 # AWARE — Autonomous Compliance Infrastructure for AI Agents

@@ -1,7 +1,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/aware-lockup-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/aware-lockup-light.svg">
-  <img alt="AWARE" src="docs/assets/aware-lockup-light.svg" width="356">
+  <img alt="AWARE by ChangTech" src="docs/assets/aware-lockup-light.svg" width="356">
 </picture>
 
 # AWARE — Autonomous Compliance Infrastructure for AI Agents

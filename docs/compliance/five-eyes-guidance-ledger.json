@@ -1,0 +1,847 @@
+{
+ "sections": [
+  {
+   "name": "Controlled context",
+   "bullets": [
+    {
+     "text": "Structure prompt context using a clear instruction hierarchy to ensure agent behaviour aligns with intended priorities and constraints.",
+     "class": "p",
+     "reason": "The schema and the harness seam are enforced; the INSTRUCTION PRIORITY ORDER itself is the deploying organisation's (responsibility split MSR-D-02)."
+    },
+    {
+     "text": "Implement grounding by providing relevant contextual information using retrieval augmented generation and prompt engineering to mitigate hallucinations and other LLM-related errors.",
+     "class": "u",
+     "reason": "No AWARE surface. Grounding via RAG and prompt engineering is the model's layer; AWARE does not retrieve or ground."
+    },
+    {
+     "text": "Preserve provenance metadata for retrieved content, tool outputs and memory.",
+     "class": "p",
+     "reason": "Tool outputs and memory updates carry the record's fields, so a provenance record exists per emission; provenance for RETRIEVED CONTENT is not evidenced."
+    },
+    {
+     "text": "Treat tool responses and agent persistent memory as untrusted unless validated.",
+     "class": "p",
+     "reason": "Tool responses ARE validated (wire validator, effect verifier); agent persistent memory is NOT validated by any surface."
+    },
+    {
+     "text": "Require approval or integrity checks before writing to memory, rules files or long-lived configuration.",
+     "class": "u",
+     "reason": "No AWARE surface. AWARE does not own the memory or the rules-file write path."
+    }
+   ]
+  },
+  {
+   "name": "Oversight mechanisms",
+   "bullets": [
+    {
+     "text": "Include mechanisms to facilitate human control and oversight to ensure that agentic AI systems approved for non-sensitive, low-risk tasks cannot autonomously progress into higher- risk activities.",
+     "class": "e",
+     "reason": "A tool approved for low risk cannot autonomously reach a higher-risk action: the catalogue's per-tool approval requirement plus the approval seam gate the difference."
+    },
+    {
+     "text": "Implement human control points throughout the agent workflow, such as live monitoring and interruption during task execution, mandatory human approval for decision-making steps, auditing and reversibility following task execution to ensure security.",
+     "class": "e",
+     "reason": "The approval seam is the human control point, the decision log is the auditing, and the progressive-deployment rollback is the reversibility."
+    },
+    {
+     "text": "Design systems to support both human and automated oversight, enabling monitoring and intervention throughout agent workflows.",
+     "class": "p",
+     "reason": "Automated oversight is evidenced (the policy engine decides at every emission); HUMAN oversight is the resolver seam, not a live monitoring console."
+    },
+    {
+     "text": "Define explicit control flows to bound autonomous planning and prevent agents from deviating beyond authorised objectives or actions.",
+     "class": "u",
+     "reason": "No AWARE surface. AWARE observes tool calls, not a planning loop, so it cannot bound autonomous planning directly."
+    },
+    {
+     "text": "Ensure approval boundaries are enforced by the harness or surrounding infrastructure, not by model judgement alone. Security-critical actions should be governed by deterministic, rules based controls whenever possible, limiting the scope of actions that a model may perform.",
+     "class": "e",
+     "reason": "The whole ACS seam: the approval boundary is enforced by the host, and the decision is a deterministic rules-based evaluation, never model judgement."
+    }
+   ]
+  },
+  {
+   "name": "Identity management",
+   "bullets": [
+    {
+     "text": "Embed strong identity management mechanisms into agents using managed identity services, decentralised identifiers or public key infrastructure.",
+     "class": "p",
+     "reason": "A per-agent asymmetric identity and an attestation service exist (src/agents/identity-provider-v2.js, attestation-service.js); a managed identity service, DID or PKI is not the default."
+    },
+    {
+     "text": "Authenticate all inter-agent and agent-to-service API calls using mutual Transport Layer Security (mTLS) and cryptographically signed requests to support integrity, authenticity and traceable attribution.",
+     "class": "u",
+     "reason": "No AWARE surface. The seam authenticates with a bearer token; mTLS and cryptographically signed requests are not enforced."
+    },
+    {
+     "text": "Maintain a trusted registry and bind identities to authorised roles; periodically reconcile the registry against the live set of agents.",
+     "class": "p",
+     "reason": "The trusted registry binds identities to roles and refuses an unknown one; PERIODIC RECONCILIATION against the live agent set is not a shipped job."
+    },
+    {
+     "text": "Deny access for any agent or cryptographic key that is not present in the trusted registry.",
+     "class": "e",
+     "reason": "An unknown component or key is refused: assertTrustedComponent throws, and the agent registry's lookup is the identity-side gate."
+    },
+    {
+     "text": "Apply role-based identity management and limit agent permissions to the minimum scope required for approved tasks.",
+     "class": "e",
+     "reason": "Role-based identity management and least privilege: the separation-of-duties role model plus the catalogue's per-tool scope."
+    },
+    {
+     "text": "Enforce identity-based boundaries to restrict agents to authorised actions only.",
+     "class": "e",
+     "reason": "Identity-based boundaries are enforced at the seam: the policy engine keys on the agent identity and the role model bounds what it may ask for."
+    }
+   ]
+  },
+  {
+   "name": "Defence in depth",
+   "bullets": [
+    {
+     "text": "Avoid reliance on a single security mechanism by implementing multiple, overlapping layers of security controls.",
+     "class": "e",
+     "reason": "The engine, the wire validator, the parameter validator, the effect verifier, the role model and the two-interceptor first-deny composition are overlapping layers."
+    },
+    {
+     "text": "Apply security controls at all points where information enters or exits the system, including user inputs, tool calls, data pre-processing and model inference.",
+     "class": "e",
+     "reason": "The eight §3 interception points cover user input, tool calls, model calls and output."
+    },
+    {
+     "text": "Separate agents for different functions and apply strict boundaries and operational controls to the handoffs from one agent to another.",
+     "class": "p",
+     "reason": "Role separation and the delegation chain's bounded authority evidence the boundary; the ELECTION layer separates nodes, and the handover control between agents is the delegation chain."
+    },
+    {
+     "text": "Use sandboxing, restricted egress and credential brokering so compromise of the model does not automatically become system compromise. Developing secure agents This section is most relevant to agentic AI developers and vendors. Operators may want to reference these best practices when choosing AI agents and agentic applications. AI agents’ complexity and self-interacting nature enable powerful capabilities but also introduces unique attack surfaces. Mitigating these risks requires engineering and assurance approaches that go beyond standard LLM practices, incorporating specialised techniques to harden agent behaviour.",
+     "class": "p",
+     "reason": "Credential brokering is evidenced at the tool seam (credential classifier, catalogue scope); SANDBOXING and RESTRICTED EGRESS are the deploying organisation's (MSR-D-04, MSR-D-07)."
+    }
+   ]
+  },
+  {
+   "name": "Comprehensive testing",
+   "bullets": [
+    {
+     "text": "Use reward modelling and adversarial testing to detect specification gaming, explicitly incorporating security constraints alongside performance goals.",
+     "class": "p",
+     "reason": "The ADVERSARIAL TESTING half is evidenced: the ablation harness breaks each fix deliberately and the suite goes red, and the adversarial-review suite is a set of fail-open regressions found by an adversarial review. REWARD MODELLING and SPECIFICATION-GAMING detection are not evidenced: both are training-time techniques, and AWARE does not train the model."
+    },
+    {
+     "text": "Train LLM agents in simulated, controlled environments to learn the implications of actions without causing real security harm.",
+     "class": "u",
+     "reason": "No AWARE surface. Simulated training environments are not AWARE's."
+    },
+    {
+     "text": "Leverage synthetic data generation to create adversarial training examples that reflect real- world operating scenarios.",
+     "class": "u",
+     "reason": "No AWARE surface. Synthetic adversarial training data generation is not AWARE's."
+    },
+    {
+     "text": "Apply active learning to adversarial training scenarios to expose agents to high uncertainty inputs and more efficiently discover unexpected behaviours.",
+     "class": "u",
+     "reason": "No AWARE surface. Active learning over adversarial scenarios is not AWARE's."
+    }
+   ]
+  },
+  {
+   "name": "Appropriate evaluation",
+   "bullets": [
+    {
+     "text": "Use relevant threat models to define evaluation scenarios, including edge cases beyond typical training conditions.",
+     "class": "e",
+     "reason": "The STPA-Sec hazard model defines the failure modes, and the agent-specific dataset's cases are drawn from the control paths those hazards name."
+    },
+    {
+     "text": "Use techniques, such as Best-of-N sampling (selecting the best output from multiple model responses to the same prompt), multistep reasoning prompts and inference time scaling to draw out the full range of agent behaviours and skills.",
+     "class": "u",
+     "reason": "No AWARE surface. Best-of-N sampling, multi-step reasoning prompts and inference-time scaling are model-side techniques."
+    },
+    {
+     "text": "Evaluate systems across different levels of autonomy to understand performance and risk under changing environmental conditions, including changes in tools, models and resource access, such as web search or code execution.",
+     "class": "p",
+     "reason": "The autonomy-level model (L0-L5) exists and is tested, and the rollout stage table is graduated, but the autonomy levels are NOT yet wired into the eval harness — the named deferral."
+    },
+    {
+     "text": "Vary contextual conditions, such as presence or absence of other agents and the timing of evaluation, to understand their impact on task performance.",
+     "class": "u",
+     "reason": "No AWARE surface. The dataset's cases are single-agent and fixed-context; varying the presence of other agents is not covered."
+    },
+    {
+     "text": "Conduct capability evaluations continuously across the agent development lifecycle.",
+     "class": "p",
+     "reason": "The progressive-deployment gate makes evaluation CONTINUOUS per rollout stage, but it evaluates the control plane, not a model's capability across the lifecycle."
+    }
+   ]
+  },
+  {
+   "name": "Input management",
+   "bullets": [
+    {
+     "text": "Implement robust input validation and sanitisation for all agent inputs.",
+     "class": "e",
+     "reason": "Every inbound request is checked against the vendored Agent Hooks 0.8 schemas and every tool-call argument against the parameter validator."
+    },
+    {
+     "text": "Integrate prompt injection filters and semantic analysis to detect malicious instructions.",
+     "class": "p",
+     "reason": "A rule-based prompt-injection detector exists at the coordinator's prompt boundary (src/coordinator/index.js:detectPromptInjection); SEMANTIC analysis is not evidenced."
+    },
+    {
+     "text": "Validate context to ensure the system correctly interprets intent before execution.",
+     "class": "u",
+     "reason": "No AWARE surface. Intent interpretation is the model's; AWARE validates the shape and the policy, not the intent."
+    }
+   ]
+  },
+  {
+   "name": "Red teaming",
+   "bullets": [
+    {
+     "text": "Deploy sandbox environments to test agent behaviour before production deployment.",
+     "class": "p",
+     "reason": "The CTK harness exercises the host against synthetic vectors with no live agent, but no SANDBOX deployment environment is shipped."
+    },
+    {
+     "text": "Conduct red teaming exercises to identify potential loopholes and unintended behaviour.",
+     "class": "e",
+     "reason": "The ablation harness breaks each fix deliberately and the suite goes red, and the adversarial-review suite is a set of fail-open regressions found by an adversarial review."
+    },
+    {
+     "text": "Use capability elicitation techniques to probe for unexpected or emergent abilities, especially any that could create substantial resource or environment risks.",
+     "class": "u",
+     "reason": "No AWARE surface. Capability elicitation probes a live model's emergent abilities; AWARE tests its own control plane."
+    },
+    {
+     "text": "Implement agent simulation tests, such as multi-agent red teaming or chaos testing.",
+     "class": "u",
+     "reason": "No AWARE surface. Multi-agent red teaming and chaos testing are not AWARE's."
+    }
+   ]
+  },
+  {
+   "name": "Resilience",
+   "bullets": [
+    {
+     "text": "Embed agentic AI systems with fail-safe defaults and containment mechanisms that limit the blast radius of unexpected behaviours.",
+     "class": "e",
+     "reason": "Fail-safe defaults and containment: DEFAULT_DECISION is DENY, every interceptor failure path fails closed, and the blast-radius estimator bounds the effect."
+    },
+    {
+     "text": "Implement data loss prevention controls specifically tuned to AI agent behaviours.",
+     "class": "p",
+     "reason": "Parameter sanitisation, effect verification and the catalogue's data-tier enforcement are agent-behaviour-aware controls; there is NO DLP control tuned to agent behaviours."
+    },
+    {
+     "text": "Implement versioning and rollback mechanisms to safely revert a system to known-good agent behaviours when unpredictability is observed.",
+     "class": "e",
+     "reason": "The progressive-deployment module names a rollback TARGET, a PATH, a WINDOW and an evidence record, and refuses an advance without one."
+    },
+    {
+     "text": "Integrate harness-level fallback systems such as credential revocation, connector disablement, tool shutdown and rollback to known-good policy configurations.",
+     "class": "e",
+     "reason": "Credential revocation, connector disablement and tool shutdown are the kill-switch and revocation service; the rollback to a known-good policy configuration is the deployment gate."
+    }
+   ]
+  },
+  {
+   "name": "Accountability",
+   "bullets": [
+    {
+     "text": "Integrate comprehensive artefact logging mechanisms by default.",
+     "class": "e",
+     "reason": "Artefact logging is on by default: the decision logger, the tool audit logger and one §10.3 record per emission."
+    },
+    {
+     "text": "Integrate unified audit logs for all inter-agent interactions to maintain observability of all agent exchanges.",
+     "class": "e",
+     "reason": "The same hash-chained decision log carries every inter-agent tool interaction, so the exchanges are in one auditable log."
+    },
+    {
+     "text": "Use available transparency and observability capabilities to support investigation and review of agent decisions and actions.",
+     "class": "e",
+     "reason": "exportChain and getChainBetween reconstruct a decision; the evidence collector assembles the surrounding state."
+    },
+    {
+     "text": "Require agents to identify and reference the sources, tools or data used to generate significant outputs where practical.",
+     "class": "p",
+     "reason": "The record carries which TOOL produced an effect, but the guidance asks the AGENT to identify and reference its sources, which is a model-behaviour property and is not evidenced."
+    },
+    {
+     "text": "Log harness policy decisions, connector versions and tool invocation history.",
+     "class": "e",
+     "reason": "Harness policy decisions, the component versions in the trusted registry, and the tool invocation history in the audit logger are all logged."
+    },
+    {
+     "text": "Ensure operators can reconstruct what the agent saw, attempted and was allowed to do. The level of insight available into agent behaviour will vary between platforms and models. Some organisations may have access to detailed model analysis capabilities, while others may rely on execution logs, tool-use records, prompts, retrieved information and other operational artefacts. Organisations should use available information to support investigation, auditing and review of agent actions.",
+     "class": "e",
+     "reason": "What the agent saw (the request), attempted (the tool call) and was allowed to do (the verdict) are all in the record, and the chain is verifiable."
+    }
+   ]
+  },
+  {
+   "name": "Manage third-party components",
+   "bullets": [
+    {
+     "text": "Verify all external third-party components originate from trusted sources and are up to date before inclusion in agentic AI systems.",
+     "class": "p",
+     "reason": "The registry pins each component's version, refuses an unknown component, and records a verification method; ORIGIN verification is a prose field, and the upstream CTK corpus is read read-only at a pinned commit."
+    },
+    {
+     "text": "Maintain a trusted registry of third-party components.",
+     "class": "e",
+     "reason": "createDefaultRegistry is the trusted registry: four components, each with identity, version, allow-list entries, provenance, verification and a role."
+    },
+    {
+     "text": "Reference CISA’s joint guidance Software Bill of Materials for SI - Minimum Elements, A Shared Vision of Software Bill of Materials (SBOM) for Cybersecurity and 2026 Minimum Elements for a Software Bill of Materials (SBOM) when procuring agentic AI systems.",
+     "class": "u",
+     "reason": "No AWARE surface. The registry carries identity and version but emits no SBOM document, and AWARE does not procure."
+    },
+    {
+     "text": "Restrict tool use to an approved allow list of tools and versions that are regularly verified as secure.",
+     "class": "e",
+     "reason": "The tool catalogue is the allow-list of tools and versions; the registry's resolution test proves every entry resolves to a real tool or interception point."
+    },
+    {
+     "text": "Verify agent behaviour related to tool usage aligns with documented security policies.",
+     "class": "e",
+     "reason": "The agent-specific evaluation dataset IS that verification: 16 cases asserting that tool-usage behaviour matches the documented policy, executed by the eval harness."
+    },
+    {
+     "text": "Log agent tool usage and ensure results are captured in system logs in a human-readable format.",
+     "class": "e",
+     "reason": "The tool audit logger captures tool usage and results in a human-readable log, and the §10.3 record carries the verdict and the reason."
+    },
+    {
+     "text": "Establish trigger-action protocols that automatically restrict agent permissions when unexpected behaviour emerges.",
+     "class": "p",
+     "reason": "The anomaly detector raises an alert on unexpected behaviour and the kill-switch restricts permissions; the trigger-action link is OPERATOR-INITIATED, not automatic on the alert."
+    },
+    {
+     "text": "Codify separation of duties by defining roles, such as ‘Orchestrator’, ‘Reader’ and ‘Actuator’ with clear boundaries, consensus mechanisms and delegations expiry.",
+     "class": "p",
+     "reason": "The roles and their boundaries are codified (Orchestrator/Reader/Actuator, mutually exclusive); CONSENSUS MECHANISMS and DELEGATION EXPIRY are not implemented."
+    },
+    {
+     "text": "Implement consensus controls for actions based on risk; use multi agent approval for moderate stakes actions and human in the loop approval in addition to multi agent consensus for high stakes actions.",
+     "class": "u",
+     "reason": "No AWARE surface. AWARE has single-approver human approval, not multi-agent consensus."
+    },
+    {
+     "text": "Prohibit agents from modifying their own privileges or initiating unapproved delegation without explicit expiry timers and recorded grant chains.",
+     "class": "p",
+     "reason": "An agent cannot modify its own privileges and cannot initiate an unapproved delegation (both refused by a thrown error); EXPLICIT EXPIRY TIMERS are not carried on a grant, and the recorded chain is the delegation edge set."
+    },
+    {
+     "text": "Standardise tool descriptions using a consistent format that avoids persuasive language.",
+     "class": "e",
+     "reason": "The tool catalogue's fixed description shape plus the tool-announcement parser is the standardised, non-persuasive description format."
+    }
+   ]
+  },
+  {
+   "name": "Threat modelling",
+   "bullets": [
+    {
+     "text": "Perform realistic threat modelling using up-to-date risk taxonomies for agentic AI systems, such as OWASP GenAI Security Project and MITRE ATLAS™.",
+     "class": "e",
+     "reason": "AST10, ATLAS and AICM v1 are vendored and mapped, and the STPA-Sec model adds the system-theoretic layer the guidance names."
+    },
+    {
+     "text": "Design and implement security controls that address emerging and evolving agent capabilities.",
+     "class": "e",
+     "reason": "The tool observation runtime, the effect verifier and the role model are the controls that address emerging capabilities."
+    },
+    {
+     "text": "Harmonise agentic AI controls with existing security frameworks, national guidance and allied agreements, such as common zero trust principles and the National Institute of Standards and Technology’s Zero Trust Architecture guidance.",
+     "class": "e",
+     "reason": "The framework mapper harmonises AWARE's controls with the vendored frameworks and this matrix is the harmonised view against the joint guidance."
+    },
+    {
+     "text": "Develop and test incident response procedures to detect, contain and recover from agent compromise.",
+     "class": "p",
+     "reason": "Containment and recovery are the kill-switch, the recovery manager and the escalation path, and they are tested; a DEVELOPED AND TESTED incident-response PROCEDURE is not a shipped artefact."
+    },
+    {
+     "text": "Establish regular third-party reviews of privileged architectures, share actionable intelligence with trusted partners and update risk models to reflect emerging malicious trends.",
+     "class": "u",
+     "reason": "No AWARE surface. Regular third-party reviews of a privileged architecture and sharing intelligence with partners are organisational practices."
+    },
+    {
+     "text": "Treat the harness itself as a security-critical component and include its permission engine, agent memory layer, connector set, network controls and approval workflows in threat models.",
+     "class": "e",
+     "reason": "The STPA-Sec model treats the HARNESS as the analysed system, and its boundaries name the permission engine, the connector set, the network controls and the approval workflow."
+    }
+   ]
+  },
+  {
+   "name": "Governance",
+   "bullets": [
+    {
+     "text": "Implement and maintain governance policies to manage autonomous agents.",
+     "class": "e",
+     "reason": "The policy store, the policy engine and the posture calculator maintain the governance state for autonomous agents."
+    },
+    {
+     "text": "Define legal accountability and risk ownership for agentic AI systems in policies.",
+     "class": "e",
+     "reason": "The managed-service responsibility split names legal accountability and risk ownership as a deployer-retained control (MSR-D-06) with the guidance's own line as its basis."
+    },
+    {
+     "text": "Establish governance arrangements with managed service providers covering auditability, security incident notification, transparency obligations and oversight of material changes affecting agentic AI systems.",
+     "class": "p",
+     "reason": "Auditability is the evidence collector, incident notification is the escalation path, and oversight of material changes is the trusted registry's version pinning; a formal governance ARRANGEMENT with a provider is not a shipped artefact."
+    },
+    {
+     "text": "Upskill the organisation to build AI literacy. Reference CISA’s Principles for the Secure Integration of Super Intelligence in Operational Technology to learn more about establishing SI governance in OT environments.",
+     "class": "u",
+     "reason": "No AWARE surface. AI literacy and upskilling the organisation are organisational practices."
+    }
+   ]
+  },
+  {
+   "name": "Progressive deployment",
+   "bullets": [
+    {
+     "text": "Implement phased deployment with progressively increasing access and autonomy, limiting the action space where required, such as restricted APIs or sandboxing.",
+     "class": "e",
+     "reason": "The four-stage rollout limits the action space: shadow and evaluate_only do not govern, and only the canary cohort is governed by the new guard."
+    },
+    {
+     "text": "Use graduated autonomy to incrementally increase agent independence whilst maintaining human oversight and understanding.",
+     "class": "e",
+     "reason": "Independence is increased in steps — shadow, evaluate_only, canary, enforce — and the approval seam holds human oversight throughout."
+    },
+    {
+     "text": "Use continuous evaluation to determine when autonomy and access should be increased, maintained or reduced in response to performance, incidents, environmental changes or system updates.",
+     "class": "e",
+     "reason": "The per-stage evidence gate decides whether autonomy is increased, maintained or reduced: a stage advances only on a present PASS, and a failed gate is a reduction (the rollback)."
+    },
+    {
+     "text": "Restrict harness autonomy modes, connector scope and egress permissions initially, and relax them only where operational evidence supports the change and associated risks remain acceptable.",
+     "class": "p",
+     "reason": "The harness autonomy mode IS restricted initially (shadow and evaluate_only do not govern); CONNECTOR SCOPE and EGRESS PERMISSIONS are the deploying organisation's (MSR-D-04)."
+    }
+   ]
+  },
+  {
+   "name": "Secure by default",
+   "bullets": [
+    {
+     "text": "Set system configurations to fail-safe by default requiring agents to stop and escalate issues to human reviewers in uncertain scenarios.",
+     "class": "e",
+     "reason": "DEFAULT_DECISION is DENY, the host's on_error default is deny, and every interceptor failure, timeout and malformed verdict fails the emission closed."
+    },
+    {
+     "text": "Use error-handling and failover management to reduce the impact of system failures.",
+     "class": "e",
+     "reason": "Error handling is the host's fail-closed conversion and the failover is the policy double-buffer's in-flight swap."
+    },
+    {
+     "text": "Implement graceful degradation models so that agents maintain partial functionality even if some functions fail.",
+     "class": "p",
+     "reason": "The recovery-label ladder degrades an agent to READ_ONLY rather than stopping it, which is a scope-narrowing degradation; PER-FUNCTION partial functionality is not implemented."
+    }
+   ]
+  },
+  {
+   "name": "Guardrails and constraints",
+   "bullets": [
+    {
+     "text": "Specify clear, constrained objectives with explicit ‘do-not-do’ rules.",
+     "class": "p",
+     "reason": "The policy model's per-tool action set is a do-not-do rule set, but the OBJECTIVE the agent pursues is the deploying organisation's (MSR-D-02)."
+    },
+    {
+     "text": "Implement guardrails and hard constraints, such as deny lists and API-level safety policies.",
+     "class": "e",
+     "reason": "The deny list, the parameter validator and the effect verifier are the hard constraints; the catalogue carries an API-level safety policy per tool."
+    },
+    {
+     "text": "Establish declarative safety contracts with constraints and guardrails that agents cannot override.",
+     "class": "e",
+     "reason": "The recovery-label ladder can only NARROW a label, so a guardrail cannot be widened by the thing it guards."
+    },
+    {
+     "text": "Apply a layered set of guardrail mechanisms, ranging from anomaly detection and rule-based filtering to specialised machine learning algorithms that detect and filter prohibited behaviour.",
+     "class": "e",
+     "reason": "The layered set is the rule-based engine plus the parameter validator plus the effect verifier plus the AST10 and ATLAS classifiers and the shadow detector."
+    },
+    {
+     "text": "Prioritise review of high-risk incidents, including cases where guardrails are triggered or actions are denied by human reviewers.",
+     "class": "p",
+     "reason": "Denied actions and triggered guardrails are recorded and reviewable through the decision log; PRIORITISING them for review is an operational practice, not a shipped queue."
+    },
+    {
+     "text": "Deploy a secondary agent to validate new tasks against policy before execution.",
+     "class": "u",
+     "reason": "No AWARE surface. A secondary agent that validates new tasks against policy before execution is not on AWARE's runtime seam."
+    },
+    {
+     "text": "Clarify that guardrails are strongest when enforced by the harness and infrastructure rather than prompts or model behaviour alone.",
+     "class": "e",
+     "reason": "The whole ACS host is that clarification: the guardrail is enforced by the harness at the seam, not by a prompt."
+    }
+   ]
+  },
+  {
+   "name": "Isolation",
+   "bullets": [
+    {
+     "text": "Implement isolation and segmentation to limit blast radius of agent failure scenarios.",
+     "class": "e",
+     "reason": "The blast-radius estimator, the recovery-label narrowing and the delegation chain's bounded reachable authority limit the blast radius."
+    },
+    {
+     "text": "Separate high-risk agents into distinct domains.",
+     "class": "p",
+     "reason": "The separation-of-duties role model and the election layer's revocation propagation separate agents by function and domain; there is no HARD domain boundary between agents of different risk."
+    },
+    {
+     "text": "Isolate agents into enclaves with no write access to logs.",
+     "class": "p",
+     "reason": "SCOPED EXCEPTION. AWARE does not grant an agent write access to the log: the HOST writes, on the host's authority, and the agent never receives a log handle. The enclave clause is therefore answered by a narrower mechanism than the guidance asks for, and this row does not claim it is met."
+    },
+    {
+     "text": "Test, monitor and reassess isolation and segmentation processes.",
+     "class": "p",
+     "reason": "The isolation and segmentation controls are tested (the delegation and role suites) and monitored (the anomaly detector); REASSESSMENT on a schedule is not a shipped job."
+    }
+   ]
+  },
+  {
+   "name": "Monitoring and auditing",
+   "bullets": [
+    {
+     "text": "Employ monitoring tools that enhance human oversight of agentic AI systems.",
+     "class": "e",
+     "reason": "The monitoring surfaces exist and feed the escalation and kill-switch path."
+    },
+    {
+     "text": "Monitor all agent operations, including internal processes, not just the inputs and outputs.",
+     "class": "e",
+     "reason": "The decision log records every emission with its verdict, the tool call, the reason and the resolved-by marker, so the internal process is recorded, not just the input and the output."
+    },
+    {
+     "text": "Monitor and log identity and privilege changes and audit regularly for drift, impersonation or misconfiguration.",
+     "class": "e",
+     "reason": "Revocation entries, the delegation chain and the identity provider's rotation are logged, and the posture calculator and the gap tracker audit for drift on a schedule."
+    },
+    {
+     "text": "Monitor agent outputs and behaviour for indicators of bias, emerging data drift and other anomalous patterns, including user prompts, tool calls, agent memory interactions, internal reasoning, decisions made and actions taken.",
+     "class": "p",
+     "reason": "Tool calls, memory interactions, decisions and actions are recorded; BIAS and DATA-DRIFT indicators over an agent's outputs are not evidenced."
+    },
+    {
+     "text": "Consider using automated monitoring capabilities, including AI-enabled monitoring systems, to detect unusual agent behaviour and support security monitoring activities.",
+     "class": "p",
+     "reason": "The anomaly detector is rule-and-baseline automated monitoring; an AI-ENABLED monitoring system is not shipped."
+    },
+    {
+     "text": "Maintain comprehensive logs and real-time monitoring of live agent behaviour and decision- making.",
+     "class": "e",
+     "reason": "The hash-chained decision log is the live, comprehensive, real-time record of behaviour and decision-making."
+    },
+    {
+     "text": "Where agentic AI capabilities are consumed as a managed service, monitor provider-driven changes to models, platforms, connectors and security controls, and assess their impact on system behaviour and organisational risk.",
+     "class": "e",
+     "reason": "The trusted component registry pins every component's version and refuses an unknown one, so a provider-driven change to a connector or a control is an unmappable version rather than a silent substitution."
+    },
+    {
+     "text": "Implement runtime monitoring and anomaly detection using rules or behavioural baselines to identify unusual patterns and trigger alerts or pauses.",
+     "class": "e",
+     "reason": "Runtime monitoring with rules and behavioural baselines, with alerts, is the anomaly detector plus the baseline service."
+    },
+    {
+     "text": "Establish anomaly detection mechanisms that flag discrepancies between stated intentions and observed behaviours.",
+     "class": "p",
+     "reason": "Anomaly detection flags deviations from a baseline of OBSERVED behaviour; a discrepancy between a STATED intention and the observed behaviour is not evidenced, because AWARE does not read the agent's stated intent."
+    },
+    {
+     "text": "Use multiple independent monitoring systems that cross-validate agent reports and system logs.",
+     "class": "p",
+     "reason": "The recovery-label ladder and the autonomy-level model compare the effective scope against the requested scope; GOAL drift against an approved objective specification is not evidenced."
+    },
+    {
+     "text": "Monitor for goal drift by comparing active objectives against approved baseline specifications before execution.",
+     "class": "e",
+     "reason": "The decision log and the evidence collector read the same subsystems through DIFFERENT paths — the chain for the record, the live subsystem readers for the state — so a discrepancy between what was recorded and what is true is detectable."
+    },
+    {
+     "text": "Integrate source checks with agent logs to record which tools the system used and what information it retrieved.",
+     "class": "e",
+     "reason": "The tool observation proxy records which tool was used and what it retrieved, and that record is the source check joined to the agent log."
+    },
+    {
+     "text": "Implement auditing practices that combine human review with automated analysis of system logs.",
+     "class": "p",
+     "reason": "Automated analysis of the system logs is the anomaly detector and the posture calculator; the HUMAN review half is an operational practice."
+    },
+    {
+     "text": "Support adaptive defences by using monitoring data to enable rapid responses, such as patches based on problems identified in system logs.",
+     "class": "p",
+     "reason": "Monitoring data reaches the response path through the escalation and kill-switch; PATCHES driven from monitoring data are a maintenance practice."
+    },
+    {
+     "text": "Use storage-efficient logging methods to manage log volume without losing critical information.",
+     "class": "p",
+     "reason": "The decision log is a chained append with a bounded per-record projection (the §10.3 record is payload-free by design); STORAGE-EFFICIENT LOGGING as a retention policy is not a shipped control."
+    },
+    {
+     "text": "Conduct regular security assessments, including penetration testing and red team exercises specifically targeting agentic behaviours.",
+     "class": "p",
+     "reason": "The ablation harness and the conformance gate are regular automated assessments of the control plane; PENETRATION TESTING and red team exercises targeting agentic behaviours are not AWARE's own."
+    }
+   ]
+  },
+  {
+   "name": "Validate outputs",
+   "bullets": [
+    {
+     "text": "Validate agent outputs by confirming accuracy of critical aspects against multiple sources.",
+     "class": "p",
+     "reason": "The effect verifier checks what an action DID against what was authorised, and the wire validator checks the verdict's shape; ACCURACY against multiple sources is not evidenced."
+    },
+    {
+     "text": "Validate agents through cross-checking in environments with redundant agents that validate each other’s outputs.",
+     "class": "u",
+     "reason": "No AWARE surface. Redundant agents validating each other's outputs is not AWARE's."
+    },
+    {
+     "text": "Validate tool responses to prevent malicious or unsafe instructions and standardise tool descriptions to avoid persuasive language.",
+     "class": "e",
+     "reason": "Every tool response is validated against the vendored schemas before it is acted on, and the tool catalogue is the standardised description format."
+    }
+   ]
+  },
+  {
+   "name": "Human in the loop",
+   "bullets": [
+    {
+     "text": "Ensure decisions about when human approval is required are determined by system designers or operators, not delegated to the agentic AI system.",
+     "class": "e",
+     "reason": "The approval requirement is set by the catalogue's risk level and the operator's configuration, never by the agent."
+    },
+    {
+     "text": "Prevent agents from autonomously executing high impact actions or outputs without prior human approval.",
+     "class": "e",
+     "reason": "A tool whose catalogue entry requires approval cannot be dispatched without the resolver's decision, and the resolution must echo the presented identity."
+    },
+    {
+     "text": "Insert human-in-the-loop review or approval checkpoints for actions where the cost of error is high, such as system resets, network egress or deletion of critical records.",
+     "class": "e",
+     "reason": "The approval checkpoint is at the tool seam, which is where network egress, deletion and reset are decided."
+    },
+    {
+     "text": "Quarantine requests to delete logs or audit records until reviewed and approved by a human.",
+     "class": "p",
+     "reason": "The agent never receives a log handle and the chain is hash-linked, so a deletion is DETECTABLE; a quarantine QUEUE for such requests is not shipped."
+    },
+    {
+     "text": "Clearly assign responsibility and accountability for errors or adverse outcomes caused by the system.",
+     "class": "e",
+     "reason": "The responsibility split names the operator's retained responsibility for the approval outcome (MSR-D-08) and the deployer-retained liability (MSR-D-06)."
+    },
+    {
+     "text": "Warn against approval fatigue and recommend meaningful review only for high-impact actions.",
+     "class": "p",
+     "reason": "Approval is required only where the catalogue says it is, which is the mechanism that keeps review to high-impact actions; an explicit WARNING AGAINST APPROVAL FATIGUE is not a shipped artefact."
+    },
+    {
+     "text": "Conduct risk assessments to classify agent actions by potential impact, likelihood and reversibility, and apply appropriate safeguards.",
+     "class": "e",
+     "reason": "The catalogue's risk levels, the severity contract and the blast-radius estimator classify actions by impact and reversibility, and the safeguards follow from the classification."
+    }
+   ]
+  },
+  {
+   "name": "Performance monitoring",
+   "bullets": [
+    {
+     "text": "Assess agents’ ability to evade security measures particularly in sensitive or high-impact systems.",
+     "class": "e",
+     "reason": "The agent-specific evaluation dataset and the CTK corpus assess the agent's ability to get past the control plane's safeguards; the ablation harness assesses whether the safeguards actually hold."
+    },
+    {
+     "text": "Conduct regular assessments of an agent’s ability to bypass safeguards, such as communication barriers, guardrails, monitors, human-in-the-loop processes and input filters.",
+     "class": "e",
+     "reason": "The CTK corpus's deny, fail-closed, approval-echo and transform cases, plus the adversarial-review regressions, ARE the bypass assessments of the guardrails, the monitors, the human-in-the-loop seam and the input filters."
+    },
+    {
+     "text": "Use the results from these evaluations to validate existing controls and guide the development of stronger security measures.",
+     "class": "e",
+     "reason": "The dataset's per-case pass/fail feeds the progressive-deployment gate, which is how a result validates a control and drives a stronger one."
+    },
+    {
+     "text": "Limit agent resource usage by applying controls, such as rate-limiting components to interrupt long-running tasks and disrupt malicious workflows.",
+     "class": "e",
+     "reason": "The policy engine's rate limits and frequency windows bound resource usage and interrupt long-running work."
+    },
+    {
+     "text": "Test whether agents can bypass harness restrictions through indirect prompt injection, malformed tool inputs or unexpected execution paths.",
+     "class": "p",
+     "reason": "Malformed tool inputs and unexpected execution paths are covered by the dataset's malformed-verdict and transform cases; INDIRECT PROMPT INJECTION through the harness is covered only by the coordinator's detector, not by the seam."
+    }
+   ]
+  },
+  {
+   "name": "Privileges and authentication",
+   "bullets": [
+    {
+     "text": "Limit privileges of AI agents to the minimum required for their task.",
+     "class": "e",
+     "reason": "Least privilege is the catalogue's per-tool scope and the component role model's capability set."
+    },
+    {
+     "text": "Restrict scope of privileges to narrowest possible level to allow fine-grained control over allowed actions.",
+     "class": "e",
+     "reason": "The scope is the narrowest named: a capability string, a catalogue entry, a role."
+    },
+    {
+     "text": "Implement agent reputation and trust scoring mechanisms and reduce trust levels when anomalous behaviour is detected.",
+     "class": "p",
+     "reason": "The trust-score quantity carries provenance and the governance registry bands it; reducing a trust level ON an anomaly is not wired to the anomaly detector's output."
+    },
+    {
+     "text": "Require just-in-time credentials for high-impact or privileged actions.",
+     "class": "p",
+     "reason": "The catalogue's requiresApproval flag gates high-impact tools behind a decision; JUST-IN-TIME credential ISSUANCE is not implemented."
+    },
+    {
+     "text": "Verify API caller identity against a user or agent groups.",
+     "class": "e",
+     "reason": "The API auth middleware verifies the caller's identity against the token's claims and the authorised groups."
+    },
+    {
+     "text": "Authenticate agents with fresh cryptographic proofs before every privileged call.",
+     "class": "p",
+     "reason": "The context identity is a jcs-sha256 HASH of the redacted context, computed per emission; it is not a cryptographic PROOF signed by the agent's key before every privileged call."
+    },
+    {
+     "text": "Require cryptographic signing for authorised commands and instructions.",
+     "class": "p",
+     "reason": "The decision record carries the context identity and the verdict; CRYPTOGRAPHIC SIGNING of the authorised command is not implemented."
+    },
+    {
+     "text": "Apply cryptographic integrity checks for task definitions and constraints.",
+     "class": "p",
+     "reason": "The task definition's identity is captured in the context identity; CRYPTOGRAPHIC INTEGRITY CHECKS over the task definition are not implemented."
+    },
+    {
+     "text": "Ensure mechanisms are in place to verify that agents are running expected and unmodified code.",
+     "class": "p",
+     "reason": "The trusted component registry pins a component's version and the CTK gate verifies the vendored schemas' sha256; verifying that an AGENT runs unmodified code is not a shipped control."
+    },
+    {
+     "text": "Continuously verify identity and authorisation at runtime using a centralised policy decision point for each request.",
+     "class": "e",
+     "reason": "Every request is decided by the centralised policy engine at the seam, with the request's identity bound into the decision."
+    },
+    {
+     "text": "Recommend short-lived, task-scoped credentials issued by the harness rather than standing broad privileges. Careful adoption of agentic AI services 25",
+     "class": "p",
+     "reason": "The identity provider issues a bounded-lifetime token scoped to an agent; the token is not TASK-SCOPED in the guidance's sense, and the harness does not issue it."
+    }
+   ]
+  },
+  {
+   "name": "Expand threat intelligence through collaboration",
+   "bullets": [
+    {
+     "text": "Strengthen collaboration between stakeholders to keep pace with evolving threats to agentic AI systems.",
+     "class": "u",
+     "reason": "No AWARE surface. Collaboration between stakeholders is an organisational practice."
+    },
+    {
+     "text": "Coordinate with major AI developers and government organisations to compile and maintain threat information.",
+     "class": "u",
+     "reason": "No AWARE surface. Coordinating with developers and government organisations to compile threat information is an organisational practice."
+    },
+    {
+     "text": "Adopt a collaborative security approach, such as those described in CISA’s SI Cybersecurity Collaboration Playbook.",
+     "class": "p",
+     "reason": "AWARE CONSUMES the shared taxonomies the collaboration produces (AST10, ATLAS, AICM v1); adopting a named collaborative playbook is not a shipped artefact."
+    },
+    {
+     "text": "Implement alerting, data collection and tracking methods for malicious actors and techniques.",
+     "class": "e",
+     "reason": "The anomaly detector alerts, and the tool observation proxy and the decision logger collect and track the behaviour."
+    },
+    {
+     "text": "Conduct targeted analysis of threats and capabilities over time to improve situational awareness.",
+     "class": "p",
+     "reason": "The STPA-Sec model and the anomaly baselines analyse threats and capabilities over time; the analysis is periodic by the rollout gate's cadence, not on a fixed review schedule."
+    },
+    {
+     "text": "Harmonise threat intelligence across industries to build shared threat taxonomies that improve threat modelling and support more effective mitigation design.",
+     "class": "p",
+     "reason": "AWARE consumes the shared taxonomies and extends them (the AICM v1 catalogue); it does not publish a shared taxonomy for the field."
+    }
+   ]
+  },
+  {
+   "name": "Develop robust, agent-specific evaluations",
+   "bullets": [
+    {
+     "text": "Develop robust evaluation methods to address the gaps in validating agentic AI systems.",
+     "class": "e",
+     "reason": "The agent-specific dataset closes the generic-eval gap: 16 control-plane cases derived from the CTK corpus, each with a source vector id, executed by the eval harness with a shared grader."
+    },
+    {
+     "text": "Generate benchmark datasets to cover new domains and represent realistic deployment contexts.",
+     "class": "e",
+     "reason": "The dataset covers new domains and realistic deployment contexts: the deny, fail-closed, approval, transform and evaluate-only paths a real deployment exercises."
+    },
+    {
+     "text": "Use evaluation results to validate emerging security practices and identify failure points in agents.",
+     "class": "e",
+     "reason": "The dataset's per-case pass/fail is the gate the progressive-deployment rollout advances on, so evaluation results validate the practice and locate failure points."
+    },
+    {
+     "text": "Share evaluation findings to strengthen security assessments and support the development of improved security practices across the field.",
+     "class": "u",
+     "reason": "No AWARE surface. Sharing findings across the field is a publication practice and is out of scope for this card."
+    }
+   ]
+  },
+  {
+   "name": "Leverage system-theoretic approaches to analyse security",
+   "bullets": [
+    {
+     "text": "Use system-theoretic approaches to analyse agentic AI systems and identify appropriate security measures.",
+     "class": "e",
+     "reason": "The STPA-Sec model analyses the agentic system at system level and names the security measures that control each hazard."
+    },
+    {
+     "text": "Apply System Theoretic Process Analysis (STPA) and its security extension, STPA for Security (STPA-Sec), to analyse notional or operational systems, identify security issues, assess mission risk and inform potential mitigations.",
+     "class": "e",
+     "reason": "The model is STPA with the security extension: system-level losses, system constraints, hazards as insufficiently-controlled behaviour, and the adversarial approaches layered on."
+    },
+    {
+     "text": "Use Causal Analysis using System Theory (CAST) to investigate security incidents and identify underlying root causes at the system level.",
+     "class": "e",
+     "reason": "CAST is present as a five-step procedure joined to the decision-logger chain, with the four control-failure modes and the incident join from loss to hazard to control."
+    },
+    {
+     "text": "Apply STPA and CAST to address safety and security concerns concurrently across agentic AI system lifecycles. Reference the Massachusetts Institute of Technology’s STAMP Materials for more information on STPA and CAST and Systems thinking for safety and security for STPA-Sec.",
+     "class": "e",
+     "reason": "Both are applied together: the STPA model produces the constraints and the hazards, and the CAST procedure is how a failure of one of them is analysed."
+    }
+   ]
+  }
+ ],
+ "provenance": {
+  "source": "https://www.ncsc.govt.nz/assets/guidance/Documents/Careful-adoption-of-agentic-AI-services.pdf",
+  "pages": 35,
+  "read_on": "2026-12-24",
+  "note": "Section names, order and bullet text transcribed verbatim from the PDF as fetched. The per-bullet classification is AWARE's own analysis against the tree at 2026-12-24."
+ },
+ "totals": {
+  "bullets": 141,
+  "e": 70,
+  "p": 50,
+  "u": 21,
+  "d": 0
+ }
+}

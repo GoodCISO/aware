@@ -1,5 +1,7 @@
 # OWASP AIVSS v1.0 — AWARE mapping
 
+**ADR-number: skipped** (this is a research record, not a numbered architecture decision; this line is the exemption the pre-commit check recognises)
+
 **Source (read verbatim, primary):** OWASP AI Vulnerability Scoring System (AIVSS) **v1.0 — 22 December 2026**, "the final version", jointly published by OWASP AIVSS, AIUC-1, OWASP AI Exchange and OWASP Citizen Development Top 10.
 
 - Repo read: <https://github.com/OWASP/www-project-artificial-intelligence-vulnerability-scoring-system> (HEAD `834b50c`), cloned locally to `<agent-hooks>/aivss-repo` (a scratch clone of that repo, outside this tree)
